@@ -1,0 +1,257 @@
+package atc_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/schoollabsio/atc/atc"
+	"github.com/schoollabsio/atc/store"
+)
+
+// newAPIServer builds a server with an in-memory store and an httptest
+// server wrapping its HTTP API. Workers are started so POST /runs is
+// executable.
+func newAPIServer(t *testing.T, st atc.Store, piBinary string) *httptest.Server {
+	t.Helper()
+	srv, err := atc.New(atc.Options{DataDir: t.TempDir(), MaxConc: 2, PiBinary: piBinary, Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Stop() })
+	return httptest.NewServer(srv.Handler())
+}
+
+// doJSON performs a request and returns the status code and raw body.
+func doJSON(t *testing.T, ts *httptest.Server, method, path string, body any) (int, []byte) {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, ts.URL+path, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, data
+}
+
+func TestAPIHealth(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	status, body := doJSON(t, ts, http.MethodGet, "/healthz", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", status, body)
+	}
+	if !strings.Contains(string(body), `"status":"ok"`) {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestAPIAgentCRUD(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	agent := map[string]any{
+		"id":          "digest",
+		"name":        "Digest",
+		"prompt":      "Summarize",
+		"model":       "anthropic/claude-sonnet-4-6",
+		"max_runtime": "30s",
+		"max_rounds":  5,
+		"enabled":     true,
+		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+	}
+
+	// Create.
+	status, body := doJSON(t, ts, http.MethodPost, "/agents", agent)
+	if status != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201 (%s)", status, body)
+	}
+	var created atc.Agent
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.ID != "digest" || created.Source != atc.SourceAPI {
+		t.Fatalf("created agent = %+v", created)
+	}
+
+	// Get.
+	status, body = doJSON(t, ts, http.MethodGet, "/agents/digest", nil)
+	if status != http.StatusOK {
+		t.Fatalf("get status = %d, want 200 (%s)", status, body)
+	}
+
+	// List.
+	status, body = doJSON(t, ts, http.MethodGet, "/agents", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list status = %d, want 200 (%s)", status, body)
+	}
+	var list []*atc.Agent
+	if err := json.Unmarshal(body, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("list len = %d, want 1", len(list))
+	}
+
+	// Update (same id -> 200).
+	agent["name"] = "Digest v2"
+	status, body = doJSON(t, ts, http.MethodPost, "/agents", agent)
+	if status != http.StatusOK {
+		t.Fatalf("update status = %d, want 200 (%s)", status, body)
+	}
+
+	// Disable / enable.
+	status, _ = doJSON(t, ts, http.MethodPost, "/agents/digest/disable", nil)
+	if status != http.StatusOK {
+		t.Fatalf("disable status = %d, want 200", status)
+	}
+	status, body = doJSON(t, ts, http.MethodGet, "/agents/digest", nil)
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Enabled {
+		t.Fatalf("agent still enabled after disable")
+	}
+	status, _ = doJSON(t, ts, http.MethodPost, "/agents/digest/enable", nil)
+	if status != http.StatusOK {
+		t.Fatalf("enable status = %d, want 200", status)
+	}
+}
+
+func TestAPIAgentNotFound(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	status, _ := doJSON(t, ts, http.MethodGet, "/agents/missing", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", status)
+	}
+}
+
+func TestAPIRunsEmpty(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+
+	status, body := doJSON(t, ts, http.MethodGet, "/runs", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list runs status = %d, want 200 (%s)", status, body)
+	}
+	var runs []*atc.Run
+	if err := json.Unmarshal(body, &runs); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("runs len = %d, want 0", len(runs))
+	}
+
+	status, _ = doJSON(t, ts, http.MethodGet, "/runs/nope", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("get run status = %d, want 404", status)
+	}
+	status, _ = doJSON(t, ts, http.MethodGet, "/runs/nope/events", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("get events status = %d, want 404", status)
+	}
+}
+
+func TestAPIRunRequiresAgentID(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	status, _ := doJSON(t, ts, http.MethodPost, "/runs", map[string]any{"input": "hi"})
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", status)
+	}
+}
+
+func TestAPIInvokeEndToEnd(t *testing.T) {
+	if _, err := os.Stat(scenarioPath(t)); err != nil {
+		t.Skip("scenario missing: " + err.Error())
+	}
+	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
+
+	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
+
+	// Create an agent via the API.
+	agent := map[string]any{
+		"id":          "email-digest",
+		"name":        "Email Digest",
+		"prompt":      "Summarize the inbox",
+		"model":       "anthropic/claude-sonnet-4-6",
+		"max_runtime": "30s",
+		"max_rounds":  5,
+		"enabled":     true,
+		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+	}
+	status, body := doJSON(t, ts, http.MethodPost, "/agents", agent)
+	if status != http.StatusCreated {
+		t.Fatalf("create agent status = %d, want 201 (%s)", status, body)
+	}
+
+	// Invoke via the API.
+	status, body = doJSON(t, ts, http.MethodPost, "/runs", map[string]any{"agent_id": "email-digest", "input": "hello"})
+	if status != http.StatusAccepted {
+		t.Fatalf("invoke status = %d, want 202 (%s)", status, body)
+	}
+	var run atc.Run
+	if err := json.Unmarshal(body, &run); err != nil {
+		t.Fatal(err)
+	}
+	if run.Trigger != "http" {
+		t.Fatalf("trigger = %q, want http", run.Trigger)
+	}
+
+	// Poll the run to completion.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		status, body = doJSON(t, ts, http.MethodGet, "/runs/"+run.ID, nil)
+		if status != http.StatusOK {
+			t.Fatalf("get run status = %d (%s)", status, body)
+		}
+		if err := json.Unmarshal(body, &run); err != nil {
+			t.Fatal(err)
+		}
+		switch run.Status {
+		case atc.StatusOK, atc.StatusError, atc.StatusTimeout, atc.StatusMaxRounds:
+			goto done
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run %s timed out in status %q", run.ID, run.Status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+done:
+	if run.Status != atc.StatusOK {
+		t.Fatalf("status = %q, want %q (err=%s)", run.Status, atc.StatusOK, run.Error)
+	}
+	if !strings.Contains(run.Output, "# Email Digest") {
+		t.Fatalf("output missing digest header:\n%s", run.Output)
+	}
+
+	// Events are exposed over the API.
+	status, body = doJSON(t, ts, http.MethodGet, "/runs/"+run.ID+"/events", nil)
+	if status != http.StatusOK {
+		t.Fatalf("events status = %d, want 200", status)
+	}
+	var events []*atc.RunEvent
+	if err := json.Unmarshal(body, &events); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) == 0 {
+		t.Fatalf("expected events for run %s", run.ID)
+	}
+}

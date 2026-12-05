@@ -1,0 +1,50 @@
+-- ATC SQLite schema. WAL mode; single file (~/.atc/atc.db).
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS agents (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    description     TEXT NOT NULL DEFAULT '',
+    prompt          TEXT NOT NULL,
+    model           TEXT NOT NULL DEFAULT 'anthropic/claude-sonnet-4-6',
+    model_opts      TEXT NOT NULL DEFAULT '{}',
+    permissions     TEXT NOT NULL DEFAULT '{}',
+    imports         TEXT NOT NULL DEFAULT '{}',
+    schedule        TEXT,
+    webhook_secret  TEXT,
+    max_runtime     TEXT NOT NULL DEFAULT '3m',
+    max_rounds      INTEGER NOT NULL DEFAULT 5,
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    source          TEXT NOT NULL DEFAULT 'yaml',
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id           TEXT PRIMARY KEY,
+    agent_id     TEXT NOT NULL REFERENCES agents(id),
+    trigger      TEXT NOT NULL,
+    input        TEXT,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    output       TEXT,
+    error        TEXT,
+    tokens_in    INTEGER NOT NULL DEFAULT 0,
+    tokens_out   INTEGER NOT NULL DEFAULT 0,
+    cost_usd     REAL NOT NULL DEFAULT 0.0,
+    started_at   TEXT,
+    ended_at     TEXT,
+    duration_ms  INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_runs_agent_time ON runs(agent_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_runs_status     ON runs(status, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS run_events (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    seq    INTEGER NOT NULL,
+    type   TEXT NOT NULL,
+    data   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_events_run ON run_events(run_id, seq);

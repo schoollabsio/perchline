@@ -1,0 +1,17 @@
+# --- Go build artifacts ---
+# (the `atc` binary collides with the `atc/` package dir, so it is not ignored)
+*.exe
+*.out
+*.test
+coverage.out
+
+# --- ATC runtime data ---
+# SQLite databases and their sidecar files, plus any local data dir.
+*.db
+*.db-wal
+*.db-shm
+/data
+
+# --- Agent / editor state ---
+/.coconut
+.DS_Store

@@ -1,0 +1,98 @@
+// Package atc is the core of Agent Traffic Control. It loads agent
+// definitions, spawns pi to execute each agent, records runs and events,
+// and exposes an HTTP API and a scheduler on top. See the project
+// specification for the full design.
+package atc
+
+import (
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Source marks where an agent definition came from.
+const (
+	SourceYAML = "yaml"
+	SourceAPI  = "api"
+)
+
+// Run status values.
+const (
+	StatusPending   = "pending"
+	StatusRunning   = "running"
+	StatusOK        = "ok"
+	StatusError     = "error"
+	StatusTimeout   = "timeout"
+	StatusMaxRounds = "max_rounds"
+)
+
+// Agent is a fully-resolved runtime agent (what the API and store use).
+type Agent struct {
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Description   string            `json:"description"`
+	Prompt        string            `json:"prompt"`
+	Model         string            `json:"model"`
+	ModelOpts     ModelOpts         `json:"model_opts"`
+	Permissions   Perms             `json:"permissions"`
+	Imports       map[string]string `json:"imports"` // resolved: {"mail": "file:///..."}
+	Schedule      *Schedule         `json:"schedule"`
+	WebhookSecret string            `json:"webhook_secret,omitempty"`
+	MaxRuntime    string            `json:"max_runtime"`
+	MaxRounds     int               `json:"max_rounds"`
+	Enabled       bool              `json:"enabled"`
+	Source        string            `json:"source"` // "yaml" | "api"
+	CreatedAt     time.Time         `json:"created_at"`
+	UpdatedAt     time.Time         `json:"updated_at"`
+}
+
+// ModelOpts holds optional LLM tuning for an agent.
+type ModelOpts struct {
+	Temperature *float64 `json:"temperature,omitempty"`
+	MaxTokens   *int     `json:"max_tokens,omitempty"`
+	System      string   `json:"system,omitempty"`
+}
+
+// Perms maps directly to Deno CLI flags.
+type Perms struct {
+	Net   []string `json:"net,omitempty"`
+	Read  []string `json:"read,omitempty"`
+	Write []string `json:"write,omitempty"`
+	Env   []string `json:"env,omitempty"`
+}
+
+// DenoFlags renders the permissions as Deno --allow-* flags. read/write
+// paths are resolved relative to agentDir.
+func (p Perms) DenoFlags(agentDir string) []string {
+	var flags []string
+	if len(p.Net) > 0 {
+		flags = append(flags, "--allow-net="+strings.Join(p.Net, ","))
+	}
+	for _, path := range p.Read {
+		flags = append(flags, "--allow-read="+filepath.Join(agentDir, path))
+	}
+	for _, path := range p.Write {
+		flags = append(flags, "--allow-write="+filepath.Join(agentDir, path))
+	}
+	if len(p.Env) > 0 {
+		flags = append(flags, "--allow-env="+strings.Join(p.Env, ","))
+	}
+	return flags
+}
+
+// Schedule is either a cron expression or an interval.
+type Schedule struct {
+	Cron     string `json:"cron,omitempty"`
+	Interval string `json:"interval,omitempty"`
+	Input    string `json:"input,omitempty"`
+}
+
+// AgentDir returns the on-disk directory for an agent under dataDir.
+func AgentDir(dataDir, id string) string {
+	return filepath.Join(dataDir, "agents", id)
+}
+
+// PiDir returns the agent's isolated pi config dir (.pi).
+func PiDir(dataDir, id string) string {
+	return filepath.Join(AgentDir(dataDir, id), ".pi")
+}

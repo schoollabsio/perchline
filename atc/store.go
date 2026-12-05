@@ -1,0 +1,75 @@
+package atc
+
+import (
+	"context"
+	"time"
+)
+
+// Run is one execution of an agent.
+type Run struct {
+	ID         string     `json:"id"`
+	AgentID    string     `json:"agent_id"`
+	Trigger    string     `json:"trigger"`
+	Input      string     `json:"input,omitempty"`
+	Status     string     `json:"status"`
+	Output     string     `json:"output,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	TokensIn   int        `json:"tokens_in"`
+	TokensOut  int        `json:"tokens_out"`
+	CostUSD    float64    `json:"cost_usd"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	DurationMs int64      `json:"duration_ms,omitempty"`
+}
+
+// RunEvent is one recorded event in a run's event stream.
+type RunEvent struct {
+	ID    int    `json:"id"`
+	RunID string `json:"run_id"`
+	Seq   int    `json:"seq"`
+	Type  string `json:"type"` // "text" | "tool_call" | "tool_result" | "error" | "complete"
+	Data  string `json:"data"` // JSON
+}
+
+// ListOpts filters ListAgents.
+type ListOpts struct {
+	Enabled   *bool // nil = no filter
+	Scheduled *bool // non-nil: only agents with a non-nil Schedule
+}
+
+// RunQuery filters ListRuns.
+type RunQuery struct {
+	AgentID string
+	Status  string // empty = any
+	Limit   int    // 0 = default (100)
+	Since   string // RFC3339 date or date-only, optional
+}
+
+// Store persists agents, runs, and events. Implemented by the SQLite and
+// in-memory stores; injectable for tests.
+type Store interface {
+	CreateAgent(ctx context.Context, a *Agent) error
+	GetAgent(ctx context.Context, id string) (*Agent, error)
+	UpdateAgent(ctx context.Context, a *Agent) error
+	DeleteAgent(ctx context.Context, id string) error
+	ListAgents(ctx context.Context, opts ListOpts) ([]*Agent, error)
+
+	InsertRun(ctx context.Context, r *Run) error
+	GetRun(ctx context.Context, id string) (*Run, error)
+	UpdateRun(ctx context.Context, r *Run) error
+	ListRuns(ctx context.Context, q RunQuery) ([]*Run, error)
+
+	AppendEvent(ctx context.Context, e *RunEvent) error
+	ListEvents(ctx context.Context, runID string, afterSeq int) ([]*RunEvent, error)
+}
+
+// GetAgentOrNotFound returns an agent or ErrAgentNotFound.
+func GetAgentOrNotFound(a *Agent, err error) (*Agent, error) {
+	if err != nil {
+		return nil, err
+	}
+	if a == nil {
+		return nil, ErrAgentNotFound
+	}
+	return a, nil
+}

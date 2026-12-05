@@ -1,0 +1,47 @@
+{
+  "name": "email-digest",
+  "events": [
+    {"emit": {"type": "agent_start"}, "delayMs": 10},
+    {
+      "emit": {
+        "type": "text",
+        "text": "Reading today's inbox and grouping by sender..."
+      },
+      "delayMs": 10
+    },
+    {
+      "emit": {
+        "type": "tool_call",
+        "toolCallId": "call_1",
+        "tool": "run_code",
+        "args": {"code": "readInbox()"
+        }
+      },
+      "delayMs": 10
+    },
+    {
+      "emit": {
+        "type": "tool_result",
+        "toolCallId": "call_1",
+        "output": "3 messages from alice, bob, carol"
+      },
+      "delayMs": 10
+    },
+    {
+      "emit": {
+        "type": "text",
+        "text": "Flagging the urgent item from alice."
+      },
+      "delayMs": 10
+    },
+    {
+      "emit": {
+        "type": "complete",
+        "output": "# Email Digest\n\n**TL;DR:** one urgent item from alice.\n\n- **alice** — Q4 roadmap (URGENT)\n- **bob** — lunch recs\n- **carol** — build green\n",
+        "usage": {"input": 240, "output": 95}
+      },
+      "delayMs": 10
+    },
+    {"emit": {"type": "agent_end"}}
+  ]
+}

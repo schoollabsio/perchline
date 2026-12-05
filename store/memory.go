@@ -1,0 +1,197 @@
+// Package store persists ATC agents, runs, and events. It ships two
+// implementations: an in-memory store (for `atc run` and tests) and a
+// SQLite store (for the long-lived server). Both implement atc.Store.
+package store
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/schoollabsio/atc/atc"
+)
+
+// Memory is an in-memory atc.Store implementation.
+type Memory struct {
+	mu       sync.RWMutex
+	agents   map[string]*atc.Agent
+	runs     map[string]*atc.Run
+	events   map[string][]*atc.RunEvent
+	nextSeq  map[string]int
+	runOrder []string
+}
+
+// NewMemory returns an empty in-memory store.
+func NewMemory() *Memory {
+	return &Memory{
+		agents:  make(map[string]*atc.Agent),
+		runs:    make(map[string]*atc.Run),
+		events:  make(map[string][]*atc.RunEvent),
+		nextSeq: make(map[string]int),
+	}
+}
+
+func (m *Memory) CreateAgent(ctx context.Context, a *atc.Agent) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.agents[a.ID]; ok {
+		return atc.ErrAgentConflict
+	}
+	clone := *a
+	m.agents[a.ID] = &clone
+	return nil
+}
+
+func (m *Memory) GetAgent(ctx context.Context, id string) (*atc.Agent, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	a, ok := m.agents[id]
+	if !ok {
+		return nil, atc.ErrAgentNotFound
+	}
+	clone := *a
+	return &clone, nil
+}
+
+func (m *Memory) UpdateAgent(ctx context.Context, a *atc.Agent) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.agents[a.ID]; !ok {
+		return atc.ErrAgentNotFound
+	}
+	clone := *a
+	clone.UpdatedAt = time.Now().UTC()
+	m.agents[a.ID] = &clone
+	return nil
+}
+
+func (m *Memory) DeleteAgent(ctx context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.agents[id]; !ok {
+		return atc.ErrAgentNotFound
+	}
+	delete(m.agents, id)
+	return nil
+}
+
+func (m *Memory) ListAgents(ctx context.Context, opts atc.ListOpts) ([]*atc.Agent, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]*atc.Agent, 0, len(m.agents))
+	for _, a := range m.agents {
+		if opts.Enabled != nil && a.Enabled != *opts.Enabled {
+			continue
+		}
+		if opts.Scheduled != nil {
+			has := a.Schedule != nil
+			if *opts.Scheduled != has {
+				continue
+			}
+		}
+		clone := *a
+		out = append(out, &clone)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (m *Memory) InsertRun(ctx context.Context, r *atc.Run) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	clone := *r
+	m.runs[r.ID] = &clone
+	m.runOrder = append(m.runOrder, r.ID)
+	m.nextSeq[r.ID] = 0
+	return nil
+}
+
+func (m *Memory) GetRun(ctx context.Context, id string) (*atc.Run, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	r, ok := m.runs[id]
+	if !ok {
+		return nil, fmt.Errorf("run %q not found", id)
+	}
+	clone := *r
+	return &clone, nil
+}
+
+func (m *Memory) UpdateRun(ctx context.Context, r *atc.Run) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.runs[r.ID]; !ok {
+		return fmt.Errorf("run %q not found", r.ID)
+	}
+	clone := *r
+	m.runs[r.ID] = &clone
+	return nil
+}
+
+func (m *Memory) ListRuns(ctx context.Context, q atc.RunQuery) ([]*atc.Run, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*atc.Run
+	for _, id := range m.runOrder {
+		r := m.runs[id]
+		if q.AgentID != "" && r.AgentID != q.AgentID {
+			continue
+		}
+		if q.Status != "" && r.Status != q.Status {
+			continue
+		}
+		if q.Since != "" && !afterOrEqual(r.StartedAt, q.Since) {
+			continue
+		}
+		clone := *r
+		out = append(out, &clone)
+	}
+	// runOrder is insertion order; reverse to most-recent-first.
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	if q.Limit > 0 && len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
+	return out, nil
+}
+
+func (m *Memory) AppendEvent(ctx context.Context, e *atc.RunEvent) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextSeq[e.RunID]++
+	e.Seq = m.nextSeq[e.RunID]
+	clone := *e
+	m.events[e.RunID] = append(m.events[e.RunID], &clone)
+	return nil
+}
+
+func (m *Memory) ListEvents(ctx context.Context, runID string, afterSeq int) ([]*atc.RunEvent, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*atc.RunEvent
+	for _, e := range m.events[runID] {
+		if e.Seq > afterSeq {
+			clone := *e
+			out = append(out, &clone)
+		}
+	}
+	return out, nil
+}
+
+func afterOrEqual(t *time.Time, s string) bool {
+	if t == nil {
+		return false
+	}
+	// Accept RFC3339 or date-only (YYYY-MM-DD).
+	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
+		if p, err := time.Parse(layout, s); err == nil {
+			return !t.Before(p)
+		}
+	}
+	return true
+}
+
+var _ atc.Store = (*Memory)(nil)
