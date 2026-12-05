@@ -43,6 +43,7 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/v1/agents/{id}/runs", s.handleListAgentRuns)
 	r.Get("/v1/runs/{id}", s.handleGetRun)
 	r.Get("/v1/runs/{id}/events", s.handleListEvents)
+	r.Get("/v1/runs/{id}/stream", s.handleStreamRun)
 
 	return r
 }
@@ -375,4 +376,111 @@ func (s *Server) handleListEvents(w http.ResponseWriter, req *http.Request) {
 		events = []*RunEvent{}
 	}
 	writeJSON(w, http.StatusOK, events)
+}
+
+// isTerminalStatus reports whether a run has reached a final state.
+func isTerminalStatus(status string) bool {
+	switch status {
+	case StatusOK, StatusError, StatusTimeout, StatusMaxRounds:
+		return true
+	}
+	return false
+}
+
+// writeSSEEvent writes one Server-Sent Event. The RunEvent carries its type,
+// so EventSource clients can listen on the event name ("text", "tool_call",
+// etc.). Per spec §14 the SSE stream carries events, not raw tokens.
+func writeSSEEvent(ev *RunEvent) string {
+	b, err := json.Marshal(ev)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("event: %s\ndata: %s\n\n", ev.Type, b)
+}
+
+// handleStreamRun streams a run's events over SSE. It catches up on events
+// already recorded, then streams new ones as they arrive until the run ends
+// or the client disconnects. Events are deduped by seq so nothing is lost or
+// duplicated across the catch-up/subscribe boundary.
+func (s *Server) handleStreamRun(w http.ResponseWriter, req *http.Request) {
+	id := chi.URLParam(req, "id")
+
+	fw, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, errors.New("streaming not supported"), id)
+		return
+	}
+
+	r, err := s.store.GetRun(req.Context(), id)
+	if err != nil || r == nil {
+		apiErr := NewAPIError(err, http.StatusNotFound, id)
+		apiErr.Type = "run_not_found"
+		apiErr.Message = "run '" + id + "' does not exist"
+		writeJSON(w, http.StatusNotFound, apiErrorBody{Error: apiErr})
+		return
+	}
+
+	after := 0
+	if v := req.URL.Query().Get("after_seq"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			after = n
+		}
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	fw.Flush()
+
+	// Subscribe before catching up so no event is lost or duplicated; dedupe
+	// by seq.
+	ch := s.hub.subscribe(id)
+	defer s.hub.unsubscribe(id, ch)
+
+	var maxSeq int
+	catchUp := func(events []*RunEvent) {
+		for _, e := range events {
+			if e.Seq <= maxSeq {
+				continue
+			}
+			maxSeq = e.Seq
+			w.Write([]byte(writeSSEEvent(e)))
+		}
+		fw.Flush()
+	}
+
+	if events, err := s.store.ListEvents(req.Context(), id, after); err == nil {
+		catchUp(events)
+	}
+
+	// Everything is already recorded; close cleanly.
+	if isTerminalStatus(r.Status) {
+		return
+	}
+
+	ctx := req.Context()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev := <-ch:
+			if ev.Seq <= maxSeq {
+				continue
+			}
+			maxSeq = ev.Seq
+			w.Write([]byte(writeSSEEvent(&ev)))
+			fw.Flush()
+			if ev.Type == EventComplete || ev.Type == EventError {
+				return
+			}
+		case <-ticker.C:
+			w.Write([]byte(": heartbeat\n\n"))
+			fw.Flush()
+		}
+	}
 }

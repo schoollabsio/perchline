@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -20,7 +21,7 @@ func cmdServe(args []string) error {
 	port := fs.String("port", envOr("ATC_PORT", "8080"), "listen port")
 	maxConc := fs.Int("max-conc", intOrEnv("ATC_MAX_CONC", 4), "worker pool size")
 	logLevel := fs.String("log-level", envOr("ATC_LOG_LEVEL", "info"), "log level")
-	_ = logLevel
+	atc.SetLogLevel(*logLevel)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -45,6 +46,7 @@ func cmdServe(args []string) error {
 		PiBinary:   *cf.piBin,
 		DenoBinary: *cf.denoBin,
 		Store:      st,
+		LogDir:     filepath.Join(*cf.dataDir, "logs"),
 	})
 	if err != nil {
 		return err

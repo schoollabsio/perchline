@@ -3,7 +3,7 @@ package atc
 import (
 	"context"
 	"fmt"
-	"log"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,19 +13,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// logf is the process-wide logging sink. It defaults to the standard logger so
-// error and missed-run paths never panic on a nil function; cmd/atc may override
-// it with its own sink.
-var logf func(format string, args ...any)
-
-func init() {
-	if logf == nil {
-		logf = func(format string, args ...any) {
-			log.Printf(format, args...)
-		}
-	}
-}
-
 // Options configures a Server.
 type Options struct {
 	DataDir    string
@@ -34,7 +21,8 @@ type Options struct {
 	MaxConc    int
 	PiBinary   string
 	DenoBinary string
-	Store      Store // injectable for tests; defaults to SQLite at <dataDir>/atc.db
+	Store      Store  // injectable for tests; defaults to SQLite at <dataDir>/atc.db
+	LogDir     string // if set, structured logs go to <LogDir>/*.jsonl
 }
 
 // Server is the ATC control tower: store + executor + job queue + scheduler.
@@ -46,12 +34,14 @@ type Server struct {
 	denoBinary string
 	configPath string
 
-	jobs    chan Job
-	maxConc int
-	sched   *scheduler
-	wg      sync.WaitGroup
-	running atomic.Int64
-	queued  atomic.Int64
+	jobs      chan Job
+	maxConc   int
+	sched     *scheduler
+	hub       *eventHub
+	logCloser io.Closer
+	wg        sync.WaitGroup
+	running   atomic.Int64
+	queued    atomic.Int64
 }
 
 // Job is one unit of work enqueued for a worker.
@@ -106,12 +96,19 @@ func New(opts Options) (*Server, error) {
 		configPath: opts.ConfigPath,
 		jobs:       make(chan Job, 1024), // unbounded in-process queue
 		maxConc:    opts.MaxConc,
+		hub:        newEventHub(),
+	}
+	if opts.LogDir != "" {
+		if fl, err := installFileLogger(opts.LogDir); err == nil {
+			s.logCloser = fl
+		}
 	}
 	s.exec = &executor{
 		dataDir:    opts.DataDir,
 		store:      opts.Store,
 		piBinary:   opts.PiBinary,
 		denoBinary: opts.DenoBinary,
+		hub:        s.hub,
 	}
 	s.sched = newScheduler(s)
 	return s, nil
@@ -138,6 +135,9 @@ func (s *Server) Stop() error {
 	s.sched.stop()
 	close(s.jobs)
 	s.wg.Wait()
+	if s.logCloser != nil {
+		_ = s.logCloser.Close()
+	}
 	if c, ok := s.store.(interface{ Close() error }); ok {
 		return c.Close()
 	}

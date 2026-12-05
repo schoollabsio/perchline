@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robfig/cron/v3"
 	"github.com/schoollabsio/atc/atc"
 )
 
@@ -84,8 +85,8 @@ func validateConfig(cfg *atc.Config, dataDir string) []string {
 				problems = append(problems, prefix+": schedule has both cron and interval")
 			}
 			if d.Schedule.Cron != "" {
-				if n := len(strings.Fields(d.Schedule.Cron)); n != 5 {
-					problems = append(problems, prefix+": cron must have 5 fields, got "+fmt.Sprintf("%d", n))
+				if _, err := cron.ParseStandard(d.Schedule.Cron); err != nil {
+					problems = append(problems, prefix+": invalid cron "+d.Schedule.Cron+": "+err.Error())
 				}
 			}
 			if d.Schedule.Interval != "" {

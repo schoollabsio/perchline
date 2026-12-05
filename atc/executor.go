@@ -20,6 +20,7 @@ type executor struct {
 	store      Store
 	piBinary   string
 	denoBinary string
+	hub        *eventHub
 }
 
 // executeAgentRun runs one already-reserved agent invocation end-to-end
@@ -36,14 +37,14 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 
 	// Prepare workspace + pi config.
 	if err := e.prepareAgent(a); err != nil {
-		e.finish(r, StatusError, "", err.Error(), 0, 0)
+		e.finish(r, StatusError, "", err.Error(), a.Model, 0, 0)
 		e.logError("prepare %s: %v", a.ID, err)
 		return
 	}
 
 	client, cmd, err := e.spawnPi(a)
 	if err != nil {
-		e.finish(r, StatusError, "", fmt.Sprintf("spawn pi: %v", err), 0, 0)
+		e.finish(r, StatusError, "", fmt.Sprintf("spawn pi: %v", err), a.Model, 0, 0)
 		e.logError("spawn %s: %v", a.ID, err)
 		return
 	}
@@ -55,12 +56,12 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 		MaxRounds: a.MaxRounds,
 	})
 	if err != nil {
-		e.finish(r, StatusError, "", fmt.Sprintf("send task: %v", err), 0, 0)
+		e.finish(r, StatusError, "", fmt.Sprintf("send task: %v", err), a.Model, 0, 0)
 		e.logError("send %s: %v", a.ID, err)
 		return
 	}
 	if !resp.Success {
-		e.finish(r, StatusError, "", firstNonEmpty(resp.Err, "pi rejected task"), 0, 0)
+		e.finish(r, StatusError, "", firstNonEmpty(resp.Err, "pi rejected task"), a.Model, 0, 0)
 		e.logError("pi rejected task for %s: %s", a.ID, resp.Err)
 		return
 	}
@@ -86,7 +87,7 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 			done = true
 		case piadapter.EventError:
 			e.appendEvent(r.ID, EventError, ev.Raw)
-			e.finish(r, StatusError, firstNonEmpty(completeOut, textOut.String()), extractError(ev.Raw), tokensIn, tokensOut)
+			e.finish(r, StatusError, firstNonEmpty(completeOut, textOut.String()), extractError(ev.Raw), a.Model, tokensIn, tokensOut)
 			done = true
 		}
 		if done {
@@ -98,16 +99,16 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 	var exitErr error
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
-		e.finish(r, StatusTimeout, firstNonEmpty(completeOut, textOut.String()), "max_runtime exceeded", tokensIn, tokensOut)
+		e.finish(r, StatusTimeout, firstNonEmpty(completeOut, textOut.String()), "max_runtime exceeded", a.Model, tokensIn, tokensOut)
 	case done:
-		e.finish(r, StatusOK, firstNonEmpty(completeOut, textOut.String()), "", tokensIn, tokensOut)
+		e.finish(r, StatusOK, firstNonEmpty(completeOut, textOut.String()), "", a.Model, tokensIn, tokensOut)
 	default:
 		// pi exited without a terminal event; reap to learn its status.
 		exitErr = client.Wait()
 		if exitErr != nil {
-			e.finish(r, StatusError, firstNonEmpty(completeOut, textOut.String()), fmt.Sprintf("pi exited: %v", exitErr), tokensIn, tokensOut)
+			e.finish(r, StatusError, firstNonEmpty(completeOut, textOut.String()), fmt.Sprintf("pi exited: %v", exitErr), a.Model, tokensIn, tokensOut)
 		} else {
-			e.finish(r, StatusOK, firstNonEmpty(completeOut, textOut.String()), "", tokensIn, tokensOut)
+			e.finish(r, StatusOK, firstNonEmpty(completeOut, textOut.String()), "", a.Model, tokensIn, tokensOut)
 		}
 	}
 
@@ -196,14 +197,14 @@ func (e *executor) providerKeys() []string {
 	return out
 }
 
-func (e *executor) finish(r *Run, status, output, errMsg string, in, out int) {
+func (e *executor) finish(r *Run, status, output, errMsg, model string, in, out int) {
 	now := time.Now().UTC()
 	r.Status = status
 	r.Output = output
 	r.Error = errMsg
 	r.TokensIn = in
 	r.TokensOut = out
-	r.CostUSD = 0 // cost table is Phase 4
+	r.CostUSD = estimateCost(model, in, out)
 	r.EndedAt = &now
 	if r.StartedAt != nil {
 		r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
@@ -212,16 +213,20 @@ func (e *executor) finish(r *Run, status, output, errMsg string, in, out int) {
 }
 
 func (e *executor) appendEvent(runID, typ string, raw json.RawMessage) {
-	_ = e.store.AppendEvent(context.Background(), &RunEvent{
+	ev := &RunEvent{
 		RunID: runID,
 		Type:  typ,
 		Data:  string(raw),
-	})
+	}
+	_ = e.store.AppendEvent(context.Background(), ev)
+	if e.hub != nil {
+		e.hub.notify(runID, *ev)
+	}
 }
 
 func (e *executor) logError(format string, args ...any) {
-	if logf != nil {
-		logf(format, args...)
+	if logfErr != nil {
+		logfErr(format, args...)
 	}
 }
 
