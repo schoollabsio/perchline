@@ -3,6 +3,7 @@ package atc
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,8 +13,18 @@ import (
 	"github.com/google/uuid"
 )
 
-// logf is the process-wide logging sink. Set by cmd/atc; nil in tests.
+// logf is the process-wide logging sink. It defaults to the standard logger so
+// error and missed-run paths never panic on a nil function; cmd/atc may override
+// it with its own sink.
 var logf func(format string, args ...any)
+
+func init() {
+	if logf == nil {
+		logf = func(format string, args ...any) {
+			log.Printf(format, args...)
+		}
+	}
+}
 
 // Options configures a Server.
 type Options struct {
@@ -37,6 +48,7 @@ type Server struct {
 
 	jobs    chan Job
 	maxConc int
+	sched   *scheduler
 	wg      sync.WaitGroup
 	running atomic.Int64
 	queued  atomic.Int64
@@ -101,62 +113,35 @@ func New(opts Options) (*Server, error) {
 		piBinary:   opts.PiBinary,
 		denoBinary: opts.DenoBinary,
 	}
+	s.sched = newScheduler(s)
 	return s, nil
 }
 
 // Store exposes the underlying store (for tests / CLI).
 func (s *Server) Store() Store { return s.store }
 
-// Start launches the worker pool. It returns once workers are running; the
-// server keeps running until Stop is called.
+// Start launches the worker pool and the scheduler. It returns once workers
+// are running; the server keeps running until Stop is called.
 func (s *Server) Start(ctx context.Context) error {
-	for i := 0; i < s.maxConc; i++ {
-		s.wg.Add(1)
-		go s.work()
-	}
+	s.startWorkers()
+	s.sched.start()
+	s.rearmSchedules(ctx)
 	if logf != nil {
 		logf("atc: started %d workers (datadir=%s)", s.maxConc, s.opts.DataDir)
 	}
 	return nil
 }
 
-// Stop drains the queue and waits for in-flight jobs, then closes the store.
+// Stop drains the queue and waits for in-flight jobs, then stops the
+// scheduler and closes the store.
 func (s *Server) Stop() error {
+	s.sched.stop()
 	close(s.jobs)
 	s.wg.Wait()
 	if c, ok := s.store.(interface{ Close() error }); ok {
 		return c.Close()
 	}
 	return nil
-}
-
-// work is one worker: pulls jobs and executes them with a per-job context.
-func (s *Server) work() {
-	defer s.wg.Done()
-	for job := range s.jobs {
-		s.queued.Add(-1)
-		s.running.Add(1)
-		ctx, cancel := context.WithCancel(context.Background())
-		r, _ := s.store.GetRun(ctx, job.RunID)
-		if r == nil {
-			cancel()
-			continue
-		}
-		a, err := s.store.GetAgent(ctx, job.AgentID)
-		if err != nil {
-			s.exec.finish(r, StatusError, "", err.Error(), 0, 0)
-			cancel()
-			continue
-		}
-		if !a.Enabled {
-			s.exec.finish(r, StatusError, "", "agent disabled", 0, 0)
-			cancel()
-			continue
-		}
-		s.exec.executeAgentRun(ctx, r, a)
-		cancel()
-		s.running.Add(-1)
-	}
 }
 
 // Invoke enqueues an agent invocation and returns the reserved run id.
@@ -242,6 +227,7 @@ func (s *Server) Reload(ctx context.Context) (*ReloadResult, error) {
 			}
 		}
 	}
+	s.rearmSchedules(ctx)
 	return result, nil
 }
 

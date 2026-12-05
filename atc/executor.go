@@ -74,18 +74,18 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 		switch ev.Type {
 		case piadapter.EventText:
 			textOut.WriteString(extractText(ev.Raw))
-			e.appendEvent(r.ID, "text", ev.Raw)
+			e.appendEvent(r.ID, EventText, ev.Raw)
 		case piadapter.EventToolCall:
-			e.appendEvent(r.ID, "tool_call", ev.Raw)
+			e.appendEvent(r.ID, EventToolCall, ev.Raw)
 		case piadapter.EventToolResult:
-			e.appendEvent(r.ID, "tool_result", ev.Raw)
+			e.appendEvent(r.ID, EventToolResult, ev.Raw)
 		case piadapter.EventComplete:
-			e.appendEvent(r.ID, "complete", ev.Raw)
+			e.appendEvent(r.ID, EventComplete, ev.Raw)
 			completeOut = extractOutput(ev.Raw)
 			tokensIn, tokensOut = extractUsage(ev.Raw)
 			done = true
 		case piadapter.EventError:
-			e.appendEvent(r.ID, "error", ev.Raw)
+			e.appendEvent(r.ID, EventError, ev.Raw)
 			e.finish(r, StatusError, firstNonEmpty(completeOut, textOut.String()), extractError(ev.Raw), tokensIn, tokensOut)
 			done = true
 		}

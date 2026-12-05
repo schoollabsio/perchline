@@ -1,8 +1,14 @@
 package atc
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -32,6 +38,7 @@ func (s *Server) Handler() http.Handler {
 	r.Delete("/v1/agents/{id}", s.handleDeleteAgent)
 	r.Get("/v1/agents/{id}", s.handleGetAgent)
 	r.Post("/v1/agents/{id}/invoke", s.handleInvokeAgent)
+	r.Post("/v1/webhooks/{id}", s.handleWebhook)
 
 	r.Get("/v1/agents/{id}/runs", s.handleListAgentRuns)
 	r.Get("/v1/runs/{id}", s.handleGetRun)
@@ -166,6 +173,7 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	s.rearmSchedules(req.Context())
 	if created {
 		writeJSON(w, http.StatusCreated, a)
 	} else {
@@ -217,6 +225,7 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, req *http.Request) {
 		s.writeAPIError(w, err, id)
 		return
 	}
+	s.rearmSchedules(req.Context())
 	writeJSON(w, http.StatusOK, a)
 }
 
@@ -226,6 +235,7 @@ func (s *Server) handleDeleteAgent(w http.ResponseWriter, req *http.Request) {
 		s.writeAPIError(w, err, id)
 		return
 	}
+	s.rearmSchedules(req.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -259,6 +269,50 @@ func (s *Server) handleInvokeAgent(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"run_id": r.ID})
+}
+
+// handleWebhook triggers an agent from an external system. The request body
+// is authenticated with an HMAC-SHA256 signature (hex) keyed on the agent's
+// webhook_secret and computed over the raw request bytes, sent in the
+// X-ATC-Signature header. A missing secret or a bad/absent signature is a
+// generic 401 so we never reveal which agents accept webhooks.
+func (s *Server) handleWebhook(w http.ResponseWriter, req *http.Request) {
+	id := chi.URLParam(req, "id")
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("read body: %w", err), id)
+		return
+	}
+	a, err := s.store.GetAgent(req.Context(), id)
+	if err != nil {
+		s.writeAPIError(w, err, id)
+		return
+	}
+	sig := req.Header.Get("X-ATC-Signature")
+	if a.WebhookSecret == "" || !validWebhookSig(a.WebhookSecret, body, []byte(sig)) {
+		writeErr(w, http.StatusUnauthorized, errors.New("invalid signature"), id)
+		return
+	}
+	var in struct {
+		Input string `json:"input"`
+	}
+	// Input is optional; tolerate an empty or absent body.
+	_ = json.Unmarshal(body, &in)
+	r, err := s.Invoke(req.Context(), id, in.Input, "webhook")
+	if err != nil {
+		s.writeAPIError(w, err, id)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"run_id": r.ID})
+}
+
+// validWebhookSig reports whether sig (hex HMAC-SHA256 over body, keyed by
+// secret) is valid, using a constant-time comparison.
+func validWebhookSig(secret string, body, sig []byte) bool {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	expected := hex.EncodeToString(mac.Sum(nil))
+	return subtle.ConstantTimeCompare([]byte(sig), []byte(expected)) == 1
 }
 
 func (s *Server) handleListAgentRuns(w http.ResponseWriter, req *http.Request) {

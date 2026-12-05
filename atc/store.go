@@ -27,9 +27,19 @@ type RunEvent struct {
 	ID    int    `json:"id"`
 	RunID string `json:"run_id"`
 	Seq   int    `json:"seq"`
-	Type  string `json:"type"` // "text" | "tool_call" | "tool_result" | "error" | "complete"
+	Type  string `json:"type"` // event type constant below
 	Data  string `json:"data"` // JSON
 }
+
+// Run event type values stored in run_events.type.
+const (
+	EventText       = "text"
+	EventToolCall   = "tool_call"
+	EventToolResult = "tool_result"
+	EventError      = "error"
+	EventComplete   = "complete"
+	EventMissed     = "missed" // scheduled run dropped (disabled, queue full, or server down)
+)
 
 // ListOpts filters ListAgents.
 type ListOpts struct {
