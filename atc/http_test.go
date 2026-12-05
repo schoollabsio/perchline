@@ -58,7 +58,7 @@ func doJSON(t *testing.T, ts *httptest.Server, method, path string, body any) (i
 
 func TestAPIHealth(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	status, body := doJSON(t, ts, http.MethodGet, "/healthz", nil)
+	status, body := doJSON(t, ts, http.MethodGet, "/v1/health", nil)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", status, body)
 	}
@@ -81,7 +81,7 @@ func TestAPIAgentCRUD(t *testing.T) {
 	}
 
 	// Create.
-	status, body := doJSON(t, ts, http.MethodPost, "/agents", agent)
+	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", agent)
 	if status != http.StatusCreated {
 		t.Fatalf("create status = %d, want 201 (%s)", status, body)
 	}
@@ -94,13 +94,13 @@ func TestAPIAgentCRUD(t *testing.T) {
 	}
 
 	// Get.
-	status, body = doJSON(t, ts, http.MethodGet, "/agents/digest", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents/digest", nil)
 	if status != http.StatusOK {
 		t.Fatalf("get status = %d, want 200 (%s)", status, body)
 	}
 
 	// List.
-	status, body = doJSON(t, ts, http.MethodGet, "/agents", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d, want 200 (%s)", status, body)
 	}
@@ -114,24 +114,24 @@ func TestAPIAgentCRUD(t *testing.T) {
 
 	// Update (same id -> 200).
 	agent["name"] = "Digest v2"
-	status, body = doJSON(t, ts, http.MethodPost, "/agents", agent)
+	status, body = doJSON(t, ts, http.MethodPost, "/v1/agents", agent)
 	if status != http.StatusOK {
 		t.Fatalf("update status = %d, want 200 (%s)", status, body)
 	}
 
-	// Disable / enable.
-	status, _ = doJSON(t, ts, http.MethodPost, "/agents/digest/disable", nil)
+	// Disable via PUT, then re-enable.
+	status, _ = doJSON(t, ts, http.MethodPut, "/v1/agents/digest", map[string]any{"enabled": false})
 	if status != http.StatusOK {
 		t.Fatalf("disable status = %d, want 200", status)
 	}
-	status, body = doJSON(t, ts, http.MethodGet, "/agents/digest", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents/digest", nil)
 	if err := json.Unmarshal(body, &created); err != nil {
 		t.Fatal(err)
 	}
 	if created.Enabled {
 		t.Fatalf("agent still enabled after disable")
 	}
-	status, _ = doJSON(t, ts, http.MethodPost, "/agents/digest/enable", nil)
+	status, _ = doJSON(t, ts, http.MethodPut, "/v1/agents/digest", map[string]any{"enabled": true})
 	if status != http.StatusOK {
 		t.Fatalf("enable status = %d, want 200", status)
 	}
@@ -139,7 +139,7 @@ func TestAPIAgentCRUD(t *testing.T) {
 
 func TestAPIAgentNotFound(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	status, _ := doJSON(t, ts, http.MethodGet, "/agents/missing", nil)
+	status, _ := doJSON(t, ts, http.MethodGet, "/v1/agents/missing", nil)
 	if status != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", status)
 	}
@@ -148,7 +148,7 @@ func TestAPIAgentNotFound(t *testing.T) {
 func TestAPIRunsEmpty(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
 
-	status, body := doJSON(t, ts, http.MethodGet, "/runs", nil)
+	status, body := doJSON(t, ts, http.MethodGet, "/v1/agents/nope/runs", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list runs status = %d, want 200 (%s)", status, body)
 	}
@@ -160,21 +160,30 @@ func TestAPIRunsEmpty(t *testing.T) {
 		t.Fatalf("runs len = %d, want 0", len(runs))
 	}
 
-	status, _ = doJSON(t, ts, http.MethodGet, "/runs/nope", nil)
+	status, _ = doJSON(t, ts, http.MethodGet, "/v1/runs/nope", nil)
 	if status != http.StatusNotFound {
 		t.Fatalf("get run status = %d, want 404", status)
 	}
-	status, _ = doJSON(t, ts, http.MethodGet, "/runs/nope/events", nil)
+	status, _ = doJSON(t, ts, http.MethodGet, "/v1/runs/nope/events", nil)
 	if status != http.StatusNotFound {
 		t.Fatalf("get events status = %d, want 404", status)
 	}
 }
 
-func TestAPIRunRequiresAgentID(t *testing.T) {
+func TestAPIRunBadBody(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	status, _ := doJSON(t, ts, http.MethodPost, "/runs", map[string]any{"input": "hi"})
-	if status != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", status)
+	// Malformed JSON body on invoke -> 400.
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/agents/x/invoke", strings.NewReader("{not json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
 }
 
@@ -197,28 +206,33 @@ func TestAPIInvokeEndToEnd(t *testing.T) {
 		"enabled":     true,
 		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	status, body := doJSON(t, ts, http.MethodPost, "/agents", agent)
+	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", agent)
 	if status != http.StatusCreated {
 		t.Fatalf("create agent status = %d, want 201 (%s)", status, body)
 	}
 
-	// Invoke via the API.
-	status, body = doJSON(t, ts, http.MethodPost, "/runs", map[string]any{"agent_id": "email-digest", "input": "hello"})
+	var run atc.Run
+
+	// Invoke via the API: POST /v1/agents/:id/invoke -> 202 {"run_id":...}.
+	status, body = doJSON(t, ts, http.MethodPost, "/v1/agents/email-digest/invoke", map[string]any{"input": "hello"})
 	if status != http.StatusAccepted {
 		t.Fatalf("invoke status = %d, want 202 (%s)", status, body)
 	}
-	var run atc.Run
-	if err := json.Unmarshal(body, &run); err != nil {
+	var inv struct {
+		RunID string `json:"run_id"`
+	}
+	if err := json.Unmarshal(body, &inv); err != nil {
 		t.Fatal(err)
 	}
-	if run.Trigger != "http" {
-		t.Fatalf("trigger = %q, want http", run.Trigger)
+	if inv.RunID == "" {
+		t.Fatalf("invoke body = %s", body)
 	}
+	run.ID = inv.RunID
 
 	// Poll the run to completion.
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		status, body = doJSON(t, ts, http.MethodGet, "/runs/"+run.ID, nil)
+		status, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+run.ID, nil)
 		if status != http.StatusOK {
 			t.Fatalf("get run status = %d (%s)", status, body)
 		}
@@ -243,7 +257,7 @@ done:
 	}
 
 	// Events are exposed over the API.
-	status, body = doJSON(t, ts, http.MethodGet, "/runs/"+run.ID+"/events", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+run.ID+"/events", nil)
 	if status != http.StatusOK {
 		t.Fatalf("events status = %d, want 200", status)
 	}

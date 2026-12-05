@@ -11,27 +11,31 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 )
 
-// Handler returns the HTTP API router for the server. All endpoints are
-// JSON. Errors use the APIError envelope (see errors.go) with a status
-// code derived from the typed error.
+// Handler returns the HTTP API router for the server, wired to the spec's
+// /v1 paths (see spec §5). All endpoints are JSON. Errors use the
+// {"error": {...}} envelope (see errors.go) with a status code derived from
+// the typed error.
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.RequestID)
 
-	r.Get("/healthz", s.handleHealth)
+	r.Get("/v1/health", s.handleHealth)
+	r.Get("/v1/stats", s.handleStats)
 
-	r.Post("/agents", s.handleCreateAgent)
-	r.Get("/agents", s.handleListAgents)
-	r.Get("/agents/{id}", s.handleGetAgent)
-	r.Post("/agents/{id}/enable", s.handleEnableAgent)
-	r.Post("/agents/{id}/disable", s.handleDisableAgent)
+	r.Post("/v1/reload", s.handleReload)
 
-	r.Post("/runs", s.handleCreateRun)
-	r.Get("/runs", s.handleListRuns)
-	r.Get("/runs/{id}", s.handleGetRun)
-	r.Get("/runs/{id}/events", s.handleListEvents)
+	r.Post("/v1/agents", s.handleCreateAgent)
+	r.Get("/v1/agents", s.handleListAgents)
+	r.Put("/v1/agents/{id}", s.handleUpdateAgent)
+	r.Delete("/v1/agents/{id}", s.handleDeleteAgent)
+	r.Get("/v1/agents/{id}", s.handleGetAgent)
+	r.Post("/v1/agents/{id}/invoke", s.handleInvokeAgent)
+
+	r.Get("/v1/agents/{id}/runs", s.handleListAgentRuns)
+	r.Get("/v1/runs/{id}", s.handleGetRun)
+	r.Get("/v1/runs/{id}/events", s.handleListEvents)
 
 	return r
 }
@@ -44,8 +48,18 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// writeAPIError maps a typed error to an HTTP status and writes the
-// APIError envelope.
+// apiErrorBody is the spec §5 error envelope: {"error": {type,message,agent_id}}.
+type apiErrorBody struct {
+	Error *APIError `json:"error"`
+}
+
+// writeErr writes the spec error envelope for a typed error.
+func writeErr(w http.ResponseWriter, status int, err error, agentID string) {
+	writeJSON(w, status, apiErrorBody{Error: NewAPIError(err, status, agentID)})
+}
+
+// writeAPIError maps a typed error to an HTTP status and writes the error
+// envelope.
 func (s *Server) writeAPIError(w http.ResponseWriter, err error, agentID string) {
 	status := http.StatusInternalServerError
 	switch {
@@ -56,16 +70,59 @@ func (s *Server) writeAPIError(w http.ResponseWriter, err error, agentID string)
 	case errors.Is(err, ErrQueueFull):
 		status = http.StatusTooManyRequests
 	}
-	writeJSON(w, status, NewAPIError(err, status, agentID))
+	writeErr(w, status, err, agentID)
 }
 
-// --- health ---
+// --- health / stats ---
 
-func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+func (s *Server) handleHealth(w http.ResponseWriter, req *http.Request) {
+	agents, err := s.store.ListAgents(req.Context(), ListOpts{})
+	agentCount := 0
+	if err == nil {
+		agentCount = len(agents)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"agents":  agentCount,
+		"running": s.running.Load(),
+	})
 }
 
-// agentIn is the request body for POST /agents.
+func (s *Server) handleStats(w http.ResponseWriter, req *http.Request) {
+	// completed_today and cost_today aggregate runs since the start of the
+	// day (UTC). A generous limit keeps this a single query for v1.
+	today := time.Now().UTC().Format("2006-01-02")
+	runs, err := s.store.ListRuns(req.Context(), RunQuery{Since: today, Limit: 10_000})
+	if err != nil {
+		s.writeAPIError(w, err, "")
+		return
+	}
+	var completedToday int
+	var costToday float64
+	for _, r := range runs {
+		if r.Status == StatusOK {
+			completedToday++
+		}
+		costToday += r.CostUSD
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"running":         s.running.Load(),
+		"queued":          s.queued.Load(),
+		"completed_today": completedToday,
+		"cost_today_usd":  costToday,
+	})
+}
+
+func (s *Server) handleReload(w http.ResponseWriter, req *http.Request) {
+	res, err := s.Reload(req.Context())
+	if err != nil {
+		s.writeAPIError(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// agentIn is the request body for POST/PUT /v1/agents.
 type agentIn struct {
 	Agent `json:",inline"`
 }
@@ -75,13 +132,13 @@ type agentIn struct {
 func (s *Server) handleCreateAgent(w http.ResponseWriter, req *http.Request) {
 	var in agentIn
 	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, NewAPIError(err, http.StatusBadRequest, ""))
+		writeErr(w, http.StatusBadRequest, err, "")
 		return
 	}
 	a := in.Agent
 	if a.ID == "" {
 		err := errors.New("agent id is required")
-		writeJSON(w, http.StatusBadRequest, NewAPIError(err, http.StatusBadRequest, ""))
+		writeErr(w, http.StatusBadRequest, err, "")
 		return
 	}
 	a.Source = SourceAPI
@@ -128,13 +185,48 @@ func (s *Server) handleListAgents(w http.ResponseWriter, req *http.Request) {
 	}
 	agents, err := s.store.ListAgents(req.Context(), opts)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, NewAPIError(err, http.StatusInternalServerError, ""))
+		writeErr(w, http.StatusInternalServerError, err, "")
 		return
 	}
 	if agents == nil {
 		agents = []*Agent{}
 	}
 	writeJSON(w, http.StatusOK, agents)
+}
+
+// handleUpdateAgent hot-patches an existing agent (spec: PUT). 404 if the
+// agent does not exist.
+func (s *Server) handleUpdateAgent(w http.ResponseWriter, req *http.Request) {
+	id := chi.URLParam(req, "id")
+	var in agentIn
+	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err, id)
+		return
+	}
+	a := in.Agent
+	a.ID = id
+	a.Source = SourceAPI
+	existing, err := s.store.GetAgent(req.Context(), id)
+	if err != nil {
+		s.writeAPIError(w, err, id)
+		return
+	}
+	a.CreatedAt = existing.CreatedAt
+	a.UpdatedAt = time.Now().UTC()
+	if err := s.store.UpdateAgent(req.Context(), &a); err != nil {
+		s.writeAPIError(w, err, id)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) handleDeleteAgent(w http.ResponseWriter, req *http.Request) {
+	id := chi.URLParam(req, "id")
+	if err := s.store.DeleteAgent(req.Context(), id); err != nil {
+		s.writeAPIError(w, err, id)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleGetAgent(w http.ResponseWriter, req *http.Request) {
@@ -147,60 +239,32 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, a)
 }
 
-func (s *Server) toggleAgent(w http.ResponseWriter, req *http.Request, enable bool) {
+// invokeIn is the request body for POST /v1/agents/:id/invoke.
+type invokeIn struct {
+	Input string `json:"input,omitempty"`
+}
+
+// handleInvokeAgent enqueues an agent invocation (id from the URL) and
+// returns the reserved run id as 202 {"run_id": "..."}.
+func (s *Server) handleInvokeAgent(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
-	a, err := s.store.GetAgent(req.Context(), id)
-	if err != nil {
-		s.writeAPIError(w, err, id)
-		return
-	}
-	a.Enabled = enable
-	a.UpdatedAt = time.Now().UTC()
-	if err := s.store.UpdateAgent(req.Context(), a); err != nil {
-		s.writeAPIError(w, err, id)
-		return
-	}
-	writeJSON(w, http.StatusOK, a)
-}
-
-func (s *Server) handleEnableAgent(w http.ResponseWriter, req *http.Request) {
-	s.toggleAgent(w, req, true)
-}
-
-func (s *Server) handleDisableAgent(w http.ResponseWriter, req *http.Request) {
-	s.toggleAgent(w, req, false)
-}
-
-// runIn is the request body for POST /runs.
-type runIn struct {
-	AgentID string `json:"agent_id"`
-	Input   string `json:"input,omitempty"`
-}
-
-// handleCreateRun enqueues an agent invocation and returns the reserved run.
-func (s *Server) handleCreateRun(w http.ResponseWriter, req *http.Request) {
-	var in runIn
+	var in invokeIn
 	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-		writeJSON(w, http.StatusBadRequest, NewAPIError(err, http.StatusBadRequest, ""))
+		writeErr(w, http.StatusBadRequest, err, id)
 		return
 	}
-	if in.AgentID == "" {
-		err := errors.New("agent_id is required")
-		writeJSON(w, http.StatusBadRequest, NewAPIError(err, http.StatusBadRequest, ""))
-		return
-	}
-	r, err := s.Invoke(req.Context(), in.AgentID, in.Input, "http")
+	r, err := s.Invoke(req.Context(), id, in.Input, "http")
 	if err != nil {
-		s.writeAPIError(w, err, in.AgentID)
+		s.writeAPIError(w, err, id)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, r)
+	writeJSON(w, http.StatusAccepted, map[string]string{"run_id": r.ID})
 }
 
-func (s *Server) handleListRuns(w http.ResponseWriter, req *http.Request) {
-	q := RunQuery{}
+func (s *Server) handleListAgentRuns(w http.ResponseWriter, req *http.Request) {
+	id := chi.URLParam(req, "id")
+	q := RunQuery{AgentID: id}
 	query := req.URL.Query()
-	q.AgentID = query.Get("agent_id")
 	q.Status = query.Get("status")
 	q.Since = query.Get("since")
 	if v := query.Get("limit"); v != "" {
@@ -210,7 +274,7 @@ func (s *Server) handleListRuns(w http.ResponseWriter, req *http.Request) {
 	}
 	runs, err := s.store.ListRuns(req.Context(), q)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, NewAPIError(err, http.StatusInternalServerError, ""))
+		writeErr(w, http.StatusInternalServerError, err, id)
 		return
 	}
 	if runs == nil {
@@ -223,10 +287,10 @@ func (s *Server) handleGetRun(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	r, err := s.store.GetRun(req.Context(), id)
 	if err != nil || r == nil {
-		err := NewAPIError(err, http.StatusNotFound, id)
-		err.Type = "run_not_found"
-		err.Message = "run '" + id + "' does not exist"
-		writeJSON(w, http.StatusNotFound, err)
+		apiErr := NewAPIError(err, http.StatusNotFound, id)
+		apiErr.Type = "run_not_found"
+		apiErr.Message = "run '" + id + "' does not exist"
+		writeJSON(w, http.StatusNotFound, apiErrorBody{Error: apiErr})
 		return
 	}
 	writeJSON(w, http.StatusOK, r)
@@ -236,21 +300,21 @@ func (s *Server) handleListEvents(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	r, err := s.store.GetRun(req.Context(), id)
 	if err != nil || r == nil {
-		err := NewAPIError(err, http.StatusNotFound, id)
-		err.Type = "run_not_found"
-		err.Message = "run '" + id + "' does not exist"
-		writeJSON(w, http.StatusNotFound, err)
+		apiErr := NewAPIError(err, http.StatusNotFound, id)
+		apiErr.Type = "run_not_found"
+		apiErr.Message = "run '" + id + "' does not exist"
+		writeJSON(w, http.StatusNotFound, apiErrorBody{Error: apiErr})
 		return
 	}
 	after := 0
-	if v := req.URL.Query().Get("after"); v != "" {
+	if v := req.URL.Query().Get("after_seq"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			after = n
 		}
 	}
 	events, err := s.store.ListEvents(req.Context(), id, after)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, NewAPIError(err, http.StatusInternalServerError, ""))
+		writeErr(w, http.StatusInternalServerError, err, "")
 		return
 	}
 	if events == nil {
