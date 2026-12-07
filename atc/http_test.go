@@ -269,3 +269,96 @@ done:
 		t.Fatalf("expected events for run %s", run.ID)
 	}
 }
+
+// TestAgentViews tracks per-agent live status via GET /v1/agents: the running
+// count and last_run reference as a run progresses from none -> running -> ok.
+func TestAgentViews(t *testing.T) {
+	if _, err := os.Stat(scenarioPath(t)); err != nil {
+		t.Skip("scenario missing: " + err.Error())
+	}
+	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
+	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
+
+	agent := map[string]any{
+		"id":          "view-test",
+		"name":        "View Test",
+		"prompt":      "Summarize",
+		"model":       "anthropic/claude-sonnet-4-6",
+		"max_runtime": "30s",
+		"max_rounds":  5,
+		"enabled":     true,
+		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+	}
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents", agent); status != http.StatusCreated {
+		t.Fatalf("create agent status = %d", status)
+	}
+
+	// Before any run: running=0, last_run absent.
+	var views []map[string]any
+	if status, body := doJSON(t, ts, http.MethodGet, "/v1/agents", nil); status != http.StatusOK {
+		t.Fatalf("list status = %d", status)
+	} else if err := json.Unmarshal(body, &views); err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 1 {
+		t.Fatalf("views len = %d, want 1", len(views))
+	}
+	if v, _ := views[0]["running"].(float64); v != 0 {
+		t.Fatalf("running = %v, want 0", views[0]["running"])
+	}
+	if views[0]["last_run"] != nil {
+		t.Fatalf("last_run = %v, want nil", views[0]["last_run"])
+	}
+
+	// Invoke and poll to completion.
+	var inv struct {
+		RunID string `json:"run_id"`
+	}
+	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents/view-test/invoke", map[string]any{"input": "hello"})
+	if status != http.StatusAccepted {
+		t.Fatalf("invoke status = %d", status)
+	}
+	if err := json.Unmarshal(body, &inv); err != nil {
+		t.Fatal(err)
+	}
+	var r atc.Run
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		_, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID, nil)
+		if err := json.Unmarshal(body, &r); err != nil {
+			t.Fatal(err)
+		}
+		switch r.Status {
+		case atc.StatusOK, atc.StatusError, atc.StatusTimeout, atc.StatusMaxRounds:
+			goto done
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run %s did not complete", inv.RunID)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+done:
+	if r.Status != atc.StatusOK {
+		t.Fatalf("run status = %q, want ok", r.Status)
+	}
+
+	// After completion: last_run references the finished run; running back to 0.
+	_, body = doJSON(t, ts, http.MethodGet, "/v1/agents", nil)
+	views = nil
+	if err := json.Unmarshal(body, &views); err != nil {
+		t.Fatal(err)
+	}
+	lastRun, ok := views[0]["last_run"].(map[string]any)
+	if !ok || lastRun == nil {
+		t.Fatalf("last_run = %v, want a run ref", views[0]["last_run"])
+	}
+	if lastRun["id"] != inv.RunID {
+		t.Fatalf("last_run.id = %v, want %s", lastRun["id"], inv.RunID)
+	}
+	if lastRun["status"] != atc.StatusOK {
+		t.Fatalf("last_run.status = %v, want ok", lastRun["status"])
+	}
+	if v, _ := views[0]["running"].(float64); v != 0 {
+		t.Fatalf("running = %v, want 0 after completion", views[0]["running"])
+	}
+}

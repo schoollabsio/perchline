@@ -1,6 +1,7 @@
 package atc
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -182,6 +183,40 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
+// runRef is a compact reference to an agent's most recent run.
+type runRef struct {
+	ID        string     `json:"id"`
+	Status    string     `json:"status"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+}
+
+// agentView enriches an agent with live status for the listing endpoint: the
+// number of runs active right now and the most recent run's state. It answers
+// the "which agents are running" question in a single call.
+type agentView struct {
+	Agent
+	Running int     `json:"running"`
+	LastRun *runRef `json:"last_run,omitempty"`
+}
+
+// agentViews annotates each agent with live run status. It issues one query per
+// agent for active runs and one for the latest run.
+func (s *Server) agentViews(ctx context.Context, agents []*Agent) []*agentView {
+	views := make([]*agentView, 0, len(agents))
+	for _, a := range agents {
+		v := &agentView{Agent: *a}
+		if active, err := s.store.ListRuns(ctx, RunQuery{AgentID: a.ID, Status: StatusRunning}); err == nil {
+			v.Running = len(active)
+		}
+		if latest, err := s.store.ListRuns(ctx, RunQuery{AgentID: a.ID, Limit: 1}); err == nil && len(latest) > 0 {
+			r := latest[0]
+			v.LastRun = &runRef{ID: r.ID, Status: r.Status, StartedAt: r.StartedAt}
+		}
+		views = append(views, v)
+	}
+	return views
+}
+
 func (s *Server) handleListAgents(w http.ResponseWriter, req *http.Request) {
 	opts := ListOpts{}
 	if v := req.URL.Query().Get("enabled"); v != "" {
@@ -200,7 +235,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, req *http.Request) {
 	if agents == nil {
 		agents = []*Agent{}
 	}
-	writeJSON(w, http.StatusOK, agents)
+	writeJSON(w, http.StatusOK, s.agentViews(req.Context(), agents))
 }
 
 // handleUpdateAgent hot-patches an existing agent (spec: PUT). 404 if the

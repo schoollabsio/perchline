@@ -37,7 +37,7 @@ func (e *execFlags) add(fs *flag.FlagSet) {
 	e.image = fs.String("image", envOr("ATC_IMAGE", ""), "base container image (execution=container)")
 	e.memory = fs.String("memory", envOr("ATC_MEMORY", ""), "container memory limit (--memory)")
 	e.cpus = fs.String("cpus", envOr("ATC_CPUS", ""), "container CPU limit (--cpus)")
-	e.network = fs.String("network", envOr("ATC_NETWORK", "none"), "container network mode (--network); 'none' = no network")
+	e.network = fs.String("network", envOr("ATC_NETWORK", "bridge"), "container network mode (--network); 'bridge' = default egress (needed for pi->provider), 'none' = no network")
 	e.dockerBin = fs.String("docker-binary", envOr("ATC_DOCKER_BINARY", "docker"), "docker binary path or name on PATH")
 }
 
