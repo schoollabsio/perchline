@@ -82,13 +82,11 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 	}
 	defer func() { _ = cmd.Process.Kill() }()
 
-	resp, err := client.SendTask(ctx, piadapter.Task{
-		Content:   a.Prompt,
-		Input:     r.Input,
-		MaxRounds: a.MaxRounds,
+	resp, err := client.SendPrompt(ctx, piadapter.Prompt{
+		Message: firstNonEmpty(strings.TrimSpace(r.Input), a.Prompt),
 	})
 	if err != nil {
-		settle(StatusError, "", fmt.Sprintf("send task: %v", err), 0, 0)
+		settle(StatusError, "", fmt.Sprintf("send prompt: %v", err), 0, 0)
 		e.logError("send %s: %v", a.ID, err)
 		return
 	}
@@ -98,52 +96,89 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 		return
 	}
 
-	// Collect events until a terminal event or ctx cancellation.
-	var textOut strings.Builder
-	var completeOut string
-	var errOut, errMsg string
-	var tokensIn, tokensOut int
-	done := false
+	// Collect events until pi settles (agent_settled) or exits. pi streams
+	// message_update deltas (text/toolcall), tool_execution_* events, and
+	// auto_retry_end; agent_settled is the terminal signal.
+	var (
+		textOut       strings.Builder
+		finalText     string
+		usageIn       int
+		usageOut      int
+		providerError bool
+		settled       bool
+		inToolCall    bool
+	)
+
 	for ev := range client.Events() {
 		switch ev.Type {
-		case piadapter.EventText:
-			textOut.WriteString(extractText(ev.Raw))
-			emit(&RunEvent{RunID: r.ID, Type: EventText, Data: string(ev.Raw)})
-		case piadapter.EventToolCall:
-			emit(&RunEvent{RunID: r.ID, Type: EventToolCall, Data: string(ev.Raw)})
-		case piadapter.EventToolResult:
+		case piadapter.EventMessageUpdate:
+			var mu struct {
+				Usage struct {
+					Input  int `json:"input"`
+					Output int `json:"output"`
+				} `json:"usage"`
+				Assistant struct {
+					Type    string `json:"type"`
+					Delta   string `json:"delta"`
+					Content string `json:"content"`
+				} `json:"assistantMessageEvent"`
+			}
+			_ = json.Unmarshal(ev.Raw, &mu)
+			if mu.Usage.Input != 0 || mu.Usage.Output != 0 {
+				usageIn, usageOut = mu.Usage.Input, mu.Usage.Output
+			}
+			switch mu.Assistant.Type {
+			case "text_delta":
+				textOut.WriteString(mu.Assistant.Delta)
+				emit(&RunEvent{RunID: r.ID, Type: EventText, Data: string(ev.Raw)})
+			case "text_end":
+				textOut.WriteString(mu.Assistant.Content)
+			case "toolcall_delta":
+				if !inToolCall {
+					inToolCall = true
+					emit(&RunEvent{RunID: r.ID, Type: EventToolCall, Data: string(ev.Raw)})
+				}
+			case "toolcall_end":
+				inToolCall = false
+			}
+		case piadapter.EventMessageEnd:
+			if t := extractMessageText(ev.Raw); t != "" {
+				finalText = t
+			}
+		case piadapter.EventToolExecEnd:
 			emit(&RunEvent{RunID: r.ID, Type: EventToolResult, Data: string(ev.Raw)})
-		case piadapter.EventComplete:
+		case piadapter.EventAutoRetryEnd:
+			var ar struct {
+				Success bool `json:"success"`
+			}
+			if _ = json.Unmarshal(ev.Raw, &ar); !ar.Success {
+				providerError = true
+			}
+		case piadapter.EventAgentSettled:
+			settled = true
 			emit(&RunEvent{RunID: r.ID, Type: EventComplete, Data: string(ev.Raw)})
-			completeOut = extractOutput(ev.Raw)
-			tokensIn, tokensOut = extractUsage(ev.Raw)
-			done = true
-		case piadapter.EventError:
-			emit(&RunEvent{RunID: r.ID, Type: EventError, Data: string(ev.Raw)})
-			errOut = firstNonEmpty(completeOut, textOut.String())
-			errMsg = extractError(ev.Raw)
-			done = true
 		}
-		if done {
+		if settled {
 			break
 		}
 	}
 
 	// Determine final status. settle runs exactly once.
+	output := firstNonEmpty(finalText, textOut.String())
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
-		settle(StatusTimeout, firstNonEmpty(completeOut, textOut.String()), "max_runtime exceeded", tokensIn, tokensOut)
-	case done && errMsg != "":
-		settle(StatusError, errOut, errMsg, tokensIn, tokensOut)
-	case done:
-		settle(StatusOK, firstNonEmpty(completeOut, textOut.String()), "", tokensIn, tokensOut)
+		settle(StatusTimeout, output, "max_runtime exceeded", usageIn, usageOut)
+	case settled && providerError:
+		settle(StatusError, output, "provider request failed after retries", usageIn, usageOut)
+	case settled:
+		settle(StatusOK, output, "", usageIn, usageOut)
 	default:
-		// pi exited without a terminal event; reap to learn its status.
+		// pi exited without agent_settled; reap to learn its status.
 		exitErr := client.Wait()
 		if exitErr != nil {
-			settle(StatusError, firstNonEmpty(completeOut, textOut.String()), fmt.Sprintf("pi exited: %v", exitErr), tokensIn, tokensOut)
+			settle(StatusError, output, fmt.Sprintf("pi exited: %v", exitErr), usageIn, usageOut)
 		} else {
-			settle(StatusOK, firstNonEmpty(completeOut, textOut.String()), "", tokensIn, tokensOut)
+			settle(StatusOK, output, "", usageIn, usageOut)
 		}
 	}
 
@@ -169,7 +204,7 @@ func (e *executor) prepareAgent(a *Agent) error {
 	cfg := piConfig{
 		Model:      a.Model,
 		ModelOpts:  a.ModelOpts,
-		System:     a.ModelOpts.System,
+		System:     agentSystemPrompt(a),
 		Extensions: []string{"deno_run.ts"},
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
@@ -197,12 +232,28 @@ func (e *executor) spawnPi(a *Agent) (*piadapter.Client, *exec.Cmd, error) {
 	env = append(env, e.agentEnv(a)...)
 	env = append(env, e.providerKeys()...)
 
+	// Resolve the provider explicitly so pi routes to the right backend.
+	// An explicit Agent.Provider wins; otherwise infer from the model
+	// string (e.g. "amazon/ergo-1.0" -> "amazon").
+	provider := strings.TrimSpace(a.Provider)
+	if provider == "" {
+		m := strings.TrimSpace(a.Model)
+		if i := strings.IndexByte(m, '/'); i > 0 {
+			provider = m[:i]
+		} else {
+			provider = m
+		}
+	}
+
 	cfg := piadapter.LaunchConfig{
-		Binary:     e.piBinary,
-		Dir:        filepath.Join(dir, "workspace"),
-		Extension:  extPath,
-		SessionDir: filepath.Join(dir, ".pi"),
-		Env:        env,
+		Binary:       e.piBinary,
+		Dir:          filepath.Join(dir, "workspace"),
+		Extension:    extPath,
+		SessionDir:   filepath.Join(dir, ".pi"),
+		Provider:     provider,
+		Model:        a.Model,
+		SystemPrompt: agentSystemPrompt(a),
+		Env:          env,
 	}
 	return piadapter.StartProcess(cfg)
 }
@@ -283,50 +334,41 @@ func DenoEnvArgs(allowFlags []string, imports map[string]string, denoBinary stri
 
 // --- event extraction helpers ---
 
-func extractText(raw json.RawMessage) string {
+// agentSystemPrompt combines the agent's instruction prompt with any
+// additional model_opts.system into pi's single system prompt.
+func agentSystemPrompt(a *Agent) string {
+	var sb strings.Builder
+	if p := strings.TrimSpace(a.Prompt); p != "" {
+		sb.WriteString(p)
+	}
+	if s := strings.TrimSpace(a.ModelOpts.System); s != "" {
+		if sb.Len() > 0 {
+			sb.WriteString("\n\n")
+		}
+		sb.WriteString(s)
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+// extractMessageText returns the assistant text content of a message_end
+// event (pi agent-message content blocks).
+func extractMessageText(raw json.RawMessage) string {
 	var m struct {
-		Text  string `json:"text"`
-		Delta string `json:"delta"`
+		Message struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"message"`
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return ""
 	}
-	if m.Text != "" {
-		return m.Text
+	var sb strings.Builder
+	for _, b := range m.Message.Content {
+		if b.Type == "text" {
+			sb.WriteString(b.Text)
+		}
 	}
-	return m.Delta
-}
-
-func extractOutput(raw json.RawMessage) string {
-	var m struct {
-		Output string `json:"output"`
-	}
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return ""
-	}
-	return m.Output
-}
-
-func extractError(raw json.RawMessage) string {
-	var m struct {
-		Error   string `json:"error"`
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return "error"
-	}
-	return firstNonEmpty(m.Error, m.Message, "tool error")
-}
-
-func extractUsage(raw json.RawMessage) (int, int) {
-	var m struct {
-		Usage struct {
-			Input  int `json:"input"`
-			Output int `json:"output"`
-		} `json:"usage"`
-	}
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return 0, 0
-	}
-	return m.Usage.Input, m.Usage.Output
+	return strings.TrimSpace(sb.String())
 }

@@ -81,13 +81,13 @@ func (c *Client) Exited() <-chan struct{} { return c.exited }
 // GetExitErr returns the process-wait error, if any.
 func (c *Client) GetExitErr() error { return c.exitErr }
 
-// SendTask sends the task command and waits for pi's response envelope.
+// SendPrompt sends the prompt command and waits for pi's response envelope.
 // The ctx bounds the wait; it does not bound pi's execution.
-func (c *Client) SendTask(ctx context.Context, t Task) (Response, error) {
-	if t.ID == "" {
-		t.ID = fmt.Sprintf("t%d", c.nextID.Add(1))
+func (c *Client) SendPrompt(ctx context.Context, p Prompt) (Response, error) {
+	if p.ID == "" {
+		p.ID = fmt.Sprintf("p%d", c.nextID.Add(1))
 	}
-	t.Type = "task"
+	p.Type = "prompt"
 
 	ch := make(chan pendingResult, 1)
 	c.pendingMu.Lock()
@@ -95,19 +95,19 @@ func (c *Client) SendTask(ctx context.Context, t Task) (Response, error) {
 		c.pendingMu.Unlock()
 		return Response{}, errors.New("piadapter: sidecar not running")
 	}
-	c.pending[t.ID] = ch
+	c.pending[p.ID] = ch
 	c.pendingMu.Unlock()
 
-	if err := c.writeJSON(t); err != nil {
-		c.dropPending(t.ID)
-		return Response{}, fmt.Errorf("piadapter: send task: %w", err)
+	if err := c.writeJSON(p); err != nil {
+		c.dropPending(p.ID)
+		return Response{}, fmt.Errorf("piadapter: send prompt: %w", err)
 	}
 
 	select {
 	case res := <-ch:
 		return res.resp, res.err
 	case <-ctx.Done():
-		c.dropPending(t.ID)
+		c.dropPending(p.ID)
 		return Response{}, ctx.Err()
 	case <-c.exited:
 		return Response{}, errors.New("piadapter: sidecar exited mid-task")

@@ -4,7 +4,7 @@
 //
 // It reads JSONL commands on stdin and writes JSONL responses/events on
 // stdout, framed per piadapter/protocol.go: records are split on '\n'.
-// When it receives a "task" command it answers with a response envelope,
+// When it receives a "prompt" command it answers with a response envelope,
 // then replays the events from a scenario file (one per invocation),
 // then exits. Without -scenario it replays a tiny built-in scenario so
 // `fakepi` works out of the box.
@@ -45,20 +45,31 @@ func LoadScenario(path string) (*Scenario, error) {
 }
 
 // defaultScenario is used when no -scenario is given: a trivial
-// text->complete flow that echoes the task input.
+// text->settled flow that echoes the task input, in pi's rpc event format.
 func defaultScenario(input string) *Scenario {
-	complete := map[string]any{
-		"type":   "complete",
-		"output": "[fakepi] canned output for input: " + input,
-		"usage":  map[string]int{"input": 10, "output": 10},
-	}
+	out := "[fakepi] canned output for input: " + input
 	return &Scenario{
 		Name: "default",
 		Events: []EventStep{
 			{Emit: map[string]any{"type": "agent_start"}},
-			{Emit: map[string]any{"type": "text", "text": "[fakepi] processing"}},
-			{Emit: complete},
-			{Emit: map[string]any{"type": "agent_end"}},
+			{
+				Emit: map[string]any{
+					"type":                  "message_update",
+					"assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "[fakepi] processing"},
+					"usage":                 map[string]int{"input": 10, "output": 10},
+				},
+			},
+			{
+				Emit: map[string]any{
+					"type": "message_end",
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": []any{map[string]any{"type": "text", "text": out}},
+						"usage":   map[string]int{"input": 10, "output": 10},
+					},
+				},
+			},
+			{Emit: map[string]any{"type": "agent_settled"}},
 		},
 	}
 }

@@ -3,33 +3,40 @@
 // correlation, and the raw event stream. It deliberately knows nothing
 // about ATC's domain: the executor in package atc does the domain work.
 //
-// ATC talks to pi in a simple "task" model: ATC spawns pi in --mode rpc,
-// sends a single "task" command (the agent's prompt + optional input),
-// then reads a stream of events off pi's stdout until pi emits a terminal
-// event ("complete" or "error") or the process exits.
+// ATC talks to pi in pi's native rpc mode (spawned with `--mode rpc`):
+// ATC sends a single "prompt" command (the user message), then reads a
+// stream of agent events off pi's stdout until pi emits a terminal event
+// ("agent_settled") or the process exits. Events are passed through raw;
+// the executor decodes the fields it cares about. See the pi repo
+// (docs/rpc.md) for the wire spec.
 package piadapter
 
 import "encoding/json"
 
-// Event type constants. These are the "type" fields pi emits on its
-// stdout stream. ATC's run_events table stores these verbatim.
+// pi event `type` fields. These are passed through verbatim to ATC, which
+// maps them onto its own RunEvent taxonomy. Terminal signal is
+// "agent_settled" (the agent will not continue through retry/compaction).
 const (
-	EventAgentStart = "agent_start" // invocation began
-	EventText       = "text"        // a piece of assistant text
-	EventToolCall   = "tool_call"   // pi is about to run a tool
-	EventToolResult = "tool_result" // a tool finished
-	EventComplete   = "complete"    // terminal: final output captured
-	EventError      = "error"       // terminal: failure
-	EventAgentEnd   = "agent_end"   // pi settled the invocation
+	EventAgentStart     = "agent_start"
+	EventTurnStart      = "turn_start"
+	EventMessageStart   = "message_start"
+	EventMessageUpdate  = "message_update"
+	EventMessageEnd     = "message_end"
+	EventToolExecStart  = "tool_execution_start"
+	EventToolExecUpdate = "tool_execution_update"
+	EventToolExecEnd    = "tool_execution_end"
+	EventAgentEnd       = "agent_end"
+	EventAgentSettled   = "agent_settled"
+	EventAutoRetryEnd   = "auto_retry_end"
 )
 
-// Task is the command ATC sends to pi to start one agent invocation.
-type Task struct {
-	Type      string `json:"type"` // always "task"
-	ID        string `json:"id"`
-	Content   string `json:"content"` // the agent's prompt (the user message)
-	Input     string `json:"input,omitempty"`
-	MaxRounds int    `json:"maxRounds,omitempty"` // 0 = pi default
+// Prompt is the command ATC sends to pi to start one agent invocation.
+// It maps to pi's rpc "prompt" command; Message is the user message. pi's
+// system prompt is supplied separately at launch (LaunchConfig.SystemPrompt).
+type Prompt struct {
+	ID      string `json:"id,omitempty"`
+	Type    string `json:"type"` // always "prompt"
+	Message string `json:"message"`
 }
 
 // Response is a pi response envelope to a command that expects one.

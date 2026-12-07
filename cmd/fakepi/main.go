@@ -55,7 +55,7 @@ func main() {
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
-			if t, ok := isTask(line); ok {
+			if t, ok := isPrompt(line); ok {
 				// Lazy-load the default scenario now that we know the input.
 				if scen == nil {
 					scen, scenErr = loadOrDefault(scenarioPath, t["input"].(string))
@@ -80,14 +80,14 @@ func main() {
 	}
 }
 
-// isTask reports whether line is a JSON "task" command, returning it and
-// whether it was a task.
-func isTask(line []byte) (map[string]any, bool) {
+// isPrompt reports whether line is a JSON "prompt" command, returning it and
+// whether it was a prompt.
+func isPrompt(line []byte) (map[string]any, bool) {
 	var m map[string]any
 	if err := json.Unmarshal(line, &m); err != nil {
 		return nil, false
 	}
-	if m["type"] != "task" {
+	if m["type"] != "prompt" {
 		return nil, false
 	}
 	return m, true
@@ -97,7 +97,7 @@ func isTask(line []byte) (map[string]any, bool) {
 func respond(enc *json.Encoder, id any, success bool, errMsg string) error {
 	rec := map[string]any{
 		"type":    "response",
-		"command": "task",
+		"command": "prompt",
 		"success": success,
 	}
 	if id != nil {

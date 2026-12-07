@@ -1,47 +1,77 @@
 {
   "name": "email-digest",
   "events": [
-    {"emit": {"type": "agent_start"}, "delayMs": 10},
+    {"emit": {"type": "agent_start"}, "delayMs": 5},
     {
       "emit": {
-        "type": "text",
-        "text": "Reading today's inbox and grouping by sender..."
+        "type": "message_update",
+        "assistantMessageEvent": {"type": "text_delta", "delta": "Reading today's inbox and grouping by sender..."},
+        "usage": {"input": 120, "output": 40}
       },
-      "delayMs": 10
+      "delayMs": 5
     },
     {
       "emit": {
-        "type": "tool_call",
-        "toolCallId": "call_1",
-        "tool": "run_code",
-        "args": {"code": "readInbox()"
+        "type": "message_update",
+        "assistantMessageEvent": {"type": "toolcall_delta", "delta": "readInbox()"}
+      },
+      "delayMs": 5
+    },
+    {
+      "emit": {
+        "type": "message_update",
+        "assistantMessageEvent": {
+          "type": "toolcall_end",
+          "toolCall": {"id": "call_1", "name": "run_code", "arguments": {"code": "readInbox()"}}
         }
       },
-      "delayMs": 10
+      "delayMs": 5
     },
     {
       "emit": {
-        "type": "tool_result",
+        "type": "tool_execution_start",
         "toolCallId": "call_1",
-        "output": "3 messages from alice, bob, carol"
+        "toolName": "run_code",
+        "args": {"code": "readInbox()"}
       },
-      "delayMs": 10
+      "delayMs": 5
     },
     {
       "emit": {
-        "type": "text",
-        "text": "Flagging the urgent item from alice."
+        "type": "tool_execution_end",
+        "toolCallId": "call_1",
+        "toolName": "run_code",
+        "result": {"content": [{"type": "text", "text": "3 messages from alice, bob, carol"}]},
+        "isError": false
       },
-      "delayMs": 10
+      "delayMs": 5
     },
     {
       "emit": {
-        "type": "complete",
-        "output": "# Email Digest\n\n**TL;DR:** one urgent item from alice.\n\n- **alice** — Q4 roadmap (URGENT)\n- **bob** — lunch recs\n- **carol** — build green\n",
+        "type": "message_update",
+        "assistantMessageEvent": {"type": "text_delta", "delta": "Flagging the urgent item from alice.\n\n"},
         "usage": {"input": 240, "output": 95}
       },
-      "delayMs": 10
+      "delayMs": 5
     },
-    {"emit": {"type": "agent_end"}}
+    {
+      "emit": {
+        "type": "message_update",
+        "assistantMessageEvent": {"type": "text_end", "content": "Flagging the urgent item from alice.\n\n# Email Digest\n\n**TL;DR:** one urgent item from alice."}
+      },
+      "delayMs": 5
+    },
+    {
+      "emit": {
+        "type": "message_end",
+        "message": {
+          "role": "assistant",
+          "content": [{"type": "text", "text": "Flagging the urgent item from alice.\n\n# Email Digest\n\n**TL;DR:** one urgent item from alice."}],
+          "usage": {"input": 240, "output": 95}
+        }
+      },
+      "delayMs": 5
+    },
+    {"emit": {"type": "agent_settled"}, "delayMs": 5}
   ]
 }
