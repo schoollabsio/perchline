@@ -15,3 +15,7 @@ coverage.out
 # --- Agent / editor state ---
 /.coconut
 .DS_Store
+
+# --- Secrets (local-only, never commit) ---
+.env
+.env.local
