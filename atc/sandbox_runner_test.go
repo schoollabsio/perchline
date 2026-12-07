@@ -1,0 +1,130 @@
+package atc_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/schoollabsio/atc/atc"
+)
+
+// digestAgent and digestRun are a fakepi-backed agent/run pair (the
+// email-digest scenario emits text/tool_call/tool_result/text/complete).
+func digestAgent() *atc.Agent {
+	return &atc.Agent{
+		ID: "email-digest", Name: "Email Digest", Prompt: "Summarize the inbox",
+		Model: "anthropic/claude-sonnet-4-6", MaxRuntime: "30s", MaxRounds: 5, Enabled: true,
+	}
+}
+
+func digestRun(id string) *atc.Run {
+	started := time.Now().UTC()
+	return &atc.Run{ID: id, AgentID: "email-digest", Trigger: "test", Input: "hello", StartedAt: &started}
+}
+
+func TestRunAgentStreamsEvents(t *testing.T) {
+	if _, err := os.Stat(scenarioPath(t)); err != nil {
+		t.Skip("scenario missing: " + err.Error())
+	}
+	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
+
+	var types []string
+	final := atc.RunAgent(context.Background(), t.TempDir(), fakepiBin, "deno", digestAgent(), digestRun("run-1"),
+		func(ev *atc.RunEvent) { types = append(types, ev.Type) },
+		func(*atc.Run) {},
+	)
+	if final == nil {
+		t.Fatal("RunAgent returned no final run")
+	}
+	if final.Status != atc.StatusOK {
+		t.Fatalf("status = %q, want %q (err=%s)", final.Status, atc.StatusOK, final.Error)
+	}
+	if !strings.Contains(final.Output, "# Email Digest") {
+		t.Fatalf("output missing digest header:\n%s", final.Output)
+	}
+	if final.TokensIn != 240 || final.TokensOut != 95 {
+		t.Fatalf("tokens = (%d,%d), want (240,95)", final.TokensIn, final.TokensOut)
+	}
+	want := []string{"text", "tool_call", "tool_result", "text", "complete"}
+	if strings.Join(types, ",") != strings.Join(want, ",") {
+		t.Fatalf("event types = %v, want %v", types, want)
+	}
+}
+
+func TestRunStreamEnvelope(t *testing.T) {
+	if _, err := os.Stat(scenarioPath(t)); err != nil {
+		t.Skip("scenario missing: " + err.Error())
+	}
+	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
+
+	spec, err := json.Marshal(atc.RunSpec{Agent: digestAgent(), Run: digestRun("run-2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := atc.RunStream(context.Background(), bytes.NewReader(spec), &out, t.TempDir(), fakepiBin, "deno"); err != nil {
+		t.Fatalf("RunStream: %v", err)
+	}
+
+	dec := json.NewDecoder(bufio.NewReader(strings.NewReader(out.String())))
+	var kinds, eventTypes []string
+	var finish *atc.Run
+	for {
+		var rec atc.StreamRecord
+		if err := dec.Decode(&rec); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		kinds = append(kinds, rec.Kind)
+		switch rec.Kind {
+		case "event":
+			eventTypes = append(eventTypes, rec.Event.Type)
+		case "finish":
+			finish = rec.Run
+		}
+	}
+	if len(kinds) == 0 || kinds[len(kinds)-1] != "finish" {
+		t.Fatalf("last kind = %q, want finish (kinds=%v)", lastKind(kinds), kinds)
+	}
+	if finish == nil || finish.Status != atc.StatusOK {
+		t.Fatalf("finish record = %+v, want status ok", finish)
+	}
+	want := []string{"text", "tool_call", "tool_result", "text", "complete"}
+	if strings.Join(eventTypes, ",") != strings.Join(want, ",") {
+		t.Fatalf("stream event types = %v, want %v", eventTypes, want)
+	}
+}
+
+func TestProviderEnvVar(t *testing.T) {
+	tests := []struct {
+		provider string
+		want     string
+		ok       bool
+	}{
+		{"anthropic", "ANTHROPIC_API_KEY", true},
+		{"OpenAI", "OPENAI_API_KEY", true},
+		{"gemini", "GEMINI_API_KEY", true},
+		{"openrouter", "OPENROUTER_API_KEY", true},
+		{"unknown", "", false},
+	}
+	for _, tc := range tests {
+		got, ok := atc.ProviderEnvVar(tc.provider)
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Errorf("ProviderEnvVar(%q) = (%q,%v), want (%q,%v)", tc.provider, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func lastKind(kinds []string) string {
+	if len(kinds) == 0 {
+		return ""
+	}
+	return kinds[len(kinds)-1]
+}

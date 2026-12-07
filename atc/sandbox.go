@@ -1,0 +1,83 @@
+package atc
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// RunSpec is the full description of one agent invocation, serialized to the
+// container runner on stdin. It is the transport contract between ATC (the
+// control plane) and the sandbox runner (the execution plane): it carries the
+// resolved agent and the run metadata the runner needs to drive pi. It holds
+// no secrets; provider keys are passed to the container as environment
+// variables by ATC.
+type RunSpec struct {
+	Agent *Agent `json:"agent"`
+	Run   *Run   `json:"run"`
+}
+
+// StreamRecord is one line of the container's stdout event stream (JSONL). The
+// Kind field dispatches to either a run event or the terminal run record.
+type StreamRecord struct {
+	Kind  string    `json:"kind"` // "event" | "finish"
+	Event *RunEvent `json:"event,omitempty"`
+	Run   *Run      `json:"run,omitempty"`
+}
+
+// RunAgent drives one agent invocation against pi and reports each event and
+// the terminal result through emit and finish. It performs no persistence, so
+// it needs no store or hub; it is the entry point for the container runner
+// (cmd/sandbox), which streams events to stdout. dataDir is where the runner
+// writes the per-agent workspace and pi config inside the container. It
+// returns the terminal run (also delivered via finish).
+func RunAgent(ctx context.Context, dataDir, piBinary, denoBinary string, a *Agent, r *Run,
+	emit func(*RunEvent), finish func(*Run)) *Run {
+	var final *Run
+	e := &executor{dataDir: dataDir, piBinary: piBinary, denoBinary: denoBinary}
+	e.drive(ctx, a, r,
+		emit,
+		func(fr *Run) { final = fr; finish(fr) },
+	)
+	return final
+}
+
+// RunStream reads a RunSpec from in, drives the invocation, and writes each
+// event and the terminal record to out as framed JSONL StreamRecords. It is
+// the container entry point (cmd/sandbox calls it with os.Stdin/os.Stdout).
+func RunStream(ctx context.Context, in io.Reader, out io.Writer, dataDir, piBinary, denoBinary string) error {
+	dec := json.NewDecoder(bufio.NewReader(in))
+	var spec RunSpec
+	if err := dec.Decode(&spec); err != nil {
+		return fmt.Errorf("decode run spec: %w", err)
+	}
+	if spec.Run == nil || spec.Agent == nil {
+		return fmt.Errorf("run spec requires both run and agent")
+	}
+	w := json.NewEncoder(out)
+	emit := func(ev *RunEvent) { _ = w.Encode(StreamRecord{Kind: "event", Event: ev}) }
+	finish := func(r *Run) { _ = w.Encode(StreamRecord{Kind: "finish", Run: r}) }
+	RunAgent(ctx, dataDir, piBinary, denoBinary, spec.Agent, spec.Run, emit, finish)
+	return nil
+}
+
+// ProviderEnvVar maps a provider name to the environment variable pi reads for
+// its API key. ATC uses it to supply only the key an agent declares (least
+// privilege); the runner relies on ATC having passed that variable in.
+func ProviderEnvVar(provider string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "anthropic":
+		return "ANTHROPIC_API_KEY", true
+	case "openai":
+		return "OPENAI_API_KEY", true
+	case "gemini", "google":
+		return "GEMINI_API_KEY", true
+	case "openrouter":
+		return "OPENROUTER_API_KEY", true
+	default:
+		return "", false
+	}
+}

@@ -23,10 +23,30 @@ type executor struct {
 	hub        *eventHub
 }
 
-// executeAgentRun runs one already-reserved agent invocation end-to-end
-// and records the outcome on r. r must have ID/AgentID/Trigger/Input/
-// StartedAt set by the caller (the server reserves it at enqueue time).
+// executeAgentRun runs one already-reserved agent invocation end-to-end and
+// records the outcome on r: each event is persisted to the store and fanned
+// out over the SSE hub, and the final run is written back. It delegates the
+// pi-driving to drive, supplying store+hub sinks.
 func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
+	e.drive(ctx, a, r,
+		func(ev *RunEvent) {
+			_ = e.store.AppendEvent(ctx, ev)
+			if e.hub != nil {
+				e.hub.notify(ev.RunID, *ev)
+			}
+		},
+		func(fr *Run) { _ = e.store.UpdateRun(ctx, fr) },
+	)
+}
+
+// drive runs one agent invocation against pi end-to-end. It prepares the
+// workspace, spawns pi, sends the task, and reports each event through emit
+// and the terminal result through finish. It performs no persistence itself:
+// callers supply store+hub+SSE behavior (executeAgentRun) or a JSONL stream
+// (the container runner, via RunAgent). settle runs exactly once.
+func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
+	emit func(*RunEvent), finish func(*Run)) {
+
 	if a.MaxRuntime != "" {
 		if d, err := time.ParseDuration(a.MaxRuntime); err == nil {
 			var cancel context.CancelFunc
@@ -35,16 +55,28 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 		}
 	}
 
+	settle := func(status, output, errMsg string, in, out int) {
+		now := time.Now().UTC()
+		r.Status, r.Output, r.Error = status, output, errMsg
+		r.TokensIn, r.TokensOut = in, out
+		r.CostUSD = estimateCost(a.Model, in, out)
+		r.EndedAt = &now
+		if r.StartedAt != nil {
+			r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
+		}
+		finish(r)
+	}
+
 	// Prepare workspace + pi config.
 	if err := e.prepareAgent(a); err != nil {
-		e.finish(r, StatusError, "", err.Error(), a.Model, 0, 0)
+		settle(StatusError, "", err.Error(), 0, 0)
 		e.logError("prepare %s: %v", a.ID, err)
 		return
 	}
 
 	client, cmd, err := e.spawnPi(a)
 	if err != nil {
-		e.finish(r, StatusError, "", fmt.Sprintf("spawn pi: %v", err), a.Model, 0, 0)
+		settle(StatusError, "", fmt.Sprintf("spawn pi: %v", err), 0, 0)
 		e.logError("spawn %s: %v", a.ID, err)
 		return
 	}
@@ -56,12 +88,12 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 		MaxRounds: a.MaxRounds,
 	})
 	if err != nil {
-		e.finish(r, StatusError, "", fmt.Sprintf("send task: %v", err), a.Model, 0, 0)
+		settle(StatusError, "", fmt.Sprintf("send task: %v", err), 0, 0)
 		e.logError("send %s: %v", a.ID, err)
 		return
 	}
 	if !resp.Success {
-		e.finish(r, StatusError, "", firstNonEmpty(resp.Err, "pi rejected task"), a.Model, 0, 0)
+		settle(StatusError, "", firstNonEmpty(resp.Err, "pi rejected task"), 0, 0)
 		e.logError("pi rejected task for %s: %s", a.ID, resp.Err)
 		return
 	}
@@ -69,25 +101,27 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 	// Collect events until a terminal event or ctx cancellation.
 	var textOut strings.Builder
 	var completeOut string
+	var errOut, errMsg string
 	var tokensIn, tokensOut int
 	done := false
 	for ev := range client.Events() {
 		switch ev.Type {
 		case piadapter.EventText:
 			textOut.WriteString(extractText(ev.Raw))
-			e.appendEvent(r.ID, EventText, ev.Raw)
+			emit(&RunEvent{RunID: r.ID, Type: EventText, Data: string(ev.Raw)})
 		case piadapter.EventToolCall:
-			e.appendEvent(r.ID, EventToolCall, ev.Raw)
+			emit(&RunEvent{RunID: r.ID, Type: EventToolCall, Data: string(ev.Raw)})
 		case piadapter.EventToolResult:
-			e.appendEvent(r.ID, EventToolResult, ev.Raw)
+			emit(&RunEvent{RunID: r.ID, Type: EventToolResult, Data: string(ev.Raw)})
 		case piadapter.EventComplete:
-			e.appendEvent(r.ID, EventComplete, ev.Raw)
+			emit(&RunEvent{RunID: r.ID, Type: EventComplete, Data: string(ev.Raw)})
 			completeOut = extractOutput(ev.Raw)
 			tokensIn, tokensOut = extractUsage(ev.Raw)
 			done = true
 		case piadapter.EventError:
-			e.appendEvent(r.ID, EventError, ev.Raw)
-			e.finish(r, StatusError, firstNonEmpty(completeOut, textOut.String()), extractError(ev.Raw), a.Model, tokensIn, tokensOut)
+			emit(&RunEvent{RunID: r.ID, Type: EventError, Data: string(ev.Raw)})
+			errOut = firstNonEmpty(completeOut, textOut.String())
+			errMsg = extractError(ev.Raw)
 			done = true
 		}
 		if done {
@@ -95,25 +129,26 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 		}
 	}
 
-	// Determine final status.
-	var exitErr error
+	// Determine final status. settle runs exactly once.
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
-		e.finish(r, StatusTimeout, firstNonEmpty(completeOut, textOut.String()), "max_runtime exceeded", a.Model, tokensIn, tokensOut)
+		settle(StatusTimeout, firstNonEmpty(completeOut, textOut.String()), "max_runtime exceeded", tokensIn, tokensOut)
+	case done && errMsg != "":
+		settle(StatusError, errOut, errMsg, tokensIn, tokensOut)
 	case done:
-		e.finish(r, StatusOK, firstNonEmpty(completeOut, textOut.String()), "", a.Model, tokensIn, tokensOut)
+		settle(StatusOK, firstNonEmpty(completeOut, textOut.String()), "", tokensIn, tokensOut)
 	default:
 		// pi exited without a terminal event; reap to learn its status.
-		exitErr = client.Wait()
+		exitErr := client.Wait()
 		if exitErr != nil {
-			e.finish(r, StatusError, firstNonEmpty(completeOut, textOut.String()), fmt.Sprintf("pi exited: %v", exitErr), a.Model, tokensIn, tokensOut)
+			settle(StatusError, firstNonEmpty(completeOut, textOut.String()), fmt.Sprintf("pi exited: %v", exitErr), tokensIn, tokensOut)
 		} else {
-			e.finish(r, StatusOK, firstNonEmpty(completeOut, textOut.String()), "", a.Model, tokensIn, tokensOut)
+			settle(StatusOK, firstNonEmpty(completeOut, textOut.String()), "", tokensIn, tokensOut)
 		}
 	}
 
 	_ = client.Close()
-	_ = client.Wait() // reap in the done/timeout paths (idempotent)
+	_ = client.Wait() // reap (idempotent)
 }
 
 // prepareAgent ensures the agent's on-disk layout exists and writes its pi
@@ -210,18 +245,6 @@ func (e *executor) finish(r *Run, status, output, errMsg, model string, in, out 
 		r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
 	}
 	_ = e.store.UpdateRun(context.Background(), r)
-}
-
-func (e *executor) appendEvent(runID, typ string, raw json.RawMessage) {
-	ev := &RunEvent{
-		RunID: runID,
-		Type:  typ,
-		Data:  string(raw),
-	}
-	_ = e.store.AppendEvent(context.Background(), ev)
-	if e.hub != nil {
-		e.hub.notify(runID, *ev)
-	}
 }
 
 func (e *executor) logError(format string, args ...any) {
