@@ -27,12 +27,12 @@ func (s *Server) work() {
 		}
 		a, err := s.store.GetAgent(ctx, job.AgentID)
 		if err != nil {
-			s.exec.finish(r, StatusError, "", err.Error(), "", 0, 0)
+			s.exec.finish(r, StatusError, "", err.Error(), "", 0, 0, 0)
 			cancel()
 			continue
 		}
 		if !a.Enabled {
-			s.exec.finish(r, StatusError, "", "agent disabled", a.Model, 0, 0)
+			s.exec.finish(r, StatusError, "", "agent disabled", a.Model, 0, 0, 0)
 			cancel()
 			continue
 		}

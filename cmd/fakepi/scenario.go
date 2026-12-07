@@ -56,7 +56,7 @@ func defaultScenario(input string) *Scenario {
 				Emit: map[string]any{
 					"type":                  "message_update",
 					"assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "[fakepi] processing"},
-					"usage":                 map[string]int{"input": 10, "output": 10},
+					"usage":                 map[string]any{"input": 10, "output": 10, "cost": map[string]any{"total": 0.00004}},
 				},
 			},
 			{

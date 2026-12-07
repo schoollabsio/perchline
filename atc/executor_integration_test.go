@@ -2,6 +2,7 @@ package atc_test
 
 import (
 	"context"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,6 +133,10 @@ func TestExecuteFakepiEndToEnd(t *testing.T) {
 	}
 	if r.TokensIn != 240 || r.TokensOut != 95 {
 		t.Fatalf("tokens = (%d,%d), want (240,95)", r.TokensIn, r.TokensOut)
+	}
+	// pi reports real usage cost; ATC surfaces it (no $0 lookup table).
+	if math.Abs(r.CostUSD-0.002145) > 1e-9 {
+		t.Fatalf("cost_usd = %v, want ~0.002145", r.CostUSD)
 	}
 	if r.DurationMs < 0 {
 		t.Fatalf("duration_ms = %d, want >= 0", r.DurationMs)

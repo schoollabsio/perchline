@@ -55,11 +55,11 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 		}
 	}
 
-	settle := func(status, output, errMsg string, in, out int) {
+	settle := func(status, output, errMsg string, in, out int, cost float64) {
 		now := time.Now().UTC()
 		r.Status, r.Output, r.Error = status, output, errMsg
 		r.TokensIn, r.TokensOut = in, out
-		r.CostUSD = estimateCost(a.Model, in, out)
+		r.CostUSD = cost
 		r.EndedAt = &now
 		if r.StartedAt != nil {
 			r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
@@ -69,14 +69,14 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 
 	// Prepare workspace + pi config.
 	if err := e.prepareAgent(a); err != nil {
-		settle(StatusError, "", err.Error(), 0, 0)
+		settle(StatusError, "", err.Error(), 0, 0, 0)
 		e.logError("prepare %s: %v", a.ID, err)
 		return
 	}
 
 	client, cmd, err := e.spawnPi(a)
 	if err != nil {
-		settle(StatusError, "", fmt.Sprintf("spawn pi: %v", err), 0, 0)
+		settle(StatusError, "", fmt.Sprintf("spawn pi: %v", err), 0, 0, 0)
 		e.logError("spawn %s: %v", a.ID, err)
 		return
 	}
@@ -86,12 +86,12 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 		Message: firstNonEmpty(strings.TrimSpace(r.Input), a.Prompt),
 	})
 	if err != nil {
-		settle(StatusError, "", fmt.Sprintf("send prompt: %v", err), 0, 0)
+		settle(StatusError, "", fmt.Sprintf("send prompt: %v", err), 0, 0, 0)
 		e.logError("send %s: %v", a.ID, err)
 		return
 	}
 	if !resp.Success {
-		settle(StatusError, "", firstNonEmpty(resp.Err, "pi rejected task"), 0, 0)
+		settle(StatusError, "", firstNonEmpty(resp.Err, "pi rejected task"), 0, 0, 0)
 		e.logError("pi rejected task for %s: %s", a.ID, resp.Err)
 		return
 	}
@@ -107,6 +107,7 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 		providerError bool
 		settled       bool
 		inToolCall    bool
+		usageCost     float64
 	)
 
 	for ev := range client.Events() {
@@ -116,6 +117,9 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 				Usage struct {
 					Input  int `json:"input"`
 					Output int `json:"output"`
+					Cost   struct {
+						Total float64 `json:"total"`
+					} `json:"cost"`
 				} `json:"usage"`
 				Assistant struct {
 					Type    string `json:"type"`
@@ -124,8 +128,9 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 				} `json:"assistantMessageEvent"`
 			}
 			_ = json.Unmarshal(ev.Raw, &mu)
-			if mu.Usage.Input != 0 || mu.Usage.Output != 0 {
+			if mu.Usage.Input != 0 || mu.Usage.Output != 0 || mu.Usage.Cost.Total != 0 {
 				usageIn, usageOut = mu.Usage.Input, mu.Usage.Output
+				usageCost = mu.Usage.Cost.Total
 			}
 			switch mu.Assistant.Type {
 			case "text_delta":
@@ -167,18 +172,18 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 	output := firstNonEmpty(finalText, textOut.String())
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
-		settle(StatusTimeout, output, "max_runtime exceeded", usageIn, usageOut)
+		settle(StatusTimeout, output, "max_runtime exceeded", usageIn, usageOut, usageCost)
 	case settled && providerError:
-		settle(StatusError, output, "provider request failed after retries", usageIn, usageOut)
+		settle(StatusError, output, "provider request failed after retries", usageIn, usageOut, usageCost)
 	case settled:
-		settle(StatusOK, output, "", usageIn, usageOut)
+		settle(StatusOK, output, "", usageIn, usageOut, usageCost)
 	default:
 		// pi exited without agent_settled; reap to learn its status.
 		exitErr := client.Wait()
 		if exitErr != nil {
-			settle(StatusError, output, fmt.Sprintf("pi exited: %v", exitErr), usageIn, usageOut)
+			settle(StatusError, output, fmt.Sprintf("pi exited: %v", exitErr), usageIn, usageOut, usageCost)
 		} else {
-			settle(StatusOK, output, "", usageIn, usageOut)
+			settle(StatusOK, output, "", usageIn, usageOut, usageCost)
 		}
 	}
 
@@ -283,14 +288,14 @@ func (e *executor) providerKeys() []string {
 	return out
 }
 
-func (e *executor) finish(r *Run, status, output, errMsg, model string, in, out int) {
+func (e *executor) finish(r *Run, status, output, errMsg, model string, in, out int, cost float64) {
 	now := time.Now().UTC()
 	r.Status = status
 	r.Output = output
 	r.Error = errMsg
 	r.TokensIn = in
 	r.TokensOut = out
-	r.CostUSD = estimateCost(model, in, out)
+	r.CostUSD = cost
 	r.EndedAt = &now
 	if r.StartedAt != nil {
 		r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()

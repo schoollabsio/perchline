@@ -50,7 +50,7 @@
       "emit": {
         "type": "message_update",
         "assistantMessageEvent": {"type": "text_delta", "delta": "Flagging the urgent item from alice.\n\n"},
-        "usage": {"input": 240, "output": 95}
+        "usage": {"input": 240, "output": 95, "cost": {"total": 0.002145}}
       },
       "delayMs": 5
     },
