@@ -24,6 +24,8 @@ func TestDockerRunArgs(t *testing.T) {
 	s := strings.Join(args, " ")
 	for _, want := range []string{
 		"run", "--rm", "-i",
+		"--cap-drop=ALL", "--read-only", "--security-opt=no-new-privileges:true",
+		"--tmpfs /atc:mode=1777", "--tmpfs /tmp:mode=1777",
 		"--memory=512m", "--cpus=1.0", "--network=atc-net",
 		"-e ATC_SANDBOX_DATA_DIR=/atc", "-e ATC_SANDBOX_PI=pi", "-e ATC_SANDBOX_DENO=deno",
 		"-e ANTHROPIC_API_KEY=sk-test",

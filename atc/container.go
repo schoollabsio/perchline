@@ -32,7 +32,18 @@ type ContainerConfig struct {
 // It never copies the host environment, so the container sees only what is
 // passed here.
 func dockerRunArgs(spec RunSpec, cfg ContainerConfig) []string {
-	args := []string{"run", "--rm", "-i"}
+	args := []string{
+		"run", "--rm", "-i",
+		// Hardened isolation defaults (see execution-environment-design.md).
+		"--cap-drop=ALL",
+		"--read-only",
+		"--security-opt=no-new-privileges:true",
+		// Writable scratch under the read-only rootfs: the per-run workspace
+		// (/atc) and a world-writable /tmp. Both are tmpfs, so they are fresh
+		// per run (ephemeral containers).
+		"--tmpfs /atc:mode=1777",
+		"--tmpfs /tmp:mode=1777",
+	}
 	if cfg.Memory != "" {
 		args = append(args, "--memory="+cfg.Memory)
 	}
@@ -148,6 +159,7 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Agent) error {
 		Memory:     s.opts.Memory,
 		CPU:        s.opts.CPU,
 		Network:    s.opts.Network,
+		DataDir:    "/atc",
 		PiBinary:   s.opts.PiBinary,
 		DenoBinary: s.opts.DenoBinary,
 		ExtraEnv:   leastPrivilegeEnv(a),
@@ -222,18 +234,22 @@ func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
 }
 
 // leastPrivilegeEnv returns the ["KEY=value"] entries the container needs:
-// only the API key for the agent's declared provider, pulled from ATC's own
-// environment. Nothing else leaks in.
+// the API key for the agent's declared provider (from ATC's own environment)
+// plus any env vars the agent declares in Permissions.Env (also resolved from
+// ATC's own environment, default-deny). Nothing else leaks in.
 func leastPrivilegeEnv(a *Agent) []string {
-	name, ok := providerEnvForModel(a.Model)
-	if !ok {
-		return nil
+	var env []string
+	if name, ok := providerEnvForModel(a.Model); ok {
+		if key := os.Getenv(name); key != "" {
+			env = append(env, name+"="+key)
+		}
 	}
-	key := os.Getenv(name)
-	if key == "" {
-		return nil
+	for _, name := range a.Permissions.Env {
+		if v := os.Getenv(name); v != "" {
+			env = append(env, name+"="+v)
+		}
 	}
-	return []string{name + "=" + key}
+	return env
 }
 
 // providerEnvForModel returns the API-key env var implied by a model string

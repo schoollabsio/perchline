@@ -1,0 +1,7 @@
+.git
+.gitignore
+*.md
+.coconut
+*.test
+atc.db
+logs
