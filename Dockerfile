@@ -23,7 +23,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/sandbox ./cmd/sandbox
 
 # ---- stage 2: runtime ----
-FROM debian:bookworm-slim AS runtime
+FROM node:22-bookworm-slim AS runtime
 
 # Base tooling agents commonly need.
 RUN apt-get update \
@@ -35,20 +35,16 @@ RUN apt-get update \
         tar \
         tzdata \
         gcc g++ make \
-        python3 python3-pip \
-        nodejs npm \
+        python3 python3-pip unzip \
     && rm -rf /var/lib/apt/lists/*
 
 # Deno (official installer). Install under /usr/local so it lands on PATH.
 ENV DENO_INSTALL=/usr/local
 RUN curl -fsSL https://deno.land/install.sh | sh -s -- --yes
 
-# pi (LLM sidecar). Install method is provider-specific; see the design note.
-# Example for a release binary:
-#   RUN curl -fsSL <pi-release-url> -o /usr/local/bin/pi && chmod +x /usr/local/bin/pi
-# Example for a Go toolchain:
-#   RUN go install github.com/schoollabsio/pi/cmd/pi@latest
-#   RUN mv "$(go env GOPATH)/bin/pi" /usr/local/bin/pi
+# pi (LLM sidecar). Installed from npm; the ATC sandbox drives this binary as an
+# rpc sidecar. Pin to the version ATC was validated against (Node >= 22.19).
+RUN npm install -g @earendil-works/pi-coding-agent@0.84.2
 
 # Non-root, unprivileged user for least privilege. The uid/gid (10001) must
 # match the --tmpfs ownership ATC sets for /atc (see atc/container.go).

@@ -41,8 +41,8 @@ func dockerRunArgs(spec RunSpec, cfg ContainerConfig) []string {
 		// Writable scratch under the read-only rootfs: the per-run workspace
 		// (/atc) and a world-writable /tmp. Both are tmpfs, so they are fresh
 		// per run (ephemeral containers).
-		"--tmpfs /atc:mode=1777",
-		"--tmpfs /tmp:mode=1777",
+		"--tmpfs", "/atc:mode=1777",
+		"--tmpfs", "/tmp:mode=1777",
 	}
 	if cfg.Memory != "" {
 		args = append(args, "--memory="+cfg.Memory)
@@ -54,16 +54,16 @@ func dockerRunArgs(spec RunSpec, cfg ContainerConfig) []string {
 		args = append(args, "--network="+cfg.Network)
 	}
 	if cfg.DataDir != "" {
-		args = append(args, "-e ATC_SANDBOX_DATA_DIR="+cfg.DataDir)
+		args = append(args, "-e", "ATC_SANDBOX_DATA_DIR="+cfg.DataDir)
 	}
 	if cfg.PiBinary != "" {
-		args = append(args, "-e ATC_SANDBOX_PI="+cfg.PiBinary)
+		args = append(args, "-e", "ATC_SANDBOX_PI="+cfg.PiBinary)
 	}
 	if cfg.DenoBinary != "" {
-		args = append(args, "-e ATC_SANDBOX_DENO="+cfg.DenoBinary)
+		args = append(args, "-e", "ATC_SANDBOX_DENO="+cfg.DenoBinary)
 	}
 	for _, kv := range cfg.ExtraEnv {
-		args = append(args, "-e "+kv)
+		args = append(args, "-e", kv)
 	}
 	args = append(args, cfg.Image)
 	return args
@@ -91,12 +91,14 @@ func newDockerLauncher(binary string) *dockerLauncher {
 }
 
 func (d *dockerLauncher) Launch(ctx context.Context, spec RunSpec, cfg ContainerConfig) (io.Reader, func() error, error) {
+
 	cmd := exec.CommandContext(ctx, d.binary, dockerRunArgs(spec, cfg)...)
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(spec); err != nil {
 		return nil, nil, fmt.Errorf("encode run spec: %w", err)
 	}
+
 	cmd.Stdin = &buf
 
 	stdout, err := cmd.StdoutPipe()
