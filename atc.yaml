@@ -8,20 +8,20 @@
 # See the spec and execution-environment-design.md for the full agent schema.
 
 defaults:
-  model: amazon/ergo-1.0
+  model: thinkingmachines/inkling-2-small
   max_runtime: 30s
   max_rounds: 5
 
 libraries: {}
 
 agents:
-  - id: ergo
-    name: Ergo Chat
-    description: Chat agent running amazon/ergo-1.0 over OpenRouter.
+  - id: inkling
+    name: Inkling Chat
+    description: Chat agent running thinkingmachines/inkling-2-small over OpenRouter.
     prompt: >
       You are a helpful, concise assistant. Answer directly and accurately.
     provider: openrouter   # explicit provider -> ATC injects OPENROUTER_API_KEY
-    model: amazon/ergo-1.0 # use the exact model id listed on OpenRouter
+    model: thinkingmachines/inkling-2-small # use the exact model id listed on OpenRouter
     max_runtime: 30s
     max_rounds: 5
     enabled: true
