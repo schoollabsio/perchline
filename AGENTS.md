@@ -21,6 +21,12 @@ invoke flow, container contract, scheduler, package layout, and data model.
 > StreamRecord / pi protocol) must update the matching diagram in that file and
 > say so in the commit message. Stale diagrams are a bug here.
 
+## API spec
+
+**`docs/api.md` is the HTTP API reference.** It documents every `/v1` route, request/response shape, the data models (Agent / Run / RunEvent), event types, run-status lifecycle, and `atc serve` flags.
+
+> **RULE: keep `docs/api.md` up to date.** Every change to a route, field, status code, event type, or response shape must update the matching section and be noted in the commit message. Stale API docs are a bug here.
+
 ## Quickstart
 
 ```bash
