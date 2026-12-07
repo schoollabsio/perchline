@@ -1,0 +1,32 @@
+# Sample ATC configuration.
+#
+# Provider keys are read from ATC's own environment, never from this file.
+# Load them first, e.g.:
+#     set -a && . ./.env && set +a
+#     atc serve --config atc.yaml
+#
+# See the spec and execution-environment-design.md for the full agent schema.
+
+defaults:
+  model: amazon/ergo-1.0
+  max_runtime: 30s
+  max_rounds: 5
+
+libraries: {}
+
+agents:
+  - id: ergo
+    name: Ergo Chat
+    description: Chat agent running amazon/ergo-1.0 over OpenRouter.
+    prompt: >
+      You are a helpful, concise assistant. Answer directly and accurately.
+    provider: openrouter   # explicit provider -> ATC injects OPENROUTER_API_KEY
+    model: amazon/ergo-1.0 # use the exact model id listed on OpenRouter
+    max_runtime: 30s
+    max_rounds: 5
+    enabled: true
+    permissions:
+      net: []     # --allow-net  (e.g. ["*"] for all hosts)
+      read: []    # --allow-read paths (relative to the agent workspace)
+      write: []   # --allow-write paths
+      env: []     # env vars to pass through from ATC's environment
