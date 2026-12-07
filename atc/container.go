@@ -1,0 +1,247 @@
+package atc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// ContainerConfig describes how one run is executed inside a container. Only
+// Image is required; the resource flags and env are optional. Env is
+// deliberately minimal: ATC supplies only the agent's provider key (see
+// runInContainer), never the host environment — this is the least-privilege
+// boundary.
+type ContainerConfig struct {
+	Image      string   // base image (required)
+	Memory     string   // --memory (e.g. "512m")
+	CPU        string   // --cpus (e.g. "1.0")
+	Network    string   // --network
+	DataDir    string   // ATC_SANDBOX_DATA_DIR inside the container (optional)
+	PiBinary   string   // ATC_SANDBOX_PI
+	DenoBinary string   // ATC_SANDBOX_DENO
+	ExtraEnv   []string // extra -e KEY=VALUE (ATC adds the provider key)
+}
+
+// dockerRunArgs builds the argument list for `docker run` to execute one run.
+// It never copies the host environment, so the container sees only what is
+// passed here.
+func dockerRunArgs(spec RunSpec, cfg ContainerConfig) []string {
+	args := []string{"run", "--rm", "-i"}
+	if cfg.Memory != "" {
+		args = append(args, "--memory="+cfg.Memory)
+	}
+	if cfg.CPU != "" {
+		args = append(args, "--cpus="+cfg.CPU)
+	}
+	if cfg.Network != "" {
+		args = append(args, "--network="+cfg.Network)
+	}
+	if cfg.DataDir != "" {
+		args = append(args, "-e ATC_SANDBOX_DATA_DIR="+cfg.DataDir)
+	}
+	if cfg.PiBinary != "" {
+		args = append(args, "-e ATC_SANDBOX_PI="+cfg.PiBinary)
+	}
+	if cfg.DenoBinary != "" {
+		args = append(args, "-e ATC_SANDBOX_DENO="+cfg.DenoBinary)
+	}
+	for _, kv := range cfg.ExtraEnv {
+		args = append(args, "-e "+kv)
+	}
+	args = append(args, cfg.Image)
+	return args
+}
+
+// ContainerLauncher executes one run in a container and returns its stdout
+// (the JSONL event stream) plus a closer that stops and reaps the container.
+// It is an interface so tests can inject a fake without Docker.
+type ContainerLauncher interface {
+	Launch(ctx context.Context, spec RunSpec, cfg ContainerConfig) (stdout io.Reader, close func() error, err error)
+}
+
+// dockerLauncher is the production ContainerLauncher: it shells out to the
+// docker binary. exec.CommandContext ties the container's lifetime to ctx, so
+// a cancelled (timed-out) ctx reaps the container.
+type dockerLauncher struct {
+	binary string
+}
+
+func newDockerLauncher(binary string) *dockerLauncher {
+	if binary == "" {
+		binary = "docker"
+	}
+	return &dockerLauncher{binary: binary}
+}
+
+func (d *dockerLauncher) Launch(ctx context.Context, spec RunSpec, cfg ContainerConfig) (io.Reader, func() error, error) {
+	cmd := exec.CommandContext(ctx, d.binary, dockerRunArgs(spec, cfg)...)
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(spec); err != nil {
+		return nil, nil, fmt.Errorf("encode run spec: %w", err)
+	}
+	cmd.Stdin = &buf
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdout.Close()
+		return nil, nil, fmt.Errorf("start %s: %w", d.binary, err)
+	}
+	return stdout, func() error {
+		_ = cmd.Process.Kill()
+		return cmd.Wait()
+	}, nil
+}
+
+// consumeResult carries the outcome of consuming a container's event stream.
+type consumeResult struct {
+	final *Run // terminal run, if a finish record was emitted
+	err   error
+}
+
+// consumeStreamFinal reads StreamRecords from r until EOF, dispatching events
+// to onEvent and the terminal record to onFinish. It returns the terminal run
+// (nil if the stream ended without one) and any decode error. It is a pure
+// reader, kept separate from container lifecycle for testing.
+func consumeStreamFinal(r io.Reader, onEvent func(*RunEvent), onFinish func(*Run)) consumeResult {
+	dec := json.NewDecoder(r)
+	var final *Run
+	for {
+		var rec StreamRecord
+		if err := dec.Decode(&rec); err == io.EOF {
+			return consumeResult{final: final}
+		} else if err != nil {
+			return consumeResult{final: final, err: err}
+		}
+		switch rec.Kind {
+		case "event":
+			if rec.Event != nil {
+				onEvent(rec.Event)
+			}
+		case "finish":
+			if rec.Run != nil {
+				final = rec.Run
+				onFinish(rec.Run)
+			}
+		}
+	}
+}
+
+// runInContainer executes one run inside a container and records the outcome.
+// It applies the agent's max_runtime as a hard timeout (the container is
+// reaped when it fires), dispatches events to the store + SSE hub, and writes
+// the terminal run. If the container exits without a terminal record (e.g. it
+// was killed on timeout), the run is marked timeout.
+func (s *Server) runInContainer(ctx context.Context, r *Run, a *Agent) error {
+	spec := RunSpec{Agent: a, Run: r}
+	cfg := ContainerConfig{
+		Image:      s.opts.Image,
+		Memory:     s.opts.Memory,
+		CPU:        s.opts.CPU,
+		Network:    s.opts.Network,
+		PiBinary:   s.opts.PiBinary,
+		DenoBinary: s.opts.DenoBinary,
+		ExtraEnv:   leastPrivilegeEnv(a),
+	}
+
+	runCtx := ctx
+	if a.MaxRuntime != "" {
+		if d, err := time.ParseDuration(a.MaxRuntime); err == nil {
+			var cancel context.CancelFunc
+			runCtx, cancel = context.WithTimeout(ctx, d)
+			defer cancel()
+		}
+	}
+
+	out, close, err := s.launcher.Launch(runCtx, spec, cfg)
+	if err != nil {
+		s.ensureTerminal(r, StatusError, "launch container: "+err.Error())
+		return err
+	}
+	defer func() { _ = close() }()
+
+	resultCh := make(chan consumeResult, 1)
+	go func() {
+		resultCh <- consumeStreamFinal(out, s.persistEvent, s.persistFinish)
+	}()
+
+	select {
+	case res := <-resultCh:
+		if res.err != nil {
+			s.ensureTerminal(r, StatusError, res.err.Error())
+			return res.err
+		}
+		if res.final == nil {
+			s.ensureTerminal(r, StatusTimeout, "container exited without a terminal event")
+		}
+	case <-runCtx.Done():
+		// Timeout/cancel: the launcher reaps the container; drain the stream
+		// result and mark the run timed out if it never finished.
+		res := <-resultCh
+		if res.err == nil && res.final == nil {
+			s.ensureTerminal(r, StatusTimeout, "max_runtime exceeded")
+		}
+	}
+	return nil
+}
+
+// persistEvent records a stream event to the store and fans it out over SSE.
+func (s *Server) persistEvent(ev *RunEvent) {
+	_ = s.store.AppendEvent(context.Background(), ev)
+	if s.hub != nil {
+		s.hub.notify(ev.RunID, *ev)
+	}
+}
+
+// persistFinish writes the terminal run back to the store.
+func (s *Server) persistFinish(r *Run) { _ = s.store.UpdateRun(context.Background(), r) }
+
+// ensureTerminal records a terminal status on r only if it is not already
+// terminal (so a finish record's status is never overwritten).
+func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
+	switch r.Status {
+	case StatusOK, StatusError, StatusTimeout, StatusMaxRounds:
+		return
+	}
+	now := time.Now().UTC()
+	r.Status, r.Error = status, errMsg
+	r.EndedAt = &now
+	if r.StartedAt != nil {
+		r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
+	}
+	_ = s.store.UpdateRun(context.Background(), r)
+}
+
+// leastPrivilegeEnv returns the ["KEY=value"] entries the container needs:
+// only the API key for the agent's declared provider, pulled from ATC's own
+// environment. Nothing else leaks in.
+func leastPrivilegeEnv(a *Agent) []string {
+	name, ok := providerEnvForModel(a.Model)
+	if !ok {
+		return nil
+	}
+	key := os.Getenv(name)
+	if key == "" {
+		return nil
+	}
+	return []string{name + "=" + key}
+}
+
+// providerEnvForModel returns the API-key env var implied by a model string
+// (e.g. "anthropic/claude-..." -> "ANTHROPIC_API_KEY"), or ("", false).
+func providerEnvForModel(model string) (string, bool) {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(model)), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		return "", false
+	}
+	return ProviderEnvVar(parts[0])
+}

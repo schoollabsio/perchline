@@ -15,14 +15,21 @@ import (
 
 // Options configures a Server.
 type Options struct {
-	DataDir    string
-	ConfigPath string
-	Listen     string
-	MaxConc    int
-	PiBinary   string
-	DenoBinary string
-	Store      Store  // injectable for tests; defaults to SQLite at <dataDir>/atc.db
-	LogDir     string // if set, structured logs go to <LogDir>/*.jsonl
+	DataDir      string
+	ConfigPath   string
+	Listen       string
+	MaxConc      int
+	PiBinary     string
+	DenoBinary   string
+	Store        Store             // injectable for tests; defaults to SQLite at <dataDir>/atc.db
+	LogDir       string            // if set, structured logs go to <LogDir>/*.jsonl
+	Execution    string            // "" | "in-process" | "container"
+	Image        string            // base container image (Execution == "container")
+	Memory       string            // container memory limit (--memory)
+	CPU          string            // container CPU limit (--cpus)
+	Network      string            // container network mode (--network)
+	DockerBinary string            // docker binary path (default "docker")
+	Launcher     ContainerLauncher // injectable for tests
 }
 
 // Server is the ATC control tower: store + executor + job queue + scheduler.
@@ -39,6 +46,7 @@ type Server struct {
 	sched     *scheduler
 	hub       *eventHub
 	logCloser io.Closer
+	launcher  ContainerLauncher
 	wg        sync.WaitGroup
 	running   atomic.Int64
 	queued    atomic.Int64
@@ -109,6 +117,18 @@ func New(opts Options) (*Server, error) {
 		piBinary:   opts.PiBinary,
 		denoBinary: opts.DenoBinary,
 		hub:        s.hub,
+	}
+
+	// Container execution is opt-in; the default is in-process (spawned pi).
+	if opts.Execution == "container" {
+		if opts.Image == "" {
+			return nil, fmt.Errorf("container execution requires Options.Image")
+		}
+		if opts.Launcher != nil {
+			s.launcher = opts.Launcher
+		} else {
+			s.launcher = newDockerLauncher(opts.DockerBinary)
+		}
 	}
 	s.sched = newScheduler(s)
 	return s, nil

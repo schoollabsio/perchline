@@ -18,6 +18,8 @@ func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	cf := &commonFlags{}
 	cf.add(fs)
+	ef := &execFlags{}
+	ef.add(fs)
 	port := fs.String("port", envOr("ATC_PORT", "8080"), "listen port")
 	maxConc := fs.Int("max-conc", intOrEnv("ATC_MAX_CONC", 4), "worker pool size")
 	logLevel := fs.String("log-level", envOr("ATC_LOG_LEVEL", "info"), "log level")
@@ -39,14 +41,20 @@ func cmdServe(args []string) error {
 	}
 
 	srv, err := atc.New(atc.Options{
-		DataDir:    *cf.dataDir,
-		ConfigPath: orATCConfig(cf),
-		Listen:     ":" + *port,
-		MaxConc:    *maxConc,
-		PiBinary:   *cf.piBin,
-		DenoBinary: *cf.denoBin,
-		Store:      st,
-		LogDir:     filepath.Join(*cf.dataDir, "logs"),
+		DataDir:      *cf.dataDir,
+		ConfigPath:   orATCConfig(cf),
+		Listen:       ":" + *port,
+		MaxConc:      *maxConc,
+		PiBinary:     *cf.piBin,
+		DenoBinary:   *cf.denoBin,
+		Store:        st,
+		LogDir:       filepath.Join(*cf.dataDir, "logs"),
+		Execution:    *ef.execution,
+		Image:        *ef.image,
+		Memory:       *ef.memory,
+		CPU:          *ef.cpus,
+		Network:      *ef.network,
+		DockerBinary: *ef.dockerBin,
 	})
 	if err != nil {
 		return err

@@ -22,6 +22,25 @@ func (c *commonFlags) add(fs *flag.FlagSet) {
 	c.denoBin = fs.String("deno", envOr("ATC_DENO_BINARY", "deno"), "deno binary path or name on PATH")
 }
 
+// execFlags configure the container execution backend (serve only).
+type execFlags struct {
+	execution *string
+	image     *string
+	memory    *string
+	cpus      *string
+	network   *string
+	dockerBin *string
+}
+
+func (e *execFlags) add(fs *flag.FlagSet) {
+	e.execution = fs.String("execution", envOr("ATC_EXECUTION", "in-process"), "execution mode: in-process | container")
+	e.image = fs.String("image", envOr("ATC_IMAGE", ""), "base container image (execution=container)")
+	e.memory = fs.String("memory", envOr("ATC_MEMORY", ""), "container memory limit (--memory)")
+	e.cpus = fs.String("cpus", envOr("ATC_CPUS", ""), "container CPU limit (--cpus)")
+	e.network = fs.String("network", envOr("ATC_NETWORK", "none"), "container network mode (--network); 'none' = no network")
+	e.dockerBin = fs.String("docker-binary", envOr("ATC_DOCKER_BINARY", "docker"), "docker binary path or name on PATH")
+}
+
 // parseArgs peels leading positional arguments off args so that flags
 // appearing after positionals are still parsed. flag.Parse stops at the
 // first non-flag argument, so `atc run <id> --config x` would otherwise

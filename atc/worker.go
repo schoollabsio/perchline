@@ -36,7 +36,11 @@ func (s *Server) work() {
 			cancel()
 			continue
 		}
-		s.exec.executeAgentRun(ctx, r, a)
+		if s.launcher != nil {
+			_ = s.runInContainer(ctx, r, a)
+		} else {
+			s.exec.executeAgentRun(ctx, r, a)
+		}
 		cancel()
 		s.running.Add(-1)
 	}
