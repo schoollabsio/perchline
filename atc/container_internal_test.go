@@ -86,3 +86,20 @@ func TestProviderEnvForModel(t *testing.T) {
 		}
 	}
 }
+
+// TestProviderEnv verifies explicit provider wins, otherwise the provider is
+// inferred from the model string.
+func TestProviderEnv(t *testing.T) {
+	// Explicit provider wins over the model.
+	if got, ok := providerEnv(&Agent{Provider: "openai"}); !ok || got != "OPENAI_API_KEY" {
+		t.Fatalf("providerEnv(explicit) = (%q,%v), want (OPENAI_API_KEY,true)", got, ok)
+	}
+	// Inferred from the model when provider is empty.
+	if got, ok := providerEnv(&Agent{Model: "anthropic/claude-sonnet-4-6"}); !ok || got != "ANTHROPIC_API_KEY" {
+		t.Fatalf("providerEnv(infer) = (%q,%v), want (ANTHROPIC_API_KEY,true)", got, ok)
+	}
+	// Unknown provider resolves to not-ok.
+	if _, ok := providerEnv(&Agent{Model: "weird/x"}); ok {
+		t.Fatal("providerEnv(unknown) = true, want false")
+	}
+}

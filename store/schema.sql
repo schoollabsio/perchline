@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS agents (
     description     TEXT NOT NULL DEFAULT '',
     prompt          TEXT NOT NULL,
     model           TEXT NOT NULL DEFAULT 'anthropic/claude-sonnet-4-6',
+    provider        TEXT NOT NULL DEFAULT '',
     model_opts      TEXT NOT NULL DEFAULT '{}',
     permissions     TEXT NOT NULL DEFAULT '{}',
     imports         TEXT NOT NULL DEFAULT '{}',

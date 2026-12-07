@@ -33,6 +33,7 @@ type Agent struct {
 	Description   string            `json:"description"`
 	Prompt        string            `json:"prompt"`
 	Model         string            `json:"model"`
+	Provider      string            `json:"provider,omitempty"` // explicit provider (e.g. "anthropic"); inferred from Model when empty
 	ModelOpts     ModelOpts         `json:"model_opts"`
 	Permissions   Perms             `json:"permissions"`
 	Imports       map[string]string `json:"imports"` // resolved: {"mail": "file:///..."}

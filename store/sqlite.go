@@ -45,6 +45,11 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, err
 	}
+	// Migrate existing databases: add the provider column if missing.
+	if err := ensureColumn(db, "agents", "provider", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &SQLite{db: db}, nil
 }
 
@@ -54,6 +59,11 @@ func (s *SQLite) DB() *sql.DB { return s.db }
 func (s *SQLite) Close() error { return s.db.Close() }
 
 // --- agents ---
+
+// agentCols is the canonical agents column list, in scanAgent's expected order.
+// An explicit list (not SELECT *) keeps scanAgent correct whether the provider
+// column was created in place (fresh schema) or appended by the migration.
+const agentCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at"
 
 func (s *SQLite) CreateAgent(ctx context.Context, a *atc.Agent) error {
 	return s.upsertAgent(ctx, a, false)
@@ -65,12 +75,12 @@ func (s *SQLite) upsertAgent(ctx context.Context, a *atc.Agent, replace bool) er
 	if created.IsZero() {
 		created = time.Now().UTC()
 	}
-	query := "INSERT INTO agents (id,name,description,prompt,model,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+	query := "INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 	if replace {
-		query = "INSERT OR REPLACE INTO agents (id,name,description,prompt,model,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+		query = "INSERT OR REPLACE INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 	}
 	_, err := s.db.ExecContext(ctx, query,
-		a.ID, a.Name, a.Description, a.Prompt, a.Model, mustJSON(a.ModelOpts),
+		a.ID, a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
 		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
 		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
 		a.Source, created.Format(time.RFC3339Nano), now)
@@ -78,7 +88,7 @@ func (s *SQLite) upsertAgent(ctx context.Context, a *atc.Agent, replace bool) er
 }
 
 func (s *SQLite) GetAgent(ctx context.Context, id string) (*atc.Agent, error) {
-	row := s.db.QueryRowContext(ctx, "SELECT * FROM agents WHERE id=?", id)
+	row := s.db.QueryRowContext(ctx, "SELECT "+agentCols+" FROM agents WHERE id=?", id)
 	a, err := scanAgent(row)
 	if err == sql.ErrNoRows {
 		return nil, atc.ErrAgentNotFound
@@ -95,23 +105,23 @@ type rowScanner interface {
 
 func scanAgent(r rowScanner) (*atc.Agent, error) {
 	var (
-		n                         string
-		name, desc, prompt        string
-		model, mo, perms, imports string
-		schedule                  sql.NullString
-		secret                    sql.NullString
-		maxRuntime                string
-		maxRounds                 int
-		enabled                   int
-		source                    string
-		created, updated          string
+		n                                   string
+		name, desc, prompt                  string
+		model, provider, mo, perms, imports string
+		schedule                            sql.NullString
+		secret                              sql.NullString
+		maxRuntime                          string
+		maxRounds                           int
+		enabled                             int
+		source                              string
+		created, updated                    string
 	)
-	err := r.Scan(&n, &name, &desc, &prompt, &model, &mo, &perms, &imports, &schedule, &secret, &maxRuntime, &maxRounds, &enabled, &source, &created, &updated)
+	err := r.Scan(&n, &name, &desc, &prompt, &model, &provider, &mo, &perms, &imports, &schedule, &secret, &maxRuntime, &maxRounds, &enabled, &source, &created, &updated)
 	if err != nil {
 		return nil, err
 	}
 	a := &atc.Agent{
-		ID: n, Name: name, Description: desc, Prompt: prompt, Model: model,
+		ID: n, Name: name, Description: desc, Prompt: prompt, Model: model, Provider: provider,
 		MaxRuntime: maxRuntime, MaxRounds: maxRounds, Enabled: enabled != 0,
 		Source: source, WebhookSecret: secret.String,
 	}
@@ -155,7 +165,7 @@ func (s *SQLite) DeleteAgent(ctx context.Context, id string) error {
 }
 
 func (s *SQLite) ListAgents(ctx context.Context, opts atc.ListOpts) ([]*atc.Agent, error) {
-	query := "SELECT * FROM agents"
+	query := "SELECT " + agentCols + " FROM agents"
 	var args []any
 	var where []string
 	if opts.Enabled != nil {
@@ -349,6 +359,39 @@ func scheduleJSON(s *atc.Schedule) sql.NullString {
 		return sql.NullString{String: "{}", Valid: true}
 	}
 	return sql.NullString{String: string(b), Valid: true}
+}
+
+// ensureColumn adds a column to an existing table if it is missing — a minimal,
+// idempotent migration for schema evolution (e.g. adding the provider column).
+func ensureColumn(db *sql.DB, table, col, decl string) error {
+	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	exists := false
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			colType string
+			notnull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == col {
+			exists = true
+			break
+		}
+	}
+	if exists {
+		return nil
+	}
+	_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, col, decl))
+	return err
 }
 
 func boolToInt(b bool) int {

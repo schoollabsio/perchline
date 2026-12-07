@@ -239,7 +239,7 @@ func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
 // ATC's own environment, default-deny). Nothing else leaks in.
 func leastPrivilegeEnv(a *Agent) []string {
 	var env []string
-	if name, ok := providerEnvForModel(a.Model); ok {
+	if name, ok := providerEnv(a); ok {
 		if key := os.Getenv(name); key != "" {
 			env = append(env, name+"="+key)
 		}

@@ -31,6 +31,7 @@ type AgentDef struct {
 	Description   string    `yaml:"description,omitempty" json:"description,omitempty"`
 	Prompt        string    `yaml:"prompt" json:"prompt"`
 	Model         string    `yaml:"model,omitempty" json:"model,omitempty"`
+	Provider      string    `yaml:"provider,omitempty" json:"provider,omitempty"`
 	ModelOpts     ModelOpts `yaml:"model_opts,omitempty" json:"model_opts,omitempty"`
 	Permissions   Perms     `yaml:"permissions" json:"permissions"`
 	Imports       []string  `yaml:"imports,omitempty" json:"imports,omitempty"`
@@ -73,6 +74,7 @@ func (d AgentDef) Resolve(defaults AgentDefaults, libraries map[string]string, d
 		Description:   d.Description,
 		Prompt:        d.Prompt,
 		Model:         firstNonEmpty(d.Model, defaults.Model),
+		Provider:      d.Provider,
 		ModelOpts:     d.ModelOpts,
 		Permissions:   d.Permissions,
 		Schedule:      d.Schedule,

@@ -81,3 +81,13 @@ func ProviderEnvVar(provider string) (string, bool) {
 		return "", false
 	}
 }
+
+// providerEnv resolves the API-key env var for an agent: an explicit Provider
+// field wins; otherwise the provider is inferred from the model string
+// (e.g. "anthropic/claude-..." -> "anthropic").
+func providerEnv(a *Agent) (string, bool) {
+	if p := strings.TrimSpace(a.Provider); p != "" {
+		return ProviderEnvVar(p)
+	}
+	return providerEnvForModel(a.Model)
+}
