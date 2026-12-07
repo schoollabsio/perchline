@@ -19,3 +19,6 @@ coverage.out
 # --- Secrets (local-only, never commit) ---
 .env
 .env.local
+
+# --- JS tooling (validation only, never committed) ---
+node_modules/
