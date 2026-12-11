@@ -52,7 +52,11 @@ type Agent struct {
 	UpdatedAt     time.Time         `json:"updated_at"`
 	// DeletedAt marks a soft-deleted agent: the record (and its runs) survive in
 	// the store, but the agent is hidden from the UI and the API.
-	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+	// DelegateTargets lists the agents this one may hand tasks to (agent →
+	// agent invoke). Empty means delegation is disabled: no delegate extension
+	// is injected and the delegate route is inert for this agent.
+	DelegateTargets []string   `json:"delegate_targets,omitempty"`
+	DeletedAt       *time.Time `json:"deleted_at,omitempty"`
 }
 
 // Deleted reports whether the agent is soft-deleted.

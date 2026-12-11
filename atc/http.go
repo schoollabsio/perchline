@@ -41,6 +41,7 @@ func (s *Server) Handler() http.Handler {
 	r.Delete("/v1/agents/{id}", s.handleDeleteAgent)
 	r.Get("/v1/agents/{id}", s.handleGetAgent)
 	r.Post("/v1/agents/{id}/invoke", s.handleInvokeAgent)
+	r.Post("/v1/agents/{id}/delegate", s.handleDelegateAgent)
 	r.Post("/v1/webhooks/{id}", s.handleWebhook)
 
 	r.Get("/v1/providers", s.handleListProviders)
@@ -187,19 +188,20 @@ type agentIn struct {
 // raw pointer so an absent key preserves the stored value (hot-patch) instead
 // of zeroing it.
 type agentUpdate struct {
-	Name          *string            `json:"name"`
-	Description   *string            `json:"description"`
-	Prompt        *string            `json:"prompt"`
-	Model         *string            `json:"model"`
-	Provider      *string            `json:"provider"`
-	MaxRuntime    *string            `json:"max_runtime"`
-	MaxRounds     *int               `json:"max_rounds"`
-	Enabled       *bool              `json:"enabled"`
-	ModelOpts     *ModelOpts         `json:"model_opts"`
-	Permissions   *Perms             `json:"permissions"`
-	Imports       *map[string]string `json:"imports"`
-	Schedule      *Schedule          `json:"schedule"`
-	WebhookSecret *string            `json:"webhook_secret"`
+	Name            *string            `json:"name"`
+	Description     *string            `json:"description"`
+	Prompt          *string            `json:"prompt"`
+	Model           *string            `json:"model"`
+	Provider        *string            `json:"provider"`
+	MaxRuntime      *string            `json:"max_runtime"`
+	MaxRounds       *int               `json:"max_rounds"`
+	Enabled         *bool              `json:"enabled"`
+	ModelOpts       *ModelOpts         `json:"model_opts"`
+	Permissions     *Perms             `json:"permissions"`
+	Imports         *map[string]string `json:"imports"`
+	Schedule        *Schedule          `json:"schedule"`
+	WebhookSecret   *string            `json:"webhook_secret"`
+	DelegateTargets *[]string          `json:"delegate_targets"`
 }
 
 // registryFor loads the shared provider registry for validation paths.
@@ -245,6 +247,10 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	a.Source = SourceAPI
+	if err := s.validateDelegateTargets(req.Context(), a.ID, a.DelegateTargets); err != nil {
+		writeErr(w, http.StatusBadRequest, err, a.ID)
+		return
+	}
 	now := time.Now().UTC()
 
 	created := false
@@ -429,6 +435,9 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 	}
+	if in.DelegateTargets != nil {
+		a.DelegateTargets = *in.DelegateTargets
+	}
 	if in.WebhookSecret != nil {
 		a.WebhookSecret = *in.WebhookSecret
 	}
@@ -439,6 +448,10 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, req *http.Request) {
 	}
 	if problems := ProviderProblems(registry, a.Provider, a.Model); len(problems) > 0 {
 		writeErr(w, http.StatusBadRequest, errors.New(strings.Join(problems, "; ")), id)
+		return
+	}
+	if err := s.validateDelegateTargets(req.Context(), id, a.DelegateTargets); err != nil {
+		writeErr(w, http.StatusBadRequest, err, id)
 		return
 	}
 	a.ID = id
@@ -722,6 +735,55 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, agentResponse(a))
+}
+
+// validateDelegateTargets checks a whitelist of delegate targets: each must exist,
+// not be soft-deleted, and not be the agent itself (a self-invocation would recurse).
+func (s *Server) validateDelegateTargets(ctx context.Context, id string, targets []string) error {
+	for _, target := range targets {
+		if target == "" {
+			return errors.New("delegate_targets must not contain empty ids")
+		}
+		if target == id {
+			return fmt.Errorf("agent %q cannot delegate to itself", id)
+		}
+		a, err := s.store.GetAgent(ctx, target)
+		if err != nil {
+			return fmt.Errorf("delegate target %q not found", target)
+		}
+		if a.Deleted() {
+			return fmt.Errorf("delegate target %q has been deleted", target)
+		}
+	}
+	return nil
+}
+
+// handleDelegateAgent enqueues a delegated run of the target agent (id from the
+// URL) and records the run's trigger as "delegate" — the caller agent invokes this
+// route to hand a piece of work to another agent. It is the server-side whitelist
+// enforcement point (the extension caller is not trusted).
+func (s *Server) handleDelegateAgent(w http.ResponseWriter, req *http.Request) {
+	id := chi.URLParam(req, "id")
+	var in invokeIn
+	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err, id)
+		return
+	}
+	target, err := s.store.GetAgent(req.Context(), id)
+	if err != nil {
+		s.writeAPIError(w, err, id)
+		return
+	}
+	if target.Deleted() {
+		s.writeAPIError(w, ErrAgentNotFound, id)
+		return
+	}
+	r, err := s.Invoke(req.Context(), id, in.Input, "delegate")
+	if err != nil {
+		s.writeAPIError(w, err, id)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"run_id": r.ID})
 }
 
 // invokeIn is the request body for POST /v1/agents/:id/invoke.

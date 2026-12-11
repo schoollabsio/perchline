@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -56,6 +57,7 @@ type Server struct {
 	queued    atomic.Int64
 	cancels   map[string]context.CancelFunc
 	cancelsMu sync.Mutex
+	baseURL   string // the ATC server URL the delegate extension reaches
 }
 
 // Job is one unit of work enqueued for a worker.
@@ -90,6 +92,31 @@ type ReloadResult struct {
 	Loaded  int  `json:"loaded"`  // agents written to the canonical snapshot
 	Synced  bool `json:"synced"`  // the snapshot file was written
 	Skipped bool `json:"skipped"` // snapshot write was refused (e.g. resolved imports)
+}
+
+// baseURLFor derives the server's base URL from the listen address. In
+// container mode the URL is reached via host.docker.internal so the sandbox
+// can call back into the host.
+func baseURLFor(opts Options) string {
+	host := "127.0.0.1"
+	if opts.Execution == "container" {
+		host = "host.docker.internal"
+	}
+	return "http://" + host + ":" + portFromListen(opts.Listen)
+}
+
+// portFromListen extracts the port from a listen address (":8080",
+// "127.0.0.1:8080") — or "8080" when no port is present.
+func portFromListen(listen string) string {
+	i := strings.LastIndex(listen, ":")
+	if i < 0 {
+		return "8080"
+	}
+	p := listen[i+1:]
+	if p == "" {
+		return "8080"
+	}
+	return p
 }
 
 // New builds a Server, resolving defaults and opening the store.
@@ -130,6 +157,7 @@ func New(opts Options) (*Server, error) {
 		maxConc:    opts.MaxConc,
 		hub:        newEventHub(),
 		cancels:    map[string]context.CancelFunc{},
+		baseURL:    baseURLFor(opts),
 	}
 	if opts.LogDir != "" {
 		if fl, err := installFileLogger(opts.LogDir); err == nil {
@@ -142,6 +170,7 @@ func New(opts Options) (*Server, error) {
 		piBinary:   opts.PiBinary,
 		denoBinary: opts.DenoBinary,
 		hub:        s.hub,
+		baseURL:    s.baseURL,
 	}
 
 	// Container execution is opt-in; the default is in-process (spawned pi).

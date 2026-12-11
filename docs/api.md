@@ -236,6 +236,24 @@ curl -X POST http://localhost:8080/v1/agents/digest/invoke \
 
 Follow up with `GET /v1/runs/{id}` (poll) or `GET /v1/runs/{id}/stream` (SSE).
 
+### `POST /v1/agents/{id}/delegate` — agent→agent trigger
+
+Enqueues a run of the target agent **by another agent**. A delegating agent's `delegate` tool calls this route; the run is recorded with trigger `"delegate"`.
+
+- Request body: `{ "input": "<string>" }` (`input` optional).
+- **202 Accepted** → `{ "run_id": "<uuid>" }`.
+- **400** if the agent is self-targeting, the target id is unknown, or the target is soft-deleted (the tool whitelist is enforced here as the authoritative check).
+- **409 `agent_disabled`** if the agent is disabled.
+- **429 `queue_full`** if the queue is saturated.
+
+```bash
+curl -X POST http://localhost:8080/v1/agents/digest/delegate \
+  -H 'content-type: application/json' -d '{"input":"summarize the inbox"}'
+# -> 202 { "run_id": "44d79d2f-..." }
+```
+
+The target agent must be listed in the caller's `delegate_targets` — that whitelist is passed to the caller's sandbox as `ATC_DELEGATE_TARGETS` and is enforced by the `delegate` tool in-process.
+
 ### `POST /v1/webhooks/{id}` — external trigger
 
 Triggers an agent from an external system. The body is authenticated with an **HMAC-SHA256** signature.
@@ -349,6 +367,7 @@ The full agent definition. `provider` is optional (inferred from `model` when em
 | `model_opts` | object | `temperature`, `max_tokens`, `system` (see below) |
 | `permissions` | object | `net`/`read`/`write`/`env` path lists (see below) |
 | `imports` | map\<string,string> | resolved imports `{"mail": "file:///..."}` |
+| `delegate_targets` | string[] | ids of agents this agent may call via the `delegate` tool (empty or absent = no delegation) |
 | `schedule` | object\|null | `cron` \| `interval` (+ optional scheduled `input`) |
 | `webhook_secret` | string | secret for `POST /v1/webhooks/{id}` HMAC — **never returned** (redacted from all agent responses) |
 | `max_runtime` | string | duration (`30s`); container lifetime / kill timeout |
@@ -443,7 +462,7 @@ One execution of an agent.
 |-------|------|-------|
 | `id` | string | UUID |
 | `agent_id` | string | |
-| `trigger` | string | `"http"` \| `"webhook"` \| `"schedule"` |
+| `trigger` | string | `"http"` \| `"webhook"` \| `"schedule"` \| `"delegate"` |
 | `input` | string | user/scheduled input (omitted if empty) |
 | `status` | string | `pending` → `running` → one of `ok`\|`error`\|`timeout`\|`max_rounds`\|`cancelled` |
 | `output` | string | final agent output (omitted if none) |

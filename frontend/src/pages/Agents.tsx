@@ -21,6 +21,7 @@ interface FormState {
   interval: string
   scheduleInput: string
   env: string
+  delegateTargets: string
 }
 
 function defaultForm(): FormState {
@@ -39,6 +40,7 @@ function defaultForm(): FormState {
     interval: '',
     scheduleInput: '',
     env: '',
+    delegateTargets: '',
   }
 }
 
@@ -128,6 +130,7 @@ function formFrom(agent: AgentView): FormState {
     interval: s?.interval ?? '',
     scheduleInput: s?.input ?? '',
     env: (agent.permissions?.env ?? []).join(', '),
+    delegateTargets: (agent.delegate_targets ?? []).join(', '),
   }
 }
 
@@ -146,6 +149,19 @@ function parseEnv(raw: string): { names: string[]; error: string | null } {
     }
   }
   return { names, error: null }
+}
+
+/** Parse a comma-separated list of delegate target agent ids: trim, dedupe, drop empties. */
+function parseDelegateTargets(raw: string): { targets: string[] } {
+  const targets: string[] = []
+  const seen = new Set<string>()
+  for (const part of raw.split(',')) {
+    const id = part.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    targets.push(id)
+  }
+  return { targets }
 }
 
 function formatSchedule(a: AgentView): string {
@@ -259,6 +275,7 @@ function AgentCard({
     const parsedEnv = parseEnv(form.env)
     if (parsedEnv.error) return setError(parsedEnv.error)
     const env = parsedEnv.names
+    const parsedTargets = parseDelegateTargets(form.delegateTargets).targets
 
     setSaving(true)
     setError(null)
@@ -278,6 +295,7 @@ function AgentCard({
           max_rounds: maxRounds,
           enabled: form.enabled,
           permissions: { env },
+          delegate_targets: parsedTargets,
         })
       } else {
         // Hot-patch PUT — the server owns id/source, re-stamps updated_at and
@@ -296,6 +314,7 @@ function AgentCard({
           // so they are passed through unchanged.
           permissions: { ...(agent!.permissions ?? {}), env },
           imports: agent!.imports,
+          delegate_targets: parsedTargets,
           schedule,
           max_runtime: maxRuntime,
           max_rounds: maxRounds,
@@ -467,6 +486,18 @@ function AgentCard({
             Prompt
             <textarea rows={3} value={form.prompt} onChange={(e) => set('prompt', e.target.value)} />
           </label>
+          <label>
+            Delegate targets
+            <input
+              value={form.delegateTargets}
+              onChange={(e) => set('delegateTargets', e.target.value)}
+              placeholder="other-agent, another-agent"
+              className="mono"
+            />
+            <span className="agent-form-help">
+              Comma-separated agent ids this agent may call via the delegate tool (runs recorded as "delegate"). Each target must exist and not be deleted; an agent cannot delegate to itself.
+            </span>
+          </label>
           {error && <div className="agent-form-error">{error}</div>}
           <div className="agent-form-footer">
             <button type="button" className="btn-ghost" onClick={cancelEdit} disabled={saving}>
@@ -503,6 +534,12 @@ function AgentCard({
               <dt>Schedule</dt>
               <dd className="mono">{formatSchedule(agent)}</dd>
             </div>
+            {(agent.delegate_targets?.length ?? 0) > 0 && (
+              <div className="agent-card-cell">
+                <dt>Delegates</dt>
+                <dd className="mono">→ {agent.delegate_targets!.join(', ')}</dd>
+              </div>
+            )}
             <div className="agent-card-cell">
               <dt>Source</dt>
               <dd>

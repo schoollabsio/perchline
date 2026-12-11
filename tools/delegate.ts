@@ -1,0 +1,86 @@
+// delegate.ts — ATC's agent→agent handoff extension. Registered only for
+// agents that declare delegate_targets.
+//
+// Registers a `delegate` tool the agent can call. The tool POSTs to ATC's
+// /v1/agents/{id}/delegate route, which records the run with trigger
+// "delegate" (an agent → agent invoke). The whitelist is enforced in the
+// tool itself, before any request is sent.
+//
+// Reads:
+//   ATC_BASE_URL          — ATC server base URL (e.g. http://127.0.0.1:8080)
+//   ATC_DELEGATE_TARGETS  — comma list of allowed target agent ids
+//
+// The extension is plain Node, embedded by ATC (see tools/embed.go) so it
+// ships inside the binary — the same mechanism as deno_run.ts.
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+
+function allowedTargets(): string[] {
+  const raw = process.env.ATC_DELEGATE_TARGETS ?? "";
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export default function (pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "delegate",
+    label: "Delegate",
+    promptSnippet: "Hand a task to another ATC agent",
+    description: `Hand a task to another ATC agent (agent → agent invoke). Allowed targets for this run: ${allowedTargets().join(", ") || "(none)"}. Write the input as a self-contained task for the target. The target runs independently; you get back its run id — its own run record shows its outcome.`,
+    parameters: Type.Object({
+      agent_id: Type.String({
+        description: "Target agent id (must be in the allowed-targets list)",
+      }),
+      input: Type.String({
+        description: "Self-contained task description for the target agent",
+      }),
+    }),
+    async execute(_toolCallId, params: { agent_id: string; input: string }) {
+      const allowed = allowedTargets();
+      if (allowed.length === 0) {
+        throw new Error("no delegate targets are configured for this agent");
+      }
+      const target = (params.agent_id ?? "").trim();
+      if (!allowed.includes(target)) {
+        throw new Error(
+          `agent "${target}" is not an allowed delegate target (allowed: ${allowed.join(", ")})`,
+        );
+      }
+      const input = (params.input ?? "").trim();
+      if (input === "") {
+        throw new Error("input is required — write a self-contained task for the target agent");
+      }
+      const base = (process.env.ATC_BASE_URL ?? "").replace(/\/+$/, "");
+      if (base === "") {
+        throw new Error("ATC_BASE_URL is not set — the delegate route is unreachable");
+      }
+      const res = await fetch(`${base}/v1/agents/${encodeURIComponent(target)}/delegate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ input }),
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        throw new Error(`delegate to "${target}" failed: HTTP ${res.status}: ${text.slice(0, 300)}`);
+      }
+      let runID = "";
+      try {
+        const parsed = JSON.parse(text);
+        if (typeof parsed?.run_id === "string") runID = parsed.run_id;
+      } catch {
+        // body was non-JSON; the request still succeeded — report without the id
+      }
+      return {
+        content: [
+          {
+            type: "text",
+            text: `delegated to "${target}" (run id: ${runID || "(unknown)"})`,
+          },
+        ],
+      };
+    },
+  });
+}

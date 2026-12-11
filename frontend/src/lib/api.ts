@@ -14,6 +14,7 @@ export interface AgentView {
   permissions?: { net?: string[]; read?: string[]; write?: string[]; env?: string[] }
   model_opts?: { temperature?: number; max_tokens?: number; system?: string }
   imports?: Record<string, string>
+  delegate_targets?: string[]
   source?: string
   created_at?: string
   updated_at?: string

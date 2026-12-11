@@ -974,3 +974,123 @@ func TestAPIStopRun(t *testing.T) {
 		t.Fatalf("store status = %q, want %q", rec.Status, atc.StatusCancelled)
 	}
 }
+
+func TestAPIDelegateRun(t *testing.T) {
+	if _, err := os.Stat(scenarioPath(t)); err != nil {
+		t.Skip("scenario missing: " + err.Error())
+	}
+	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
+	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
+
+	base := map[string]any{
+		"name":        "Target",
+		"prompt":      "Summarize",
+		"model":       "anthropic/claude-sonnet-4-6",
+		"max_runtime": "30s",
+		"max_rounds":  5,
+		"enabled":     true,
+		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+	}
+	base["id"] = "delegate-target"
+	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", base); status != http.StatusCreated {
+		t.Fatalf("create target status = %d (%s)", status, body)
+	}
+
+	caller := map[string]any{
+		"id":               "delegator",
+		"name":             "Delegator",
+		"prompt":           "Call the target",
+		"model":            "anthropic/claude-sonnet-4-6",
+		"max_runtime":      "30s",
+		"max_rounds":       5,
+		"enabled":          true,
+		"delegate_targets": []string{"delegate-target"},
+		"permissions":      map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+	}
+	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", caller); status != http.StatusCreated {
+		t.Fatalf("create caller status = %d (%s)", status, body)
+	}
+
+	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents/delegate-target/delegate", map[string]any{"input": "hand me this work"})
+	if status != http.StatusAccepted {
+		t.Fatalf("delegate status = %d, want 202 (%s)", status, body)
+	}
+	var inv struct {
+		RunID string `json:"run_id"`
+	}
+	if err := json.Unmarshal(body, &inv); err != nil {
+		t.Fatal(err)
+	}
+	if inv.RunID == "" {
+		t.Fatalf("delegate body = %s", body)
+	}
+
+	var run atc.Run
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		status, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID, nil)
+		if status != http.StatusOK {
+			t.Fatalf("get run status = %d (%s)", status, body)
+		}
+		if err := json.Unmarshal(body, &run); err != nil {
+			t.Fatal(err)
+		}
+		switch run.Status {
+		case atc.StatusOK, atc.StatusError, atc.StatusTimeout, atc.StatusMaxRounds, atc.StatusCancelled:
+			goto done
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run %s timed out in status %q", inv.RunID, run.Status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+done:
+	if run.Trigger != "delegate" {
+		t.Fatalf("trigger = %q, want delegate", run.Trigger)
+	}
+	if run.Status != atc.StatusOK {
+		t.Fatalf("status = %q, want ok (err=%s)", run.Status, run.Error)
+	}
+}
+
+func TestAPIDelegateTargetValidation(t *testing.T) {
+	st := store.NewMemory()
+	ts := newAPIServer(t, st, "")
+	ctx := context.Background()
+
+	// Seed a target agent for the valid-create case.
+	if err := st.CreateAgent(ctx, &atc.Agent{ID: "real-target", Name: "RT", Prompt: "p", Model: "anthropic/claude-sonnet-4-6", Enabled: true, Source: atc.SourceAPI}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Self-target on create -> 400.
+	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", map[string]any{
+		"id": "me", "name": "Me", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "max_runtime": "30s", "enabled": true,
+		"delegate_targets": []string{"me"},
+	}); status != http.StatusBadRequest {
+		t.Fatalf("self-target create status = %d, want 400 (%s)", status, body)
+	}
+
+	// Unknown target on create -> 400.
+	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", map[string]any{
+		"id": "x", "name": "X", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "max_runtime": "30s", "enabled": true,
+		"delegate_targets": []string{"nope"},
+	}); status != http.StatusBadRequest {
+		t.Fatalf("unknown-target create status = %d, want 400 (%s)", status, body)
+	}
+
+	// Valid target on create -> 201.
+	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", map[string]any{
+		"id": "ok-caller", "name": "OK", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "max_runtime": "30s", "enabled": true,
+		"delegate_targets": []string{"real-target"},
+	}); status != http.StatusCreated {
+		t.Fatalf("valid create status = %d, want 201 (%s)", status, body)
+	}
+
+	// Self-target on hot-patch PUT -> 400.
+	if status, body := doJSON(t, ts, http.MethodPut, "/v1/agents/ok-caller", map[string]any{
+		"delegate_targets": []string{"ok-caller"},
+	}); status != http.StatusBadRequest {
+		t.Fatalf("self-target PUT status = %d, want 400 (%s)", status, body)
+	}
+}

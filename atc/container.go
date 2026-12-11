@@ -27,6 +27,9 @@ type ContainerConfig struct {
 	PiBinary   string   // ATC_SANDBOX_PI
 	DenoBinary string   // ATC_SANDBOX_DENO
 	ExtraEnv   []string // extra -e KEY=VALUE (ATC adds the provider key)
+	// AddHostGateway adds `--add-host host.docker.internal:host-gateway` so a
+	// delegating container can reach the ATC API on the host.
+	AddHostGateway bool
 }
 
 // dockerRunArgs builds the argument list for `docker run` to execute one run.
@@ -62,6 +65,9 @@ func dockerRunArgs(spec RunSpec, cfg ContainerConfig) []string {
 	}
 	if cfg.DenoBinary != "" {
 		args = append(args, "-e", "ATC_SANDBOX_DENO="+cfg.DenoBinary)
+	}
+	if cfg.AddHostGateway {
+		args = append(args, "--add-host", "host.docker.internal:host-gateway")
 	}
 	for _, kv := range cfg.ExtraEnv {
 		args = append(args, "-e", kv)
@@ -199,6 +205,10 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Agent) error {
 		DenoBinary: s.opts.DenoBinary,
 		ExtraEnv:   leastPrivilegeEnv(a, registry),
 	}
+	cfg.ExtraEnv = append(cfg.ExtraEnv, s.delegateEnv(a)...)
+	if len(a.DelegateTargets) > 0 {
+		cfg.AddHostGateway = true
+	}
 
 	runCtx := ctx
 	if a.MaxRuntime != "" {
@@ -303,6 +313,19 @@ func leastPrivilegeEnv(a *Agent, registry map[string]CustomProvider) []string {
 		}
 	}
 	return env
+}
+
+// delegateEnv returns the ["KEY=value"] entries a delegating container needs:
+// the ATC API base URL (host.docker.internal:<port>) and the agent's target
+// whitelist. Non-delegating agents get nothing.
+func (s *Server) delegateEnv(a *Agent) []string {
+	if len(a.DelegateTargets) == 0 {
+		return nil
+	}
+	return []string{
+		"ATC_BASE_URL=" + s.baseURL,
+		"ATC_DELEGATE_TARGETS=" + strings.Join(a.DelegateTargets, ","),
+	}
 }
 
 // providerEnvForModel returns the API-key env var implied by a model string

@@ -11,11 +11,11 @@ import (
 
 // Config is the top-level YAML document (the source of truth for agents).
 type Config struct {
-	Strict    bool                          `yaml:"strict,omitempty" json:"strict"`
-	Defaults  AgentDefaults                 `yaml:"defaults,omitempty" json:"defaults"`
-	Libraries map[string]string             `yaml:"libraries,omitempty" json:"libraries"`
-	Providers map[string]CustomProvider     `yaml:"providers,omitempty" json:"providers,omitempty"`
-	Agents    []AgentDef                    `yaml:"agents" json:"agents"`
+	Strict    bool                      `yaml:"strict,omitempty" json:"strict"`
+	Defaults  AgentDefaults             `yaml:"defaults,omitempty" json:"defaults"`
+	Libraries map[string]string         `yaml:"libraries,omitempty" json:"libraries"`
+	Providers map[string]CustomProvider `yaml:"providers,omitempty" json:"providers,omitempty"`
+	Agents    []AgentDef                `yaml:"agents" json:"agents"`
 }
 
 // AgentDefaults are applied to any agent that omits a field.
@@ -27,20 +27,21 @@ type AgentDefaults struct {
 
 // AgentDef is an agent as written in YAML.
 type AgentDef struct {
-	ID            string                    `yaml:"id" json:"id"`
-	Name          string                    `yaml:"name" json:"name"`
-	Description   string                    `yaml:"description,omitempty" json:"description,omitempty"`
-	Prompt        string                    `yaml:"prompt" json:"prompt"`
-	Model         string                    `yaml:"model,omitempty" json:"model,omitempty"`
-	Provider      string                    `yaml:"provider,omitempty" json:"provider,omitempty"`
-	ModelOpts     ModelOpts                 `yaml:"model_opts,omitempty" json:"model_opts,omitempty"`
-	Permissions   Perms                     `yaml:"permissions" json:"permissions"`
-	Imports       []string                  `yaml:"imports,omitempty" json:"imports,omitempty"`
-	Schedule      *Schedule                 `yaml:"schedule,omitempty" json:"schedule"`
-	WebhookSecret string                    `yaml:"webhook_secret,omitempty" json:"webhook_secret,omitempty"`
-	MaxRuntime    string                    `yaml:"max_runtime,omitempty" json:"max_runtime,omitempty"`
-	MaxRounds     int                       `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"`
-	Enabled       *bool                     `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	ID              string    `yaml:"id" json:"id"`
+	Name            string    `yaml:"name" json:"name"`
+	Description     string    `yaml:"description,omitempty" json:"description,omitempty"`
+	Prompt          string    `yaml:"prompt" json:"prompt"`
+	Model           string    `yaml:"model,omitempty" json:"model,omitempty"`
+	Provider        string    `yaml:"provider,omitempty" json:"provider,omitempty"`
+	ModelOpts       ModelOpts `yaml:"model_opts,omitempty" json:"model_opts,omitempty"`
+	Permissions     Perms     `yaml:"permissions" json:"permissions"`
+	Imports         []string  `yaml:"imports,omitempty" json:"imports,omitempty"`
+	Schedule        *Schedule `yaml:"schedule,omitempty" json:"schedule"`
+	WebhookSecret   string    `yaml:"webhook_secret,omitempty" json:"webhook_secret,omitempty"`
+	MaxRuntime      string    `yaml:"max_runtime,omitempty" json:"max_runtime,omitempty"`
+	MaxRounds       int       `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"`
+	Enabled         *bool     `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	DelegateTargets []string  `yaml:"delegate_targets,omitempty" json:"delegate_targets,omitempty"`
 }
 
 // LoadConfig reads and parses a YAML config file.
@@ -58,7 +59,7 @@ func LoadConfig(path string) (*Config, error) {
 	// it (a custom provider would otherwise vanish).
 	var probe struct {
 		Agents []struct {
-			ID       string
+			ID        string
 			Providers map[string]CustomProvider `yaml:"providers"`
 		} `yaml:"agents"`
 	}
@@ -91,19 +92,20 @@ func (c *Config) Agent(id string) (*AgentDef, error) {
 // defaults and resolving import keys to absolute file:// paths.
 func (d AgentDef) Resolve(defaults AgentDefaults, libraries map[string]string, dataDir string) *Agent {
 	a := &Agent{
-		ID:            d.ID,
-		Name:          d.Name,
-		Description:   d.Description,
-		Prompt:        d.Prompt,
-		Model:         firstNonEmpty(d.Model, defaults.Model),
-		Provider:      d.Provider,
-		ModelOpts:     d.ModelOpts,
-		Permissions:   d.Permissions,
-		Schedule:      d.Schedule,
-		WebhookSecret: d.WebhookSecret,
-		MaxRounds:     firstNonZero(d.MaxRounds, defaults.MaxRounds),
-		Enabled:       true,
-		Source:        SourceYAML,
+		ID:              d.ID,
+		Name:            d.Name,
+		Description:     d.Description,
+		Prompt:          d.Prompt,
+		Model:           firstNonEmpty(d.Model, defaults.Model),
+		DelegateTargets: d.DelegateTargets,
+		Provider:        d.Provider,
+		ModelOpts:       d.ModelOpts,
+		Permissions:     d.Permissions,
+		Schedule:        d.Schedule,
+		WebhookSecret:   d.WebhookSecret,
+		MaxRounds:       firstNonZero(d.MaxRounds, defaults.MaxRounds),
+		Enabled:         true,
+		Source:          SourceYAML,
 	}
 	if d.MaxRuntime != "" {
 		a.MaxRuntime = d.MaxRuntime

@@ -17,19 +17,20 @@ func AgentDefFrom(a *Agent) (AgentDef, error) {
 		return AgentDef{}, fmt.Errorf("agent %q carries %d resolved import(s) — the store does not retain the imports keys, refusing to snapshot", a.ID, len(a.Imports))
 	}
 	return AgentDef{
-		ID:            a.ID,
-		Name:          a.Name,
-		Description:   a.Description,
-		Prompt:        a.Prompt,
-		Model:         a.Model,
-		Provider:      a.Provider,
-		ModelOpts:     a.ModelOpts,
-		Permissions:   a.Permissions,
-		Schedule:      a.Schedule,
-		WebhookSecret: a.WebhookSecret,
-		MaxRuntime:    a.MaxRuntime,
-		MaxRounds:     a.MaxRounds,
-		Enabled:       boolP(a.Enabled),
+		ID:              a.ID,
+		Name:            a.Name,
+		Description:     a.Description,
+		Prompt:          a.Prompt,
+		Model:           a.Model,
+		Provider:        a.Provider,
+		ModelOpts:       a.ModelOpts,
+		Permissions:     a.Permissions,
+		Schedule:        a.Schedule,
+		WebhookSecret:   a.WebhookSecret,
+		MaxRuntime:      a.MaxRuntime,
+		MaxRounds:       a.MaxRounds,
+		DelegateTargets: a.DelegateTargets,
+		Enabled:         boolP(a.Enabled),
 	}, nil
 }
 

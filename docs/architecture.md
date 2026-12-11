@@ -18,7 +18,7 @@ binary** that manages, schedules, and executes AI agents by orchestrating `pi`
 
 The control plane is one process (`atc serve`). Each agent run spins up a `pi`
 sidecar (in-process) **or** an ephemeral Docker container (container mode). `pi`
-talks to the LLM provider and to Deno (for `run_code`-style tools).
+talks to the LLM provider and to Deno (for `run_code`-style tools, or the `delegate` tool for agents that may call other agents).
 
 ```mermaid
 flowchart LR
@@ -226,7 +226,7 @@ flowchart TB
         C["Server, executor, scheduler, worker, container, http, hub, sandbox"]
     end
     PIAD["piadapter — pi sidecar lifecycle + JSONL rpc protocol"]
-    TOOLS["tools — embedded deno_run.ts extension"]
+    TOOLS["tools — embedded extension (deno_run.ts | delegate.ts)"]
     subgraph uiPkg["frontend — React SPA (embedded)"]
         UI["frontend/dist — static build, //go:embed in atc/ui.go"]
     end
@@ -251,8 +251,11 @@ Notes:
   `atc`). Tests inject `store.NewMemory()` to avoid the cycle and a real DB.
 - `piadapter` deliberately knows nothing about ATC's domain — it only manages the
   pi process and its raw event stream. The `executor` does the domain work.
-- The Deno extension (`deno_run.ts`) is embedded via `tools` and copied into each
-  agent's `.pi/extensions/` at execution time — no runtime filesystem dependency.
+- The Deno extension (`deno_run.ts` or `delegate.ts`) is embedded via `tools` and copied into each
+  agent's `.pi/extensions/` at execution time — no runtime filesystem dependency. An agent with
+  `delegate_targets` gets `delegate.ts` instead of `deno_run.ts`; it enforces the whitelist
+  and POSTs `/v1/agents/{target}/delegate` (trigger `"delegate"`), so the caller agent never
+  reaches a target outside its whitelist.
 - `frontend/` builds a static React SPA (`npm run build`) into `frontend/dist/`,
   which is committed and embedded via `//go:embed` in `atc/ui.go`. The Go binary
   serves it at `/` (SPA fallback, no-cache `index.html`), serves hashed assets
@@ -356,7 +359,7 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | YAML config model          | `atc/config.go`, `atc/agent.go`                     |
 | Custom providers (registry)| `atc/custom_provider.go`, `atc/snapshot.go`        |
 | Persistence                | `store/{sqlite,memory}.go`, `store/schema.sql`      |
-| Deno extension (embedded)  | `tools/deno_run.ts`, `atc/extension_embed.go`       |
+| Deno extension (embedded)  | `tools/deno_run.ts`, `tools/delegate.ts`, `atc/extension_embed.go` |
 | Container image            | `Dockerfile` (`atc-base:latest`)                    |
 | YAML snapshot (store)      | `<data-dir>/agents.yaml` (generated)               |
 | YAML init source (passed)  | `--config` / `ATC_CONFIG` / data-dir `agents.yaml` |

@@ -21,6 +21,27 @@ type executor struct {
 	piBinary   string
 	denoBinary string
 	hub        *eventHub
+	// baseURL is the ATC server URL the delegate extension must reach (e.g.
+	// "http://127.0.0.1:8080" in-process, "http://host.docker.internal:8080" in
+	// container mode). Empty means "not set" — the extension stays inert.
+	baseURL string
+}
+
+// extensionFile is the .pi/extensions/ file to load for this agent:
+// delegate.ts when the agent may delegate, deno_run.ts otherwise.
+func (a *Agent) extensionFile() string {
+	if len(a.DelegateTargets) > 0 {
+		return "delegate.ts"
+	}
+	return "deno_run.ts"
+}
+
+// extensionSource is the embedded source for the agent's chosen extension.
+func (a *Agent) extensionSource() string {
+	if len(a.DelegateTargets) > 0 {
+		return delegateTS
+	}
+	return denoRunTS
 }
 
 // executeAgentRun runs one already-reserved agent invocation end-to-end and
@@ -225,8 +246,8 @@ func (e *executor) prepareAgent(a *Agent, providers map[string]CustomProvider) e
 		}
 	}
 	// Write the extension.
-	extPath := filepath.Join(dir, ".pi", "extensions", "deno_run.ts")
-	if err := os.WriteFile(extPath, []byte(denoRunTS), 0o644); err != nil {
+	extPath := filepath.Join(dir, ".pi", "extensions", a.extensionFile())
+	if err := os.WriteFile(extPath, []byte(a.extensionSource()), 0o644); err != nil {
 		return err
 	}
 	// Write pi config.
@@ -234,7 +255,7 @@ func (e *executor) prepareAgent(a *Agent, providers map[string]CustomProvider) e
 		Model:      a.Model,
 		ModelOpts:  a.ModelOpts,
 		System:     agentSystemPrompt(a),
-		Extensions: []string{"deno_run.ts"},
+		Extensions: []string{a.extensionFile()},
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -262,7 +283,7 @@ func (e *executor) prepareAgent(a *Agent, providers map[string]CustomProvider) e
 // spawnPi builds the launch env and starts pi.
 func (e *executor) spawnPi(a *Agent, providers map[string]CustomProvider) (*piadapter.Client, *exec.Cmd, error) {
 	dir := AgentDir(e.dataDir, a.ID)
-	extPath := filepath.Join(dir, ".pi", "extensions", "deno_run.ts")
+	extPath := filepath.Join(dir, ".pi", "extensions", a.extensionFile())
 
 	allowFlags := a.Permissions.DenoFlags(dir)
 	imports := a.Imports
@@ -276,6 +297,13 @@ func (e *executor) spawnPi(a *Agent, providers map[string]CustomProvider) (*piad
 	env = append(env, CustomProviderEnv(providers, resolveCustomProvider(a))...)
 	// pi reads its agent dir (where models.json lives) from PI_CODING_AGENT_DIR.
 	env = append(env, "PI_CODING_AGENT_DIR="+filepath.Join(dir, ".pi", "agent"))
+	// Delegate agents get the server base URL + whitelist so the delegate
+	// extension can call /v1/agents/{id}/delegate. In container mode these
+	// come from the container env (docker -e), so nothing to set here.
+	if len(a.DelegateTargets) > 0 && e.baseURL != "" {
+		env = append(env, "ATC_BASE_URL="+e.baseURL)
+		env = append(env, "ATC_DELEGATE_TARGETS="+strings.Join(a.DelegateTargets, ","))
+	}
 
 	// Resolve the provider explicitly so pi routes to the right backend.
 	provider := resolveProviderForAgent(a.Provider, a.Model)
