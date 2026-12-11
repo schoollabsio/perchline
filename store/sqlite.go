@@ -57,6 +57,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "agents", "delegate_targets", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// Migrate legacy databases: the agents table once carried providers inline.
 	// Move each entry into the shared registry and drop the column.
 	if err := migrateInlineProviders(db); err != nil {
@@ -76,7 +80,7 @@ func (s *SQLite) Close() error { return s.db.Close() }
 // agentCols is the canonical agents column list, in scanAgent's expected order.
 // An explicit list (not SELECT *) keeps scanAgent correct whether the provider
 // column was created in place (fresh schema) or appended by the migration.
-const agentCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at"
+const agentCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets"
 
 func (s *SQLite) CreateAgent(ctx context.Context, a *atc.Agent) error {
 	return s.upsertAgent(ctx, a, false)
@@ -88,15 +92,15 @@ func (s *SQLite) upsertAgent(ctx context.Context, a *atc.Agent, replace bool) er
 	if created.IsZero() {
 		created = time.Now().UTC()
 	}
-	query := "INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+	query := "INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 	if replace {
-		query = "INSERT OR REPLACE INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+		query = "INSERT OR REPLACE INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 	}
 	_, err := s.db.ExecContext(ctx, query,
 		a.ID, a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
 		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
 		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
-		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt))
+		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets))
 	return err
 }
 
@@ -118,19 +122,20 @@ type rowScanner interface {
 
 func scanAgent(r rowScanner) (*atc.Agent, error) {
 	var (
-		n                         string
-		name, desc, prompt        string
+		n                                   string
+		name, desc, prompt                  string
 		model, provider, mo, perms, imports string
-		schedule                  sql.NullString
-		secret                    sql.NullString
-		maxRuntime                string
-		maxRounds                 int
-		enabled                   int
-		source                    string
-		created, updated          string
-		deletedAt                 sql.NullString
+		schedule                            sql.NullString
+		secret                              sql.NullString
+		maxRuntime                          string
+		maxRounds                           int
+		enabled                             int
+		source                              string
+		created, updated                    string
+		deletedAt                           sql.NullString
+		delegateTargets                     string
 	)
-	err := r.Scan(&n, &name, &desc, &prompt, &model, &provider, &mo, &perms, &imports, &schedule, &secret, &maxRuntime, &maxRounds, &enabled, &source, &created, &updated, &deletedAt)
+	err := r.Scan(&n, &name, &desc, &prompt, &model, &provider, &mo, &perms, &imports, &schedule, &secret, &maxRuntime, &maxRounds, &enabled, &source, &created, &updated, &deletedAt, &delegateTargets)
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +162,9 @@ func scanAgent(r rowScanner) (*atc.Agent, error) {
 	}
 	if t, err := time.Parse(time.RFC3339Nano, updated); err == nil {
 		a.UpdatedAt = t
+	}
+	if err := jsonUnmarshalStrict(delegateTargets, &a.DelegateTargets); err != nil {
+		return nil, err
 	}
 	a.DeletedAt = nullTime(deletedAt)
 	return a, nil

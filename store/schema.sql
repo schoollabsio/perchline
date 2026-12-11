@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS agents (
     source          TEXT NOT NULL DEFAULT 'yaml',
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL,
-    deleted_at      TEXT
+    deleted_at      TEXT,
+    delegate_targets TEXT NOT NULL DEFAULT '[]'
 );
 
 -- Shared custom providers, keyed by name (the same string agents reference

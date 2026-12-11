@@ -338,3 +338,39 @@ func TestSQLiteInlineProviderMigration(t *testing.T) {
 		t.Fatalf("migrated models = %+v", p.Models)
 	}
 }
+
+func TestSQLiteDelegateTargetsRoundTrip(t *testing.T) {
+	db := openSQLiteTemp(t)
+	defer db.Close()
+	ctx := context.Background()
+
+	// Create with a whitelist.
+	a := &atc.Agent{
+		ID: "dispatcher", Name: "Dispatcher", Prompt: "p", Model: "anthropic/x",
+		MaxRuntime: "30s", Enabled: true, Source: atc.SourceAPI,
+		DelegateTargets: []string{"builder", "cocnut-product-agent"},
+	}
+	if err := db.CreateAgent(ctx, a); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	got, err := db.GetAgent(ctx, "dispatcher")
+	if err != nil {
+		t.Fatalf("get agent: %v", err)
+	}
+	if len(got.DelegateTargets) != 2 || got.DelegateTargets[0] != "builder" || got.DelegateTargets[1] != "cocnut-product-agent" {
+		t.Fatalf("delegate targets = %+v", got.DelegateTargets)
+	}
+
+	// Update with an empty whitelist (the empty list, not nil).
+	got.DelegateTargets = []string{}
+	if err := db.UpdateAgent(ctx, got); err != nil {
+		t.Fatalf("update agent: %v", err)
+	}
+	again, err := db.GetAgent(ctx, "dispatcher")
+	if err != nil {
+		t.Fatalf("get after update: %v", err)
+	}
+	if len(again.DelegateTargets) != 0 {
+		t.Fatalf("delegate targets not cleared: %+v", again.DelegateTargets)
+	}
+}
