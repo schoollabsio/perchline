@@ -11,10 +11,11 @@ import (
 
 // Config is the top-level YAML document (the source of truth for agents).
 type Config struct {
-	Strict    bool              `yaml:"strict" json:"strict"`
-	Defaults  AgentDefaults     `yaml:"defaults" json:"defaults"`
-	Libraries map[string]string `yaml:"libraries" json:"libraries"`
-	Agents    []AgentDef        `yaml:"agents" json:"agents"`
+	Strict    bool                          `yaml:"strict,omitempty" json:"strict"`
+	Defaults  AgentDefaults                 `yaml:"defaults,omitempty" json:"defaults"`
+	Libraries map[string]string             `yaml:"libraries,omitempty" json:"libraries"`
+	Providers map[string]CustomProvider     `yaml:"providers,omitempty" json:"providers,omitempty"`
+	Agents    []AgentDef                    `yaml:"agents" json:"agents"`
 }
 
 // AgentDefaults are applied to any agent that omits a field.
@@ -26,20 +27,20 @@ type AgentDefaults struct {
 
 // AgentDef is an agent as written in YAML.
 type AgentDef struct {
-	ID            string    `yaml:"id" json:"id"`
-	Name          string    `yaml:"name" json:"name"`
-	Description   string    `yaml:"description,omitempty" json:"description,omitempty"`
-	Prompt        string    `yaml:"prompt" json:"prompt"`
-	Model         string    `yaml:"model,omitempty" json:"model,omitempty"`
-	Provider      string    `yaml:"provider,omitempty" json:"provider,omitempty"`
-	ModelOpts     ModelOpts `yaml:"model_opts,omitempty" json:"model_opts,omitempty"`
-	Permissions   Perms     `yaml:"permissions" json:"permissions"`
-	Imports       []string  `yaml:"imports,omitempty" json:"imports,omitempty"`
-	Schedule      *Schedule `yaml:"schedule" json:"schedule"`
-	WebhookSecret string    `yaml:"webhook_secret,omitempty" json:"webhook_secret,omitempty"`
-	MaxRuntime    string    `yaml:"max_runtime,omitempty" json:"max_runtime,omitempty"`
-	MaxRounds     int       `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"`
-	Enabled       *bool     `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	ID            string                    `yaml:"id" json:"id"`
+	Name          string                    `yaml:"name" json:"name"`
+	Description   string                    `yaml:"description,omitempty" json:"description,omitempty"`
+	Prompt        string                    `yaml:"prompt" json:"prompt"`
+	Model         string                    `yaml:"model,omitempty" json:"model,omitempty"`
+	Provider      string                    `yaml:"provider,omitempty" json:"provider,omitempty"`
+	ModelOpts     ModelOpts                 `yaml:"model_opts,omitempty" json:"model_opts,omitempty"`
+	Permissions   Perms                     `yaml:"permissions" json:"permissions"`
+	Imports       []string                  `yaml:"imports,omitempty" json:"imports,omitempty"`
+	Schedule      *Schedule                 `yaml:"schedule,omitempty" json:"schedule"`
+	WebhookSecret string                    `yaml:"webhook_secret,omitempty" json:"webhook_secret,omitempty"`
+	MaxRuntime    string                    `yaml:"max_runtime,omitempty" json:"max_runtime,omitempty"`
+	MaxRounds     int                       `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"`
+	Enabled       *bool                     `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 }
 
 // LoadConfig reads and parses a YAML config file.
@@ -51,6 +52,27 @@ func LoadConfig(path string) (*Config, error) {
 	var c Config
 	if err := yaml.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	// Inline providers are gone: they now live in the top-level providers:
+	// section. Reject the old shape explicitly rather than silently dropping
+	// it (a custom provider would otherwise vanish).
+	var probe struct {
+		Agents []struct {
+			ID       string
+			Providers map[string]CustomProvider `yaml:"providers"`
+		} `yaml:"agents"`
+	}
+	if err := yaml.Unmarshal(b, &probe); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	var legacy []string
+	for _, a := range probe.Agents {
+		if len(a.Providers) > 0 {
+			legacy = append(legacy, a.ID)
+		}
+	}
+	if len(legacy) > 0 {
+		return nil, fmt.Errorf("agent(s) %s carry inline providers — move them to the top-level providers: section (agents now reference providers by name)", strings.Join(legacy, ", "))
 	}
 	return &c, nil
 }

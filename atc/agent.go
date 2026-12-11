@@ -5,9 +5,13 @@
 package atc
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/robfig/cron/v3"
 )
 
 // Source marks where an agent definition came from.
@@ -28,24 +32,30 @@ const (
 
 // Agent is a fully-resolved runtime agent (what the API and store use).
 type Agent struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Description   string            `json:"description"`
-	Prompt        string            `json:"prompt"`
-	Model         string            `json:"model"`
-	Provider      string            `json:"provider,omitempty"` // explicit provider (e.g. "anthropic"); inferred from Model when empty
-	ModelOpts     ModelOpts         `json:"model_opts"`
-	Permissions   Perms             `json:"permissions"`
-	Imports       map[string]string `json:"imports"` // resolved: {"mail": "file:///..."}
-	Schedule      *Schedule         `json:"schedule"`
-	WebhookSecret string            `json:"webhook_secret,omitempty"`
-	MaxRuntime    string            `json:"max_runtime"`
-	MaxRounds     int               `json:"max_rounds"`
-	Enabled       bool              `json:"enabled"`
-	Source        string            `json:"source"` // "yaml" | "api"
-	CreatedAt     time.Time         `json:"created_at"`
-	UpdatedAt     time.Time         `json:"updated_at"`
+	ID            string                    `json:"id"`
+	Name          string                    `json:"name"`
+	Description   string                    `json:"description"`
+	Prompt        string                    `json:"prompt"`
+	Model         string                    `json:"model"`
+	Provider      string                    `json:"provider,omitempty"` // explicit provider (e.g. "anthropic"); inferred from Model when empty
+	ModelOpts     ModelOpts                 `json:"model_opts"`
+	Permissions   Perms                     `json:"permissions"`
+	Imports       map[string]string         `json:"imports"` // resolved: {"mail": "file:///..."}
+	Schedule      *Schedule                 `json:"schedule"`
+	WebhookSecret string                    `json:"webhook_secret,omitempty"`
+	MaxRuntime    string                    `json:"max_runtime"`
+	MaxRounds     int                       `json:"max_rounds"`
+	Enabled       bool                      `json:"enabled"`
+	Source        string                    `json:"source"` // "yaml" | "api"
+	CreatedAt     time.Time                 `json:"created_at"`
+	UpdatedAt     time.Time                 `json:"updated_at"`
+	// DeletedAt marks a soft-deleted agent: the record (and its runs) survive in
+	// the store, but the agent is hidden from the UI and the API.
+	DeletedAt     *time.Time               `json:"deleted_at,omitempty"`
 }
+
+// Deleted reports whether the agent is soft-deleted.
+func (a *Agent) Deleted() bool { return a != nil && a.DeletedAt != nil }
 
 // ModelOpts holds optional LLM tuning for an agent.
 type ModelOpts struct {
@@ -86,6 +96,43 @@ type Schedule struct {
 	Cron     string `json:"cron,omitempty"`
 	Interval string `json:"interval,omitempty"`
 	Input    string `json:"input,omitempty"`
+}
+
+// ValidateSchedule checks a schedule for correctness: at most one of cron or
+// interval (both set is an error), a syntactically valid cron expression, and
+// a duration-safe interval (parses and is greater than zero). A nil schedule
+// is valid — it means "no schedule". An empty schedule (no cron/interval) is
+// also considered valid; callers normalize it to nil.
+func ValidateSchedule(s *Schedule) error {
+	if s == nil {
+		return nil
+	}
+	if s.Cron != "" && s.Interval != "" {
+		return errors.New("schedule has both cron and interval")
+	}
+	if s.Cron != "" {
+		if _, err := cron.ParseStandard(s.Cron); err != nil {
+			return fmt.Errorf("invalid cron %q: %w", s.Cron, err)
+		}
+		return nil
+	}
+	if s.Interval != "" {
+		d, err := time.ParseDuration(s.Interval)
+		if err != nil {
+			return fmt.Errorf("invalid interval %q: %w", s.Interval, err)
+		}
+		if d <= 0 {
+			return fmt.Errorf("interval %q must be greater than zero", s.Interval)
+		}
+		return nil
+	}
+	return nil
+}
+
+// IsEmpty reports whether a schedule carries neither cron nor interval
+// (semantically "no schedule", even when stored as a non-nil pointer).
+func (s *Schedule) IsEmpty() bool {
+	return s == nil || (s.Cron == "" && s.Interval == "")
 }
 
 // AgentDir returns the on-disk directory for an agent under dataDir.

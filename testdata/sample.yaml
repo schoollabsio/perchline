@@ -1,0 +1,49 @@
+# Sample ATC configuration used by the loader tests.
+# Not the live dev instance — that is the store, snapshotted at <data-dir>/agents.yaml.
+
+defaults:
+  model: thinkingmachines/inkling-2-small
+  max_runtime: 30s
+  max_rounds: 5
+
+providers:
+  radiance:
+    base_url: http://titan/radiance/v1
+    api: openai-completions
+    auth_header: true
+    api_key_env: RADIANCE_API_KEY
+    models:
+      - id: inkling-2-mini
+        name: Inkling 2 Mini
+        context_window: 131072
+
+agents:
+  - id: inkling
+    name: Inkling Chat
+    description: Chat agent running thinkingmachines/inkling-2-small over OpenRouter.
+    prompt: >
+      You are a helpful, concise assistant. Answer directly and accurately.
+    provider: openrouter
+    model: thinkingmachines/inkling-2-small
+    max_runtime: 30s
+    max_rounds: 5
+    enabled: true
+    permissions:
+      net: []
+      read: []
+      write: []
+      env: []
+  - id: builder
+    name: Builder
+    description: Builder running inkling-2-mini over the radiance custom provider.
+    prompt: Work on one open issue and open a draft PR.
+    provider: radiance
+    model: inkling-2-mini
+    max_runtime: 10m
+    max_rounds: 60
+    enabled: true
+    permissions:
+      net: []
+      read: []
+      write: []
+      env: [GITHUB_TOKEN]

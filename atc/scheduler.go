@@ -2,6 +2,7 @@ package atc
 
 import (
 	"context"
+	"hash/fnv"
 	"sync"
 	"time"
 
@@ -17,8 +18,10 @@ type scheduler struct {
 	srv     *Server
 	cron    *cron.Cron
 	mu      sync.Mutex
-	cronJob map[string]cron.EntryID // agent id -> cron entry id
-	ticks   map[string]*time.Ticker
+	cronJob map[string]cron.EntryID  // agent id -> cron entry id
+	ticks   map[string]*time.Ticker  // interval agent id -> live ticker
+	done    map[string]chan struct{} // interval agent id -> per-registration cancel channel
+	gens    map[string]int           // interval agent id -> registration generation
 	quit    chan struct{}
 }
 
@@ -28,6 +31,8 @@ func newScheduler(s *Server) *scheduler {
 		cron:    cron.New(),
 		cronJob: make(map[string]cron.EntryID),
 		ticks:   make(map[string]*time.Ticker),
+		done:    make(map[string]chan struct{}),
+		gens:    make(map[string]int),
 		quit:    make(chan struct{}),
 	}
 }
@@ -51,6 +56,10 @@ func (sc *scheduler) stop() {
 		t.Stop()
 		delete(sc.ticks, id)
 	}
+	for id, done := range sc.done {
+		close(done)
+		delete(sc.done, id)
+	}
 	sc.mu.Unlock()
 	close(sc.quit)
 }
@@ -59,7 +68,7 @@ func (sc *scheduler) stop() {
 // with no schedule is torn down instead.
 func (sc *scheduler) register(a *Agent) {
 	sc.unregister(a.ID)
-	if !a.Enabled || a.Schedule == nil {
+	if !a.Enabled || a.Schedule == nil || a.Deleted() {
 		return
 	}
 	if a.Schedule.Cron != "" {
@@ -81,27 +90,59 @@ func (sc *scheduler) register(a *Agent) {
 		return
 	}
 
-	// Interval schedule: a per-agent ticker.
+	// Interval schedule: a per-agent ticker with a hash-derived stagger offset,
+	// so agents with identical intervals don't fire at the same instant and
+	// contend on the store in the same microsecond.
 	d, err := time.ParseDuration(a.Schedule.Interval)
 	if err != nil || d <= 0 {
 		logf("atc: scheduler: bad interval for %q (%q): %v", a.ID, a.Schedule.Interval, err)
 		return
 	}
 	id, input := a.ID, a.Schedule.Input
-	tick := time.NewTicker(d)
+	offset := intervalStagger(id, d)
+	done := make(chan struct{})
 	sc.mu.Lock()
-	sc.ticks[id] = tick
+	sc.gens[id]++
+	myGen := sc.gens[id]
+	sc.done[id] = done
 	sc.mu.Unlock()
+
 	go func() {
+		// Staggered start: wait the hash-derived offset before creating the
+		// ticker. A registration torn down while waiting exits here without
+		// creating a ticker.
+		select {
+		case <-time.After(offset):
+		case <-done:
+			return
+		case <-sc.quit:
+			return
+		}
+		tick := time.NewTicker(d)
+		sc.mu.Lock()
+		if sc.gens[id] != myGen {
+			// Superseded by an unregister/re-register while waiting.
+			sc.mu.Unlock()
+			tick.Stop()
+			return
+		}
+		sc.ticks[id] = tick
+		sc.mu.Unlock()
+		defer func() {
+			tick.Stop()
+			sc.mu.Lock()
+			if sc.gens[id] == myGen {
+				delete(sc.ticks, id)
+			}
+			sc.mu.Unlock()
+		}()
 		for {
 			select {
 			case <-tick.C:
 				sc.fire(id, input)
+			case <-done:
+				return
 			case <-sc.quit:
-				tick.Stop()
-				sc.mu.Lock()
-				delete(sc.ticks, id)
-				sc.mu.Unlock()
 				return
 			}
 		}
@@ -115,11 +156,30 @@ func (sc *scheduler) unregister(id string) {
 		sc.cron.Remove(jobID)
 		delete(sc.cronJob, id)
 	}
+	// Invalidate any in-flight stagger wait, then stop the live ticker.
+	sc.gens[id]++
+	if done, ok := sc.done[id]; ok {
+		delete(sc.done, id)
+		close(done)
+	}
 	if t, ok := sc.ticks[id]; ok {
 		t.Stop()
 		delete(sc.ticks, id)
 	}
 	sc.mu.Unlock()
+}
+
+// intervalStagger returns a stable pseudo-random offset in [0, interval)
+// derived from the agent ID. Agents with identical intervals are de-phased by
+// this offset so they never fire in the same instant. The offset is stable
+// across re-arms: the same agent ID always yields the same delay.
+func intervalStagger(agentID string, interval time.Duration) time.Duration {
+	if interval <= 0 {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(agentID))
+	return time.Duration(h.Sum64() % uint64(interval))
 }
 
 // fire enqueues one scheduled invocation. It does not backfill: if the agent
@@ -130,6 +190,10 @@ func (sc *scheduler) fire(agentID, input string) {
 	a, err := sc.srv.store.GetAgent(ctx, agentID)
 	if err != nil {
 		logf("atc: scheduled run for %q missed: %v", agentID, err)
+		return
+	}
+	if a.Deleted() {
+		logf("atc: scheduled run for %q missed: agent soft-deleted", agentID)
 		return
 	}
 	if !a.Enabled {
@@ -163,18 +227,44 @@ func (sc *scheduler) fire(agentID, input string) {
 	}
 }
 
-// rearmSchedules (re)arms the schedule for every scheduled agent. Used on
-// startup (resume) and after a YAML reload so cron/interval arms stay in sync
-// with the persisted agent set.
+// rearmSchedules (re)arms the schedule for every scheduled agent, and prunes
+// stale schedules for agents that no longer exist (e.g. soft-deleted) so stale
+// cron jobs and tickers do not keep firing. Used on startup (resume) and after
+// a YAML reload so cron/interval arms stay in sync with the persisted agent set.
 func (s *Server) rearmSchedules(ctx context.Context) {
 	agents, err := s.store.ListAgents(ctx, ListOpts{})
 	if err != nil {
 		logf("atc: scheduler: rearm: list agents: %v", err)
 		return
 	}
+	keep := make(map[string]bool, len(agents))
 	for i := range agents {
+		keep[agents[i].ID] = true
 		if agents[i].Schedule != nil {
 			s.sched.register(agents[i])
+		}
+	}
+	s.sched.prune(keep)
+}
+
+// prune unregisters schedules for agents that are no longer present (e.g.
+// soft-deleted) so stale cron jobs and tickers do not keep firing.
+func (sc *scheduler) prune(keep map[string]bool) {
+	sc.mu.Lock()
+	ids := make(map[string]bool)
+	for id := range sc.cronJob {
+		ids[id] = true
+	}
+	for id := range sc.ticks {
+		ids[id] = true
+	}
+	for id := range sc.gens {
+		ids[id] = true
+	}
+	sc.mu.Unlock()
+	for id := range ids {
+		if !keep[id] {
+			sc.unregister(id)
 		}
 	}
 }

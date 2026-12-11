@@ -205,3 +205,136 @@ func TestSQLiteProviderColumnMigration(t *testing.T) {
 		t.Fatalf("legacy agent provider = %q, want empty", got.Provider)
 	}
 }
+
+// TestSQLiteProviderRoundTrip exercises the shared-registry CRUD contract.
+func TestSQLiteProviderRoundTrip(t *testing.T) {
+	db := openSQLiteTemp(t)
+	defer db.Close()
+	ctx := context.Background()
+
+	p := atc.CustomProvider{
+		BaseURL:    "http://titan/radiance/v1",
+		API:        "openai-completions",
+		AuthHeader: true,
+		APIKeyEnv:  "RADIANCE_API_KEY",
+		Models: []atc.CustomModel{
+			{ID: "inkling-2-mini", Name: "Inkling 2 Mini", ContextWindow: 131072},
+		},
+	}
+	if err := db.CreateProvider(ctx, "radiance", p); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// Conflict on duplicate name.
+	if err := db.CreateProvider(ctx, "radiance", p); err == nil {
+		t.Fatal("expected conflict on duplicate create")
+	}
+
+	got, err := db.GetProvider(ctx, "radiance")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.BaseURL != "http://titan/radiance/v1" || !got.AuthHeader || got.APIKeyEnv != "RADIANCE_API_KEY" {
+		t.Fatalf("provider = %+v", got)
+	}
+	if len(got.Models) != 1 || got.Models[0].ID != "inkling-2-mini" || got.Models[0].ContextWindow != 131072 {
+		t.Fatalf("models = %+v", got.Models)
+	}
+
+	// Update preserves the identity and swaps fields.
+	got.BaseURL = "http://titan/radiance/v2"
+	got.Models = append(got.Models, atc.CustomModel{ID: "inkling-2-small"})
+	if err := db.UpdateProvider(ctx, "radiance", *got); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	updated, err := db.GetProvider(ctx, "radiance")
+	if err != nil {
+		t.Fatalf("get after update: %v", err)
+	}
+	if updated.BaseURL != "http://titan/radiance/v2" || len(updated.Models) != 2 {
+		t.Fatalf("updated = %+v", updated)
+	}
+
+	// List returns the registry.
+	if err := db.CreateProvider(ctx, "acme", atc.CustomProvider{BaseURL: "http://acme/v1", API: "openai-completions", APIKeyEnv: "ACME_KEY", Models: []atc.CustomModel{{ID: "big"}}}); err != nil {
+		t.Fatalf("create acme: %v", err)
+	}
+	list, err := db.ListProviders(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 2 || list["acme"].BaseURL != "http://acme/v1" || list["radiance"].BaseURL != "http://titan/radiance/v2" {
+		t.Fatalf("list = %+v", list)
+	}
+
+	// Delete: not-found path and happy path.
+	if err := db.DeleteProvider(ctx, "nonexistent"); err == nil {
+		t.Fatal("expected not-found on delete of missing provider")
+	}
+	if err := db.DeleteProvider(ctx, "acme"); err != nil {
+		t.Fatalf("delete acme: %v", err)
+	}
+	if _, err := db.GetProvider(ctx, "acme"); err == nil {
+		t.Fatal("expected not-found after delete")
+	}
+}
+
+// TestSQLiteInlineProviderMigration verifies that a database created before the
+// registry existed (with providers inline on agents) migrates: the entries land
+// in custom_providers, the providers column is dropped, and the agent reads back.
+func TestSQLiteInlineProviderMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	ctx := context.Background()
+
+	legacySchema := `CREATE TABLE agents (
+		id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+		prompt TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
+		provider TEXT NOT NULL DEFAULT '', model_opts TEXT NOT NULL DEFAULT '{}',
+		permissions TEXT NOT NULL DEFAULT '{}', imports TEXT NOT NULL DEFAULT '{}',
+		schedule TEXT, webhook_secret TEXT, max_runtime TEXT NOT NULL DEFAULT '3m',
+		max_rounds INTEGER NOT NULL DEFAULT 5, enabled INTEGER NOT NULL DEFAULT 1,
+		source TEXT NOT NULL DEFAULT 'yaml', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+		providers TEXT);`
+	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(legacySchema); err != nil {
+		t.Fatal(err)
+	}
+	providers := `{"radiance":{"base_url":"http://titan/radiance/v1","api":"openai-completions","auth_header":true,"api_key_env":"RADIANCE_API_KEY","models":[{"id":"inkling-2-mini","name":"Inkling 2 Mini","context_window":131072}]}}`
+	if _, err := raw.Exec(`INSERT INTO agents (id,name,prompt,model,created_at,updated_at,providers) VALUES('old','Old','p','inkling-2-mini','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z',?)`, providers); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopen with OpenSQLite: it must migrate the inline providers.
+	db, err := store.OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// The agent still reads back (with the column dropped).
+	got, err := db.GetAgent(ctx, "old")
+	if err != nil {
+		t.Fatalf("get after migration: %v", err)
+	}
+	if got.ID != "old" {
+		t.Fatalf("agent id = %q, want old", got.ID)
+	}
+
+	// The registry gained the entry.
+	p, err := db.GetProvider(ctx, "radiance")
+	if err != nil {
+		t.Fatalf("get migrated provider: %v", err)
+	}
+	if p.BaseURL != "http://titan/radiance/v1" || p.API != "openai-completions" || !p.AuthHeader || p.APIKeyEnv != "RADIANCE_API_KEY" {
+		t.Fatalf("migrated provider = %+v", p)
+	}
+	if len(p.Models) != 1 || p.Models[0].ID != "inkling-2-mini" || p.Models[0].ContextWindow != 131072 {
+		t.Fatalf("migrated models = %+v", p.Models)
+	}
+}

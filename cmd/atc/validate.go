@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
-	"github.com/robfig/cron/v3"
 	"github.com/schoollabsio/atc/atc"
 )
 
@@ -19,7 +19,7 @@ func cmdValidate(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfgPath := orATCConfig(cf)
+	cfgPath := resolveConfigPath(cf)
 	if cfgPath == "" {
 		return fmt.Errorf("validate: --config is required")
 	}
@@ -44,6 +44,18 @@ func cmdValidate(args []string) error {
 func validateConfig(cfg *atc.Config, dataDir string) []string {
 	var problems []string
 	seen := map[string]bool{}
+	// shared provider registry entries.
+	names := make([]string, 0, len(cfg.Providers))
+	for name := range cfg.Providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		p := cfg.Providers[name]
+		for _, p2 := range atc.ProviderEntryProblems(name, p, "") {
+			problems = append(problems, p2)
+		}
+	}
 	for i := range cfg.Agents {
 		d := cfg.Agents[i]
 		prefix := "agent"
@@ -81,18 +93,8 @@ func validateConfig(cfg *atc.Config, dataDir string) []string {
 		}
 		// schedule.
 		if d.Schedule != nil {
-			if d.Schedule.Cron != "" && d.Schedule.Interval != "" {
-				problems = append(problems, prefix+": schedule has both cron and interval")
-			}
-			if d.Schedule.Cron != "" {
-				if _, err := cron.ParseStandard(d.Schedule.Cron); err != nil {
-					problems = append(problems, prefix+": invalid cron "+d.Schedule.Cron+": "+err.Error())
-				}
-			}
-			if d.Schedule.Interval != "" {
-				if _, err := time.ParseDuration(d.Schedule.Interval); err != nil {
-					problems = append(problems, prefix+": invalid interval "+d.Schedule.Interval)
-				}
+			if err := atc.ValidateSchedule(d.Schedule); err != nil {
+				problems = append(problems, prefix+": "+err.Error())
 			}
 		}
 		// max_runtime.
@@ -100,6 +102,15 @@ func validateConfig(cfg *atc.Config, dataDir string) []string {
 			if _, err := time.ParseDuration(rt); err != nil {
 				problems = append(problems, prefix+": invalid max_runtime "+rt)
 			}
+		}
+		// custom providers. The model is resolved the same way Resolve and
+		// the launch path resolve it: the agent's model, else the config default.
+		model := d.Model
+		if model == "" {
+			model = cfg.Defaults.Model
+		}
+		for _, p := range atc.ProviderProblems(cfg.Providers, d.Provider, model) {
+			problems = append(problems, prefix+": "+p)
 		}
 	}
 	return problems

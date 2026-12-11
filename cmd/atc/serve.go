@@ -23,10 +23,17 @@ func cmdServe(args []string) error {
 	port := fs.String("port", envOr("ATC_PORT", "8080"), "listen port")
 	maxConc := fs.Int("max-conc", intOrEnv("ATC_MAX_CONC", 4), "worker pool size")
 	logLevel := fs.String("log-level", envOr("ATC_LOG_LEVEL", "info"), "log level")
+	dev := fs.Bool("dev", envOr("ATC_DEV", "false") == "true", "dev mode: enable the component library at /components")
 	atc.SetLogLevel(*logLevel)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+
+	// The YAML file is the init source: the passed --config/ATC_CONFIG wins,
+	// otherwise ATC uses the data dir's canonical agents.yaml when one is
+	// present. Either way it is applied ONCE at boot — never afterward. The
+	// file is then rewritten from the store on every mutation.
+	cfgPath := resolveConfigPath(cf)
 
 	// Ensure the data dir exists before opening SQLite (atc.New also
 	// creates it, but the store is opened before New).
@@ -42,7 +49,7 @@ func cmdServe(args []string) error {
 
 	srv, err := atc.New(atc.Options{
 		DataDir:      *cf.dataDir,
-		ConfigPath:   orATCConfig(cf),
+		ConfigPath:   cfgPath,
 		Listen:       ":" + *port,
 		MaxConc:      *maxConc,
 		PiBinary:     *cf.piBin,
@@ -55,6 +62,7 @@ func cmdServe(args []string) error {
 		CPU:          *ef.cpus,
 		Network:      *ef.network,
 		DockerBinary: *ef.dockerBin,
+		Dev:          *dev,
 	})
 	if err != nil {
 		return err
@@ -63,13 +71,22 @@ func cmdServe(args []string) error {
 		return err
 	}
 
-	// Load YAML agents if a config was provided.
-	if cfgPath := orATCConfig(cf); cfgPath != "" {
-		if res, err := srv.Reload(context.Background()); err != nil {
-			fmt.Fprintln(os.Stderr, "atc serve: reload: "+err.Error())
+	// Seed the store from the config file (init source only). The store is
+	// authoritative after boot; the file is rewritten from the store on every
+	// mutation.
+	if cfgPath != "" {
+		res, err := srv.InitFromConfig(context.Background())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "atc serve: init: "+err.Error())
+		} else if res.Skipped {
+			fmt.Printf("atc serve: store already initialized — ignoring %s\n", cfgPath)
 		} else {
-			fmt.Printf("atc serve: loaded %d agent(s) from %s\n", res.Loaded, cfgPath)
+			fmt.Printf("atc serve: initialized %d agent(s) from %s\n", res.Seeded, cfgPath)
 		}
+	}
+	// Keep the data dir's canonical snapshot current (it may not exist yet).
+	if _, err := srv.SyncAgentsFile(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, "atc serve: sync agents.yaml: "+err.Error())
 	}
 
 	// Start the HTTP API. Serve runs in the background until shutdown.
@@ -105,12 +122,21 @@ func cmdServe(args []string) error {
 	return nil
 }
 
-// orATCConfig resolves the config path, falling back to ATC_CONFIG.
-func orATCConfig(cf *commonFlags) string {
+// resolveConfigPath resolves the config file: the --config flag, then
+// ATC_CONFIG, then the data dir's canonical agents.yaml when one exists.
+// The resolved path is empty when nothing applies.
+func resolveConfigPath(cf *commonFlags) string {
 	if cf.config != nil && *cf.config != "" {
 		return *cf.config
 	}
-	return envOr("ATC_CONFIG", "")
+	if v := envOr("ATC_CONFIG", ""); v != "" {
+		return v
+	}
+	candidate := filepath.Join(*cf.dataDir, "agents.yaml")
+	if _, err := os.Stat(candidate); err == nil {
+		return candidate
+	}
+	return ""
 }
 
 func intOrEnv(key string, def int) int {

@@ -17,6 +17,7 @@ import (
 type Memory struct {
 	mu       sync.RWMutex
 	agents   map[string]*atc.Agent
+	providers map[string]atc.CustomProvider
 	runs     map[string]*atc.Run
 	events   map[string][]*atc.RunEvent
 	nextSeq  map[string]int
@@ -26,10 +27,11 @@ type Memory struct {
 // NewMemory returns an empty in-memory store.
 func NewMemory() *Memory {
 	return &Memory{
-		agents:  make(map[string]*atc.Agent),
-		runs:    make(map[string]*atc.Run),
-		events:  make(map[string][]*atc.RunEvent),
-		nextSeq: make(map[string]int),
+		agents:   make(map[string]*atc.Agent),
+		providers: make(map[string]atc.CustomProvider),
+		runs:     make(map[string]*atc.Run),
+		events:   make(map[string][]*atc.RunEvent),
+		nextSeq:  make(map[string]int),
 	}
 }
 
@@ -70,10 +72,17 @@ func (m *Memory) UpdateAgent(ctx context.Context, a *atc.Agent) error {
 func (m *Memory) DeleteAgent(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.agents[id]; !ok {
+	a, ok := m.agents[id]
+	if !ok {
 		return atc.ErrAgentNotFound
 	}
-	delete(m.agents, id)
+	if a.DeletedAt != nil {
+		return atc.ErrAgentNotFound
+	}
+	// Soft delete: keep the record (and its runs) but mark it deleted.
+	now := time.Now().UTC()
+	a.DeletedAt = &now
+	a.UpdatedAt = now
 	return nil
 }
 
@@ -82,6 +91,9 @@ func (m *Memory) ListAgents(ctx context.Context, opts atc.ListOpts) ([]*atc.Agen
 	defer m.mu.RUnlock()
 	out := make([]*atc.Agent, 0, len(m.agents))
 	for _, a := range m.agents {
+		if a.DeletedAt != nil {
+			continue
+		}
 		if opts.Enabled != nil && a.Enabled != *opts.Enabled {
 			continue
 		}
@@ -96,6 +108,60 @@ func (m *Memory) ListAgents(ctx context.Context, opts atc.ListOpts) ([]*atc.Agen
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+func (m *Memory) ListProviders(ctx context.Context) (map[string]atc.CustomProvider, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make(map[string]atc.CustomProvider, len(m.providers))
+	for name, p := range m.providers {
+		p.Models = append([]atc.CustomModel(nil), p.Models...)
+		out[name] = p
+	}
+	return out, nil
+}
+
+func (m *Memory) GetProvider(ctx context.Context, name string) (*atc.CustomProvider, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.providers[name]
+	if !ok {
+		return nil, atc.ErrProviderNotFound
+	}
+	p.Models = append([]atc.CustomModel(nil), p.Models...)
+	return &p, nil
+}
+
+func (m *Memory) CreateProvider(ctx context.Context, name string, p atc.CustomProvider) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.providers[name]; ok {
+		return atc.ErrProviderConflict
+	}
+	p.Models = append([]atc.CustomModel(nil), p.Models...)
+	m.providers[name] = p
+	return nil
+}
+
+func (m *Memory) UpdateProvider(ctx context.Context, name string, p atc.CustomProvider) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.providers[name]; !ok {
+		return atc.ErrProviderNotFound
+	}
+	p.Models = append([]atc.CustomModel(nil), p.Models...)
+	m.providers[name] = p
+	return nil
+}
+
+func (m *Memory) DeleteProvider(ctx context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.providers[name]; !ok {
+		return atc.ErrProviderNotFound
+	}
+	delete(m.providers, name)
+	return nil
 }
 
 func (m *Memory) InsertRun(ctx context.Context, r *atc.Run) error {
@@ -136,6 +202,11 @@ func (m *Memory) ListRuns(ctx context.Context, q atc.RunQuery) ([]*atc.Run, erro
 	var out []*atc.Run
 	for _, id := range m.runOrder {
 		r := m.runs[id]
+		// Runs of a soft-deleted or missing agent are invisible.
+		agent, ok := m.agents[r.AgentID]
+		if !ok || agent.DeletedAt != nil {
+			continue
+		}
 		if q.AgentID != "" && r.AgentID != q.AgentID {
 			continue
 		}

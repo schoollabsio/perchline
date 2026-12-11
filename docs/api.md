@@ -50,11 +50,14 @@ Liveness + lightweight readiness. Always `200`.
 
 ```json
 {
-  "status":  "ok",
-  "agents":  3,
-  "running": 1
+  "status":    "ok",
+  "agents":    3,
+  "running":   1,
+  "execution": "in-process"
 }
 ```
+
+`execution` is the effective execution mode (`in-process` or `container`), echoed back by the server (normalized from the configured value) so the UI can show the execution environment honestly.
 
 ### `GET /v1/stats`
 
@@ -71,16 +74,21 @@ Operational counters. `completed_today` and `cost_today_usd` aggregate runs sinc
 
 ### `POST /v1/reload`
 
-Re-reads the YAML config (if one was supplied at startup) and reconciles agents. No body required.
+Rewrites the YAML snapshot from the store and re-arms schedules. The YAML file is
+**not** reconciled back into the store — the store is the authoritative source and the
+file is derived from it. No body required.
 
 ```json
-{ "loaded": 2, "upserted": 2, "disabled": 0, "strict": true }
+{ "loaded": 2, "synced": true, "skipped": false }
 ```
 
-- `loaded` — agents declared in YAML.
-- `upserted` — agents created or updated from YAML.
-- `disabled` — in **strict** mode, YAML agents absent from the DB are disabled; `0` when not strict.
-- `strict` — whether the running config is strict.
+- `loaded` — agents written to the snapshot (`<data-dir>/agents.yaml`).
+- `synced` — whether the snapshot file was written.
+- `skipped` — `true` when the write was refused (e.g. an agent carries resolved
+  imports, which cannot be faithfully written back as keys). The reload still succeeds.
+
+Soft-deleted agents are never resurrected by reload: they are excluded from the
+snapshot and stay hidden.
 
 ### `POST /v1/agents` — create or update
 
@@ -90,6 +98,13 @@ Create-or-update (upsert by `id`). Mirrors the YAML reconcile.
 - **200 OK** when the id already exists.
 
 Request body = an [`Agent`](#agent) object. `id` is required.
+
+`schedule` is validated up front when present: an invalid cron expression, an invalid or
+zero/negative interval, or both set returns **400** and the agent is not created or
+updated. An empty `schedule` object is normalized to no schedule.
+
+**404** if the id already exists but is soft-deleted (see [`DELETE`](#delete-v1agentsid)) —
+create does not resurrect a deleted agent.
 
 ```bash
 curl -X POST http://localhost:8080/v1/agents \
@@ -102,7 +117,9 @@ curl -X POST http://localhost:8080/v1/agents \
 
 ### `GET /v1/agents` — list (with live status)
 
-Returns every agent, each **enriched** with live run status (see `AgentView`). Query filters:
+Returns every agent, each **enriched** with live run status (see `AgentView`).
+Soft-deleted agents are excluded (the delete is a soft delete — see [`DELETE`](#delete-v1agentsid)).
+Query filters:
 
 | param | values | effect |
 |-------|--------|--------|
@@ -125,22 +142,81 @@ Returns every agent, each **enriched** with live run status (see `AgentView`). Q
 
 ### `GET /v1/agents/{id}` — get one
 
-Returns the [`Agent`](#agent). **404** if it does not exist.
+Returns the [`Agent`](#agent). **404** if it does not exist or is soft-deleted.
 
 ### `PUT /v1/agents/{id}` — hot-patch
 
 Updates an existing agent in place (id taken from the URL). **404** if missing.
+
+The body is a **partial** patch: any field present in the JSON body overwrites the
+stored value (`enabled`, `prompt`, `model`, `name`, `description`, `provider`,
+`max_runtime`, `max_rounds`, `model_opts`, `permissions`, `imports`, `schedule`,
+`webhook_secret`); any field absent from the body is preserved unchanged.
+`id`, `source`, `created_at` and `updated_at` are server-owned (`source` is always
+`"api"` after a PUT, `updated_at` is re-stamped, `created_at` is preserved,
+`id` comes from the URL). `webhook_secret` is accepted but never echoed in responses.
+
+**`schedule` is special-cased:** an object sets the schedule (`{"cron": "..."}` or
+`{"interval": "30s"}`; `input` is optional). An explicit `null` or an empty object
+(`{}`) clears the schedule. Setting a schedule validates it — an invalid cron
+expression, an invalid or zero/negative interval, or both cron and interval set
+returns **400** and leaves the stored schedule untouched. An absent `schedule`
+key preserves the stored value.
 
 ```bash
 curl -X PUT http://localhost:8080/v1/agents/digest \
   -H 'content-type: application/json' \
   -d '{"enabled": false}'
 # -> 200 { ...updated agent... }
+
+curl -X PUT http://localhost:8080/v1/agents/digest \
+  -H 'content-type: application/json' \
+  -d '{"schedule": {"interval": "1h", "input": "digest"}}'
+# -> 200 { ...schedule set... }
+
+curl -X PUT http://localhost:8080/v1/agents/digest \
+  -H 'content-type: application/json' \
+  -d '{"schedule": null}'
+# -> 200 { ...schedule cleared... }
 ```
 
 ### `DELETE /v1/agents/{id}`
 
-Deletes an agent and re-arms schedules. **204 No Content** on success; **404** if missing.
+Soft-deletes an agent: the record (and its run history) survives in the store, but the
+agent is **no longer visible via the API** — it is excluded from `GET /v1/agents` and
+`GET /v1/runs`, and `GET`/`invoke`/`runs` for its id return **404** (runs of the deleted
+agent are hidden too). The YAML snapshot excludes it as well, and reload never resurrects
+it. Re-deleting returns **404**. **204 No Content** on success.
+
+### `GET /v1/providers` — list the registry
+
+Returns every custom provider in the shared registry, sorted by name, inside a `{"providers": [...]}` wrapper, as an array of [`Provider`](#provider-registry-view) views. Each view includes `in_use_by` — the ids of every agent whose `provider` (or inferred provider) names it (omitted when no agent references the provider).
+
+### `POST /v1/providers` — create
+
+Body: `{"name": "...", "base_url": "...", "api": "...", "auth_header": bool?, "api_key_env": "...", "models": [...]}`.
+
+- **201 Created** → the [`Provider`](#provider-registry-view) view.
+- **400** — validation failed (see [`Provider`](#provider-registry-view) for the rules): empty/unknown name, built-in name (`anthropic`/`openai`/`gemini`/`google`/`openrouter`), missing `base_url`, non-HTTP(S) `base_url`, unknown `api`, missing `api_key_env`, empty `models`, model `id` missing, duplicate model id.
+- **409** — the name already exists. The name is the identity of the entry — change a provider by patching it (`PUT`), never by re-creating it under the same name.
+
+Names are lowercase `[a-z0-9._-]{1,64}`. A registry entry is indexed by name globally — any agent that names it in its `provider` field (or infers it from a model whose first path segment is the name) references it.
+
+### `GET /v1/providers/{name}` — get one
+
+**404** if missing → [`Provider`](#provider-registry-view) view.
+
+### `PUT /v1/providers/{name}` — hot-patch
+
+Body is a partial patch: any of `base_url`, `api`, `auth_header`, `api_key_env`, `models` may be present; absent keys preserve the stored value. `models` replaces the list wholesale when present.
+
+- **200 OK** → the [`Provider`](#provider-registry-view) view.
+- **400** — a patch leaves the entry invalid (e.g. an empty `models` list).
+- **404** — the provider does not exist.
+
+### `DELETE /v1/providers/{name}` — delete
+
+Deletes the entry. **404** if missing. **409 `provider_in_use`** while any agent still references it — the error body carries `agent_id` set to the provider name and the `message` lists the referencing agent ids. Reassign or delete the agents first. **204 No Content** on success.
 
 ### `POST /v1/agents/{id}/invoke`
 
@@ -179,7 +255,8 @@ curl -X POST http://localhost:8080/v1/webhooks/digest \
 
 ### `GET /v1/agents/{id}/runs` — list runs
 
-Returns an agent's runs (newest first). Requires the agent to exist.
+Returns an agent's runs (newest first). **404** if the agent is soft-deleted;
+missing agents return an empty list.
 
 | param | type | effect |
 |-------|------|--------|
@@ -191,9 +268,27 @@ Returns an agent's runs (newest first). Requires the agent to exist.
 [ {"id":"<uuid>","agent_id":"digest","trigger":"http","status":"ok","cost_usd":0.002,"tokens_in":240,"tokens_out":95}, ... ]
 ```
 
+### `GET /v1/runs` — list runs (all agents)
+
+Returns the newest runs across all agents. Runs belonging to soft-deleted (or
+missing) agents are excluded. Same filters as `GET /v1/agents/{id}/runs`, plus `agent`
+(narrows to one agent's runs).
+
+| param | type | effect |
+|-------|------|--------|
+| `agent`  | string | filter by agent id |
+| `status` | string | filter by run status |
+| `since`  | date   | RFC 3339 or date-only cutoff |
+| `limit`  | int    | max rows (default 100) |
+
+```json
+[ {"id":"<uuid>","agent_id":"digest","trigger":"http","status":"ok","cost_usd":0.002,"tokens_in":240,"tokens_out":95}, ... ]
+```
+
 ### `GET /v1/runs/{id}` — get one run
 
-Returns the [`Run`](#run). **404 `run_not_found`** if it does not exist.
+Returns the [`Run`](#run). **404 `run_not_found`** if it does not exist or its agent is
+soft-deleted or missing.
 
 ### `GET /v1/runs/{id}/events` — list events
 
@@ -236,7 +331,7 @@ Clients listen on the **`event:` name** (the `RunEvent.type`). The stream closes
 
 ### Agent
 
-The full agent definition. `provider` is optional (inferred from `model` when empty); `model_opts`, `permissions`, and `imports` are always present (possibly empty).
+The full agent definition. `provider` is optional (inferred from `model` when empty); `model_opts`, `permissions`, and `imports` are always present (possibly empty). `webhook_secret` is **never returned** — it is server-only state. `provider` names a built-in (`anthropic`/`openai`/`gemini`/`google`/`openrouter`) or a custom provider in the shared registry (see below).
 
 | field | type | notes |
 |-------|------|-------|
@@ -245,18 +340,19 @@ The full agent definition. `provider` is optional (inferred from `model` when em
 | `description` | string | |
 | `prompt` | string | agent instruction (becomes pi's system prompt) |
 | `model` | string | e.g. `anthropic/claude-sonnet-4-6` |
-| `provider` | string | explicit provider (`anthropic`/`openai`/`gemini`/`openrouter`); inferred from `model` when omitted |
+| `provider` | string | explicit provider (`anthropic`/`openai`/`gemini`/`openrouter` or a custom provider name from the registry); inferred from `model` when omitted |
 | `model_opts` | object | `temperature`, `max_tokens`, `system` (see below) |
 | `permissions` | object | `net`/`read`/`write`/`env` path lists (see below) |
 | `imports` | map\<string,string> | resolved imports `{"mail": "file:///..."}` |
 | `schedule` | object\|null | `cron` \| `interval` (+ optional scheduled `input`) |
-| `webhook_secret` | string | secret for `POST /v1/webhooks/{id}` HMAC |
+| `webhook_secret` | string | secret for `POST /v1/webhooks/{id}` HMAC — **never returned** (redacted from all agent responses) |
 | `max_runtime` | string | duration (`30s`); container lifetime / kill timeout |
 | `max_rounds` | int | max pi agent rounds |
 | `enabled` | bool | |
 | `source` | string | `"yaml"` \| `"api"` |
 | `created_at` | string | RFC 3339 UTC |
 | `updated_at` | string | RFC 3339 UTC |
+| `deleted_at` | string\|null | set when the agent has been soft-deleted (see `DELETE`); absent otherwise |
 
 #### ModelOpts
 
@@ -284,6 +380,38 @@ An empty list means **no** permission in that category (deny-by-default).
 | `cron` | string | cron expression |
 | `interval` | string | interval ticker |
 | `input` | string | input injected on each scheduled fire |
+
+#### Built-ins vs custom providers
+
+The built-in providers (`anthropic`, `openai`, `gemini`, `google`, `openrouter`) are resolved by ATC from its own environment (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY`). Any other name must be a **custom provider defined in the shared registry** (see the `/v1/providers` endpoints above). ATC renders the entry into pi's per-agent `models.json` (at `<agent-dir>/.pi/agent/models.json`), with the file-based `apiKey` written as a `$ENV_VAR` reference — never the literal value.
+
+| field | type | notes |
+|-------|------|-------|
+| `base_url` | string | **(required)** HTTP/HTTPS base URL, e.g. `http://titan/radiance/v1` |
+| `api` | string | **(required)** pi API kind: `openai-completions` (most compatible), `openai-responses`, `anthropic-messages`, `google-generative-ai` |
+| `auth_header` | bool | `true` sends `Authorization: Bearer <key>` (the common case for OpenAI-compatible endpoints); default false |
+| `api_key_env` | string | **(required)** environment-variable **name** whose value ATC passes to the runner as `Authorization: Bearer`. The **value is never stored in the config, the API, or the generated `models.json`** — pi resolves `$NAME` at launch time from the ATC process environment (e.g. `RADIANCE_API_KEY` in `.env`). An empty/missing `api_key_env` fails validation |
+| `models` | array | **(required)** non-empty; each entry is `{id, name?, reasoning?, context_window?, max_tokens?}`; the agent's `model` must be one of the entries |
+
+Provider keys are passed to the execution plane as their own environment variables (the key named by `api_key_env` is injected alongside the built-in provider key for the `provider` field). They do **not** flow through `permissions.env` — that flag is for the sandboxed Deno `run_code` tool only.
+
+Custom providers never appear in `permissions`/`imports`/`webhook_secret` — there is deliberately no secret in the config. `webhook_secret` is the only value that is never echoed.
+
+### Provider (registry view)
+
+Returned by the `/v1/providers` endpoints. The `models` array is the full catalog; `in_use_by` lists the ids of every agent whose provider (explicit or inferred) is this provider — agents are listed even when the provider is referenced by inference (e.g. `provider: ""` + model `acme/big-model`).
+
+| field | type | notes |
+|-------|------|-------|
+| `name` | string | the registry key (lowercase `[a-z0-9._-]{1,64}`) |
+| `base_url` | string | |
+| `api` | string | |
+| `auth_header` | bool | |
+| `api_key_env` | string | the env var **name** (never the value) |
+| `models` | array | as above |
+| `in_use_by` | string[] | agent ids referencing this provider (omitted when none) |
+
+Provider keys are read from ATC's **own process environment** at launch; the registry itself is never required to carry the key value.
 
 ### AgentView
 
@@ -372,7 +500,7 @@ pending ──▶ running* ──▶ ok
 |------|-----|---------|---------|
 | `--port` | `ATC_PORT` | `8080` | listen port |
 | `--data-dir` | `ATC_DATA_DIR` | `~/.atc` | SQLite DB + agent workspaces + logs |
-| `--config` | `ATC_CONFIG` | — | YAML config to load/reconcile |
+| `--config` | `ATC_CONFIG` | `<data-dir>/agents.yaml` | YAML config: init source only (see below). When the flag is unset, ATC defaults to the data dir's canonical `agents.yaml` when one is present |
 | `--max-conc` | `ATC_MAX_CONC` | `4` | worker pool size |
 | `--log-level` | `ATC_LOG_LEVEL` | `info` | |
 | `--pi` | `ATC_PI_BINARY` | `pi` | pi executable path |
@@ -383,11 +511,46 @@ pending ──▶ running* ──▶ ok
 | `--cpus` | `ATC_CPU` | — | container CPU limit |
 | `--network` | `ATC_NETWORK` | `bridge` | container network mode |
 | `--docker-binary` | `ATC_DOCKER_BINARY` | `docker` | docker executable path |
+| `--dev` | `ATC_DEV` | `false` | serve the dev-only component library at `/components` |
 
 - **Provider keys** are read from ATC's **own process environment** (`os.Getenv`), never from the config file. Source them first: `set -a && . ./.env && set +a`.
 - The DB lives at `<data-dir>/atc.db` (modernc SQLite, WAL).
+- **YAML lifecycle.** The YAML file is the **init source**, never a live reconcile source:
+  - At boot, if the store holds no agents, ATC seeds the store from the file
+    (`--config`/`ATC_CONFIG` wins; otherwise the data dir's canonical `agents.yaml`
+    when one exists). On a non-empty store the file is ignored entirely. The file
+    carries a top-level `providers:` section holding the shared custom-provider
+    registry (name → entry); agents reference registry entries by name. Inline
+    `providers:` blocks on agents are rejected on load (migrate them to the
+    top-level section).
+  - After every create/update/delete through the API, ATC rewrites
+    `<data-dir>/agents.yaml` from the store (atomically, `0600` — the file carries
+    webhook secrets). It is a snapshot of the store, never the other way around,
+    and it includes the registry.
+  - The file is a fully-resolved document: every field is explicit, so no
+    `defaults`/`libraries` section is needed. Agents carrying resolved `imports`
+    cannot be faithfully written back and abort the snapshot write (a warning is
+    logged; the mutation still succeeds).
 - Structured logs (if `<data-dir>/logs` is writable) go to `<data-dir>/logs/*.jsonl`.
 - Graceful shutdown drains the queue and waits for in-flight runs on SIGINT/SIGTERM (up to 30s).
+
+---
+
+## Frontend (embedded SPA)
+
+The Go binary serves the static React SPA built under `frontend/` and embedded via `//go:embed` (`atc/ui.go`).
+
+| path | behavior |
+|------|----------|
+| `/` | SPA `index.html` (`no-cache`) |
+| `/components`, `/components/*` | dev-only component library — served only with `atc serve --dev` / `ATC_DEV=1`, else `404` |
+| `/assets/*` | immutable hashed build assets (long-cache `immutable` header) |
+| anything else | SPA fallback — `index.html` (the client-side router handles the route) |
+| `/v1/*` unknown path | plain `404` (never the SPA) |
+
+`frontend/dist` is committed, so a fresh checkout builds and serves the UI with a plain `go build`. Re-run `npm run build` after changing the UI.
+
+Development: `npm run dev` in `frontend/` starts the Vite dev server on `:5173` with `/v1` proxied to the Go backend on `:8080`; it inherently serves `/components` (the dev gate is a Go-side control, not a Vite one).
 
 ---
 
@@ -395,7 +558,8 @@ pending ──▶ running* ──▶ ok
 
 - **Architecture (control/execution planes, container runtime):** [`docs/architecture.md`](architecture.md)
 - **pi 0.84.2 rpc protocol** that drives the event stream: `piadapter/protocol.go`
-- **Route wiring:** `atc/http.go` (`Handler`)
+- **Route wiring:** `atc/http.go` (`Handler`) · UI serving: `atc/ui.go`
+- **Frontend build:** `frontend/` (React + Vite + Tailwind 4, see `frontend/README.md`)
 - **Domain models:** `atc/agent.go`, `atc/store.go`, `atc/atc.go`
 - **Error mapping:** `atc/errors.go`
 

@@ -13,6 +13,14 @@ var (
 	ErrAgentConflict = errors.New("agent_conflict")
 	// ErrQueueFull is returned when all workers are busy (429).
 	ErrQueueFull = errors.New("queue_full")
+	// ErrProviderNotFound is returned when a provider name does not exist in
+	// the registry.
+	ErrProviderNotFound = errors.New("provider_not_found")
+	// ErrProviderConflict is returned when creating a provider that already exists.
+	ErrProviderConflict = errors.New("provider_conflict")
+	// ErrProviderInUse is returned when deleting a provider that agents still
+	// reference (blocked so agents don't silently break).
+	ErrProviderInUse = errors.New("provider_in_use")
 )
 
 // APIError is an error with a stable type and HTTP status, surfaced in the
@@ -39,6 +47,15 @@ func NewAPIError(err error, status int, agentID string) *APIError {
 	case errors.Is(err, ErrAgentConflict):
 		typ = "agent_conflict"
 		msg = "agent '" + agentID + "' already exists"
+	case errors.Is(err, ErrProviderNotFound):
+		typ = "provider_not_found"
+		msg = "provider '" + agentID + "' does not exist"
+	case errors.Is(err, ErrProviderConflict):
+		typ = "provider_conflict"
+		msg = "provider '" + agentID + "' already exists"
+	case errors.Is(err, ErrProviderInUse):
+		typ = "provider_in_use"
+		msg = "provider '" + agentID + "' is referenced by one or more agents"
 	case errors.Is(err, ErrQueueFull):
 		typ = "queue_full"
 		msg = "all workers busy"

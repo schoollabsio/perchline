@@ -74,7 +74,7 @@ var (
 var levelPrio = map[string]int{"debug": 0, "info": 1, "error": 2}
 
 func shouldLog(level string) bool {
-	return levelPrio[level] <= levelPrio[logLevel]
+	return levelPrio[level] >= levelPrio[logLevel]
 }
 
 func init() {

@@ -36,7 +36,11 @@ export PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"  # docker, go, pi, deno
 set -a && . ./.env && set +a
 
 atc validate --config atc.yaml   # sanity-check the config
-atc serve --config atc.yaml      # in-process mode, :8080
+atc serve --config atc.yaml      # in-process mode, :8080 — serves the UI at /
+
+# frontend (required only when editing the UI):
+cd frontend && npm install && npm run build && cd ..
+# -> rebuilds frontend/dist, then: go build ./...
 
 # container mode (builds atc-base:latest, then runs each run in Docker):
 BUILD_IMAGE=1 MODE=container ./scripts/run.sh
@@ -76,6 +80,7 @@ go test -race ./...
 - Execution: `atc/executor.go` (drive) · container: `atc/container.go`, `atc/sandbox.go`
   · worker: `atc/worker.go` · SSE hub: `atc/hub.go`
 - pi wrapper: `piadapter/` · config: `atc/config.go`, `atc/agent.go`
+- Frontend: `frontend/` (React + Vite + Tailwind 4; `frontend/README.md`) · UI serving: `atc/ui.go`
 - Persistence: `store/` (SQLite `modernc`, WAL) · Deno extension: `tools/deno_run.ts`
 - Container image: `Dockerfile` (`node:22` base, pi via npm, non-root `sandbox`)
 

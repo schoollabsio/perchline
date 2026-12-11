@@ -14,7 +14,7 @@ func cmdList(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfgPath := orATCConfig(cf)
+	cfgPath := resolveConfigPath(cf)
 	if cfgPath == "" {
 		return fmt.Errorf("list: --config is required")
 	}

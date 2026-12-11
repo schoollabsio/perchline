@@ -1,0 +1,176 @@
+// Typed fetch wrapper for ATC's /v1 JSON API.
+
+export interface AgentView {
+  id: string
+  name: string
+  description?: string
+  prompt?: string
+  model?: string
+  provider?: string
+  enabled?: boolean
+  max_runtime?: string
+  max_rounds?: number
+  schedule?: { cron?: string; interval?: string; input?: string } | null
+  permissions?: { net?: string[]; read?: string[]; write?: string[]; env?: string[] }
+  model_opts?: { temperature?: number; max_tokens?: number; system?: string }
+  imports?: Record<string, string>
+  source?: string
+  created_at?: string
+  updated_at?: string
+  running?: number
+  last_run?: { id: string; status: string; started_at?: string } | null
+  // webhook_secret deliberately absent — server redaction, never read nor written here.
+}
+
+export interface Run {
+  id: string
+  agent_id: string
+  trigger: string
+  input?: string
+  status: string
+  output?: string
+  error?: string
+  tokens_in: number
+  tokens_out: number
+  cost_usd: number
+  started_at: string | null
+  ended_at?: string | null
+  duration_ms?: number | null
+}
+
+export interface RunEvent {
+  id: number
+  run_id: string
+  seq: number
+  type: string
+  data: string
+}
+
+export interface Health {
+  status: string
+  agents: number
+  running: number
+  execution?: string
+}
+
+export interface ProviderModel {
+  id: string
+  name?: string
+  reasoning?: boolean
+  context_window?: number
+  max_tokens?: number
+}
+
+export interface Provider {
+  name: string
+  base_url: string
+  api: string
+  auth_header?: boolean
+  api_key_env: string
+  models: ProviderModel[]
+  in_use_by?: string[]
+}
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function get<T>(path: string): Promise<T> {
+  const res = await fetch(path, { headers: { Accept: 'application/json' } })
+  if (!res.ok) {
+    let message = `HTTP ${res.status}`
+    try {
+      const body = await res.json()
+      if (body?.error?.message) message = body.error.message
+    } catch {
+      // keep the HTTP status as the message
+    }
+    throw new ApiError(res.status, message)
+  }
+  return (await res.json()) as T
+}
+
+async function put<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: 'PUT',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    let message = `HTTP ${res.status}`
+    try {
+      const b = await res.json()
+      if (b?.error?.message) message = b.error.message
+    } catch {
+      // keep the HTTP status as the message
+    }
+    throw new ApiError(res.status, message)
+  }
+  return (await res.json()) as T
+}
+
+async function del(path: string): Promise<void> {
+  const res = await fetch(path, { method: 'DELETE', headers: { Accept: 'application/json' } })
+  if (res.status === 204) return
+  let message = `HTTP ${res.status}`
+  try {
+    const b = await res.json()
+    if (b?.error?.message) message = b.error.message
+  } catch {
+    // keep the HTTP status as the message
+  }
+  throw new ApiError(res.status, message)
+}
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    let message = `HTTP ${res.status}`
+    try {
+      const b = await res.json()
+      if (b?.error?.message) message = b.error.message
+    } catch {
+      // keep the HTTP status as the message
+    }
+    throw new ApiError(res.status, message)
+  }
+  return (await res.json()) as T
+}
+
+export const api = {
+  health: () => get<Health>('/v1/health'),
+  agents: () => get<AgentView[]>('/v1/agents'),
+  runs: (limit = 8) => get<Run[]>(`/v1/runs?limit=${limit}`),
+  run: (id: string) => get<Run>(`/v1/runs/${encodeURIComponent(id)}`),
+  events: (id: string) => get<RunEvent[]>(`/v1/runs/${encodeURIComponent(id)}/events`),
+  // Invoke an agent from the UI (trigger "http"); returns the reserved run id.
+  invoke: (agentId: string, input: string) =>
+    post<{ run_id: string }>(`/v1/agents/${encodeURIComponent(agentId)}/invoke`, { input }),
+  // Hot-patch update (PUT /v1/agents/{id}). Presence-based merge: any field present
+  // in the body overwrites the stored value; absent fields are preserved.
+  // Schedule is special: an object sets it, null or an empty object clears it.
+  // The server owns id/source and re-stamps updated_at + re-arms schedules.
+  update: (id: string, body: unknown) => put<AgentView>(`/v1/agents/${encodeURIComponent(id)}`, body),
+  // Create or update an agent by id (POST /v1/agents). The server owns id/source
+  // and re-arms schedules. 201 when the id is new; 200 when it already exists.
+  create: (body: unknown) => post<AgentView>('/v1/agents', body),
+  // Soft-delete an agent (DELETE /v1/agents/{id}): the record and its runs
+  // survive in the store, but the agent is hidden from the UI and the API. 204.
+  delete: (id: string) => del(`/v1/agents/${encodeURIComponent(id)}`),
+  // Shared custom-provider registry (/v1/providers). The list endpoint wraps the array.
+  providers: () => get<{ providers: Provider[] }>('/v1/providers').then((r) => r.providers),
+  provider: (name: string) => get<Provider>(`/v1/providers/${encodeURIComponent(name)}`),
+  createProvider: (body: { name: string; base_url: string; api: string; auth_header?: boolean; api_key_env: string; models: ProviderModel[] }) =>
+    post<Provider>('/v1/providers', body),
+  updateProvider: (name: string, body: unknown) =>
+    put<Provider>(`/v1/providers/${encodeURIComponent(name)}`, body),
+  deleteProvider: (name: string) => del(`/v1/providers/${encodeURIComponent(name)}`),
+}

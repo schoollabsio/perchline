@@ -18,7 +18,19 @@ CREATE TABLE IF NOT EXISTS agents (
     enabled         INTEGER NOT NULL DEFAULT 1,
     source          TEXT NOT NULL DEFAULT 'yaml',
     created_at      TEXT NOT NULL,
-    updated_at      TEXT NOT NULL
+    updated_at      TEXT NOT NULL,
+    deleted_at      TEXT
+);
+
+-- Shared custom providers, keyed by name (the same string agents reference
+-- via their provider field). Agents no longer carry providers inline.
+CREATE TABLE IF NOT EXISTS custom_providers (
+    name        TEXT PRIMARY KEY,
+    base_url    TEXT NOT NULL DEFAULT '',
+    api         TEXT NOT NULL DEFAULT '',
+    auth_header INTEGER NOT NULL DEFAULT 0,
+    api_key_env TEXT NOT NULL DEFAULT '',
+    models      TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS runs (

@@ -2,10 +2,12 @@ package atc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,6 +32,7 @@ type Options struct {
 	Network      string            // container network mode (--network)
 	DockerBinary string            // docker binary path (default "docker")
 	Launcher     ContainerLauncher // injectable for tests
+	Dev          bool              // serve the component library at /components (dev mode)
 }
 
 // Server is the ATC control tower: store + executor + job queue + scheduler.
@@ -48,9 +51,11 @@ type Server struct {
 	logCloser io.Closer
 	launcher  ContainerLauncher
 	wg        sync.WaitGroup
+	syncMu    sync.Mutex
 	running   atomic.Int64
 	queued    atomic.Int64
 }
+
 
 // Job is one unit of work enqueued for a worker.
 type Job struct {
@@ -60,12 +65,30 @@ type Job struct {
 	Trigger string
 }
 
-// ReloadResult reports what a YAML reload changed.
+// sortedKeys returns the keys of a map in ascending order (for deterministic
+// seeding of the provider registry).
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// InitResult reports what a boot-time config seed did (or did not do).
+type InitResult struct {
+	Seeded   int  // agents created from the file
+	SeededP  int  // registry entries created from the file
+	Skipped  bool // the store already held agents — the file was not applied
+}
+
+// ReloadResult reports what a manual reload did. Agent content is never
+// reconciled from the file — the file is derived FROM the store.
 type ReloadResult struct {
-	Loaded   int  `json:"loaded"`
-	Upserted int  `json:"upserted"`
-	Disabled int  `json:"disabled"` // strict mode: yaml agents removed from DB
-	Strict   bool `json:"strict"`
+	Loaded  int  `json:"loaded"`  // agents written to the canonical snapshot
+	Synced  bool `json:"synced"`  // the snapshot file was written
+	Skipped bool `json:"skipped"` // snapshot write was refused (e.g. resolved imports)
 }
 
 // New builds a Server, resolving defaults and opening the store.
@@ -170,6 +193,9 @@ func (s *Server) Invoke(ctx context.Context, agentID, input, trigger string) (*R
 	if err != nil {
 		return nil, err
 	}
+	if a.Deleted() {
+		return nil, ErrAgentNotFound
+	}
 	if !a.Enabled {
 		return nil, ErrAgentDisabled
 	}
@@ -194,76 +220,93 @@ func (s *Server) Invoke(ctx context.Context, agentID, input, trigger string) (*R
 	return r, nil
 }
 
-// Reload re-reads the YAML config (if present) and reconciles agents.
-func (s *Server) Reload(ctx context.Context) (*ReloadResult, error) {
-	result := &ReloadResult{Strict: s.strict()}
+// InitFromConfig seeds the store from the passed YAML config file. It is the
+// ONLY time the file is applied: the passed YAML is an init source, never
+// re-applied after boot — the store is authoritative afterward. If the store
+// already holds agents, the file is not applied.
+func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 	if s.configPath == "" {
-		return result, nil
+		return &InitResult{}, nil
 	}
 	cfg, err := LoadConfig(s.configPath)
 	if err != nil {
 		return nil, err
 	}
-	result.Loaded = len(cfg.Agents)
+	if cfg.Strict {
+		logf("atc: ignoring strict: true — the store is authoritative; the file is never reconciled (init source only)")
+	}
+	existing, err := s.store.ListAgents(ctx, ListOpts{})
+	if err != nil {
+		return nil, err
+	}
+	if len(existing) > 0 {
+		return &InitResult{Skipped: true}, nil
+	}
+	res := &InitResult{}
+	for _, name := range sortedKeys(cfg.Providers) {
+		p := cfg.Providers[name]
+		if err := s.store.CreateProvider(ctx, name, p); err != nil {
+			if errors.Is(err, ErrProviderConflict) {
+				continue // defensive: the registry holds an entry already
+			}
+			return nil, err
+		}
+		res.SeededP++
+	}
 	for i := range cfg.Agents {
 		def := cfg.Agents[i]
 		a := def.Resolve(cfg.Defaults, cfg.Libraries, s.opts.DataDir)
-		existing, err := s.store.GetAgent(ctx, a.ID)
-		if err != nil {
-			if !isNotFound(err) {
-				return nil, err
-			}
-			a.CreatedAt = time.Now().UTC()
-			a.UpdatedAt = a.CreatedAt
-			if err := s.store.CreateAgent(ctx, a); err != nil {
-				return nil, err
-			}
-		} else {
-			a.CreatedAt = existing.CreatedAt
-			if err := s.store.UpdateAgent(ctx, a); err != nil {
-				return nil, err
-			}
-		}
-		result.Upserted++
-	}
-	// Strict mode: disable agents present in DB but absent from YAML.
-	if s.strict() {
-		all, err := s.store.ListAgents(ctx, ListOpts{})
-		if err != nil {
+		a.CreatedAt = time.Now().UTC()
+		a.UpdatedAt = a.CreatedAt
+		if err := s.store.CreateAgent(ctx, a); err != nil {
 			return nil, err
 		}
-		presence := make(map[string]bool, len(cfg.Agents))
-		for i := range cfg.Agents {
-			presence[cfg.Agents[i].ID] = true
-		}
-		for _, a := range all {
-			if a.Source != SourceYAML {
-				continue
-			}
-			if !presence[a.ID] {
-				a.Enabled = false
-				_ = s.store.UpdateAgent(ctx, a)
-				result.Disabled++
-			}
-		}
+		res.Seeded++
 	}
 	s.rearmSchedules(ctx)
-	return result, nil
+	return res, nil
 }
 
-func (s *Server) strict() bool {
-	if s.configPath == "" {
-		return false
-	}
-	cfg, err := LoadConfig(s.configPath)
+// SyncAgentsFile writes the store's current (non-deleted) agents as the
+// canonical YAML snapshot at <dataDir>/agents.yaml. Returns the number of
+// agents written, or an error. Callers must not fail a mutation when this
+// fails — the file is a convenience mirror of the store.
+func (s *Server) SyncAgentsFile(ctx context.Context) (int, error) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	agents, err := s.store.ListAgents(ctx, ListOpts{})
 	if err != nil {
-		return false
+		return 0, err
 	}
-	return cfg.Strict
+	providers, err := s.store.ListProviders(ctx)
+	if err != nil {
+		return 0, err
+	}
+	cfg, err := ConfigFromAgents(agents, providers)
+	if err != nil {
+		return 0, err
+	}
+	path := filepath.Join(s.opts.DataDir, "agents.yaml")
+	if err := WriteConfigYAML(path, cfg); err != nil {
+		return 0, err
+	}
+	return len(cfg.Agents), nil
 }
 
-func isNotFound(err error) bool {
-	return err == ErrAgentNotFound
+// Reload writes the canonical YAML snapshot from the store and re-arms
+// schedules. It never reconciles the file back into the store.
+func (s *Server) Reload(ctx context.Context) (*ReloadResult, error) {
+	res := &ReloadResult{}
+	synced, err := s.SyncAgentsFile(ctx)
+	if err != nil {
+		// A write failure is reported but must not fail the reload.
+		res.Skipped = true
+	} else {
+		res.Synced = true
+		res.Loaded = synced
+	}
+	s.rearmSchedules(ctx)
+	return res, nil
 }
 
 // newID returns a unique run id.

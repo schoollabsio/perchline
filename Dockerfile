@@ -3,7 +3,7 @@
 # ATC sandbox base image.
 #
 # Builds the container runner (cmd/sandbox) and layers in the agent toolchain:
-# pi (LLM sidecar), deno (sandboxed code execution), bash, git, and common
+# pi (LLM sidecar), deno (sandboxed code execution), bash, git, gh, and common
 # compilers. The image runs as a non-root user and is executed by ATC with
 # hardened Docker flags (--cap-drop=ALL --read-only
 # --security-opt=no-new-privileges) set in atc/dockerRunArgs. See
@@ -45,6 +45,20 @@ RUN curl -fsSL https://deno.land/install.sh | sh -s -- --yes
 # pi (LLM sidecar). Installed from npm; the ATC sandbox drives this binary as an
 # rpc sidecar. Pin to the version ATC was validated against (Node >= 22.19).
 RUN npm install -g @earendil-works/pi-coding-agent@0.84.2
+
+# GitHub CLI (gh). Pinned; the agent uses it to open PRs / read issues.
+# Static binary, no apt repo needed. Resolve the arch so the image builds on
+# both amd64 and arm64.
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    case "$arch" in \
+      x86_64) gh_arch="amd64" ;; \
+      aarch64|arm64) gh_arch="arm64" ;; \
+      *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_${gh_arch}.tar.gz" -o /tmp/gh.tar.gz; \
+    tar -xzf /tmp/gh.tar.gz -C /usr/local/bin --strip-components=2 "gh_2.106.1_linux_${gh_arch}/bin/gh"; \
+    rm -f /tmp/gh.tar.gz
 
 # Non-root, unprivileged user for least privilege. The uid/gid (10001) must
 # match the --tmpfs ownership ATC sets for /atc (see atc/container.go).

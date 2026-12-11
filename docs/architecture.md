@@ -126,6 +126,7 @@ The control plane and the execution plane are separated by a transport contract:
 
 - **stdin:** one JSON blob — the `RunSpec` (`{agent, run}`). Holds **no secrets**.
 - **stdout:** a JSONL stream of `StreamRecord`s (`kind: "event"` | `"finish"`).
+- **stderr:** not part of the JSONL stream — `dockerLauncher` drains it line-by-line (prefixed with the run ID) to the serve log, so failures are diagnosable in the serve log instead of opaque "sidecar exited" errors.
 
 Provider keys are passed to the container as environment variables by ATC; nothing
 else from the host leaks in (least privilege).
@@ -174,13 +175,27 @@ a `finish` record, the run is marked `timeout`.
 > token that docker rejects, so `--tmpfs` mounts and `-e` env vars are silently
 > dropped. See `atc/container.go`.
 
+### Custom providers (shared registry → per-agent `models.json`)
+
+Custom providers live in a **shared registry** (`custom_providers` in SQLite, top-level `providers:` in the YAML), keyed by name — never inline on agents. Agents reference a registry entry by name in their `provider` field (or infer it from the model's first path segment: `acme/big-model` → provider `acme`). ATC does **not** write pi's global config; it generates a per-agent `models.json` for pi inside the agent's own pi directory:
+
+- `<agent-dir>/.pi/agent/models.json` — rendered from the agent's referenced entry (`base_url`/`api`/`auth_header`/`api_key_env`/`models` → camelCase `baseUrl`/`api`/`authHeader`/`apiKey`/`models`), with `apiKey` written as a `$ENV_VAR` reference, never the literal value.
+- `PI_CODING_AGENT_DIR=<agent-dir>/.pi/agent` is set on every spawn (both in-process and container mode) so pi reads **that** `models.json` instead of the shared `~/.pi/agent` one. Session dir stays `<agent-dir>/.pi`.
+- The key named by `api_key_env` flows to the runner as its own environment variable (`leastPrivilegeEnv`, plus `CustomProviderEnv` in in-process mode) — the value lives in ATC's process environment, never in the config, the API, or the file.
+- `resolveProviderForAgent` decides the provider to pass to pi: an explicit `provider` wins, otherwise the first path segment of the `model` (e.g. `acme/x` → `acme`), otherwise the whole string. `providersForAgent` builds a snapshot containing exactly the referenced entry so the launcher only reads the entry that applies.
+- The registry is seeded from the YAML init source when the store is empty, migrated once at store open (agents carrying inline `providers:` blocks are migrated into `custom_providers`, then the column is dropped), and re-synced into the YAML snapshot on every API mutation. Deleting a referenced provider is refused (`409 provider_in_use`).
+- Validation of custom providers (unknown provider, missing `base_url`/`api`/`api_key_env`, bad scheme, unknown `api`, empty/invalid `models`, model not in `models`) is a soft check — `atc validate` reports problems and `POST/PUT` return 400 rather than storing an unlaunchable agent. Built-in providers are not validated.
+
 ---
 
 ## 4. Scheduling
 
-`scheduler` wraps `robfig/cron/v3`. On startup and after every YAML/API reload it
+`scheduler` wraps `robfig/cron/v3`. On startup and after every successful agent mutation (create/update/delete and a manual `/v1/reload`) it
 re-arms one arm per scheduled agent (cron expression or interval ticker). `fire`
 enqueues a scheduled `Job`; the missed-run policy applies here (see §1).
+Schedules are validated at write time (`atc.ValidateSchedule` — parsed cron,
+parsed interval, the two mutually exclusive), so only armable schedules reach the
+scheduler: a bad PUT is rejected with 400 and never armed.
 
 ```mermaid
 flowchart TB
@@ -211,6 +226,9 @@ flowchart TB
     end
     PIAD["piadapter — pi sidecar lifecycle + JSONL rpc protocol"]
     TOOLS["tools — embedded deno_run.ts extension"]
+    subgraph uiPkg["frontend — React SPA (embedded)"]
+        UI["frontend/dist — static build, //go:embed in atc/ui.go"]
+    end
     subgraph storeP["store — persistence"]
         SQL["SQLite (modernc.org, pure-Go, WAL)"]
         MEM["memory (injected for tests)"]
@@ -220,6 +238,7 @@ flowchart TB
     SANDBOX --> C
     C --> PIAD
     C --> TOOLS
+    C -."serves (at /)".-> UI
     C -."uses Store interface (injected)".-> storeP
     storeP --> C
     FAKEPI --> PIAD
@@ -233,13 +252,48 @@ Notes:
   pi process and its raw event stream. The `executor` does the domain work.
 - The Deno extension (`deno_run.ts`) is embedded via `tools` and copied into each
   agent's `.pi/extensions/` at execution time — no runtime filesystem dependency.
+- `frontend/` builds a static React SPA (`npm run build`) into `frontend/dist/`,
+  which is committed and embedded via `//go:embed` in `atc/ui.go`. The Go binary
+  serves it at `/` (SPA fallback, no-cache `index.html`), serves hashed assets
+  from `/assets/*`, gates the dev-only component library at `/components` behind
+  `--dev` / `ATC_DEV`, and 404s unknown `/v1/*` paths. There is no react-router —
+  the SPA uses a tiny hand-rolled pathname router.
 
 ---
 
 ## 6. Data model
 
-Three persisted entities: `agents`, `runs`, `run_events`. Runs carry a monotonic
+Three persisted entities: `agents`, `runs`, `run_events`, `custom_providers`. Runs carry a monotonic
 `seq` per event so the SSE stream can catch up without duplicating or losing events.
+
+Custom providers live in the registry (`custom_providers`): keyed by name, shared across
+agents, seeded at boot from the YAML's top-level `providers:` section (on an empty store),
+migrated from legacy inline `providers:` blocks at store open, and re-synced into the YAML
+snapshot on every API mutation.
+
+Agents support a **soft delete**: `deleted_at` is set (never cleared) when the agent is
+deleted via the API. The record and its runs survive in the store, but the agent and its
+runs are excluded from the HTTP layer (`GET /v1/agents`, `GET /v1/runs`, and the
+per-agent/per-run endpoints), the scheduler, and the UI. The YAML snapshot excludes
+deleted agents as well, and reload never resurrects one (see §7). There is no
+restore path.
+
+### YAML lifecycle
+
+The YAML file is the **init source**, never a live reconcile source. At boot, if the
+store holds no agents, ATC seeds the store from the file — `--config`/`ATC_CONFIG`
+wins, otherwise the data dir's canonical `agents.yaml` is used when one is present.
+The file carries a top-level `providers:` section holding the shared custom-provider
+registry; agents reference entries by name. On a non-empty store the file is not
+applied. After every successful mutation
+(POST/PUT/DELETE `/v1/agents`, and `POST /v1/reload`) ATC rewrites
+`<data-dir>/agents.yaml` from the store — atomically (`.tmp` + rename, `0600`),
+with fully-resolved values (no `defaults`/`libraries` sections needed) — including
+the registry. The file
+carries webhook secrets in plaintext and is intentionally not committed. Agents
+carrying resolved `imports` cannot be faithfully written back and abort the
+snapshot write (a warning is logged; the mutation still succeeds). The passed
+YAML itself is never modified.
 
 ```mermaid
 erDiagram
@@ -254,6 +308,7 @@ erDiagram
         string source "yaml | api"
         bool enabled
         string schedule "cron | interval"
+        string deleted_at "soft delete marker (null when live)"
     }
     RUN {
         string id PK
@@ -295,10 +350,12 @@ overwrites an already-terminal status).
 | Scheduler                  | `atc/scheduler.go`                                  |
 | SSE hub                    | `atc/hub.go`                                        |
 | YAML config model          | `atc/config.go`, `atc/agent.go`                     |
+| Custom providers (registry)| `atc/custom_provider.go`, `atc/snapshot.go`        |
 | Persistence                | `store/{sqlite,memory}.go`, `store/schema.sql`      |
 | Deno extension (embedded)  | `tools/deno_run.ts`, `atc/extension_embed.go`       |
 | Container image            | `Dockerfile` (`atc-base:latest`)                    |
-| Sample config              | `atc.yaml`                                          |
+| YAML snapshot (store)      | `<data-dir>/agents.yaml` (generated)               |
+| YAML init source (passed)  | `--config` / `ATC_CONFIG` / data-dir `agents.yaml` |
 | Test runner                | `scripts/run.sh` (`MODE=container BUILD_IMAGE=1`)   |
 | Execution-environment design | `execution-environment-design.md` (when present)  |
 

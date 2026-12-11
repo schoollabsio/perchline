@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="./fonts/inter.css">
+<title>Mockup C — Agents Page · Minimal Retro-Future</title>
+<style>
+  :root {
+    --bg: #07090c;
+    --stage: #0a0e12;
+    --panel: #0d1116;
+    --panel-2: #10161d;
+    --panel-3: #121923;
+    --line: #1b222b;
+    --line-2: #242e38;
+    --text-dim: #4f5a66;
+    --text: #8b97a2;
+    --text-bright: #e9eef2;
+    --accent: #3cf0c4;
+    --accent-dim: rgba(60, 240, 196, .12);
+    --magenta: #ff4fa3;
+    --ok: #3cf0c4;
+    --run: #3cf0c4;
+    --err: #ff4d6d;
+    --idle: #ffb454;
+    --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+    --sans: "Inter", "Helvetica Neue", ui-sans-serif, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--sans); background: var(--bg); color: var(--text); display: flex; justify-content: center; align-items: flex-start; padding: 28px; min-height: 100vh; }
+  .stage { position: relative; width: 1280px; max-width: 100%; aspect-ratio: 16 / 8.6; background: var(--stage); border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; display: flex; flex-direction: column; }
+  .stage::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 40px 40px; opacity: .4; }
+  .topbar, .content { position: relative; z-index: 1; }
+
+  /* ===== top bar ===== */
+  .topbar { flex: 0 0 auto; height: 56px; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 20px; padding: 0 22px; }
+  .brand { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
+  .brand-mark { width: 26px; height: 26px; background: var(--magenta); border-radius: 3px; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 10px rgba(255,79,163,.5); }
+  .brand-mark span { color: #14060f; font-weight: 800; font-size: 12px; }
+  .brand-name { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--text-bright); }
+  .tabs { display: flex; gap: 2px; height: 100%; align-items: stretch; }
+  .tab { padding: 0 13px; font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); display: flex; align-items: center; border-bottom: 2px solid transparent; cursor: pointer; }
+  .tab.active { color: var(--text-bright); border-bottom-color: var(--accent); }
+  .tab:hover { color: var(--text); }
+  .spacer { flex: 1 1 auto; }
+  .env-pill { flex: 0 0 auto; font-family: var(--mono); font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--idle); padding: 4px 9px; border: 1px solid rgba(255,180,84,.3); border-radius: 2px; background: rgba(255,180,84,.06); }
+  .btn { height: 33px; padding: 0 14px; background: var(--accent); color: #052017; font-size: 12px; font-weight: 700; letter-spacing: .04em; border-radius: 3px; display: flex; align-items: center; flex: 0 0 auto; box-shadow: 0 0 14px rgba(60, 240, 196, .32); cursor: pointer; }
+
+  /* ===== content ===== */
+  .content { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 14px 20px 18px; }
+  .panel-full { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; display: flex; flex-direction: column; overflow: hidden; min-height: 0; height: 100%; }
+  .ph { flex: 0 0 auto; min-height: 38px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 14px; font-family: var(--mono); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--text-bright); }
+  .ph .spacer-r { flex: 1 1 auto; }
+  .ph-right { font-family: var(--mono); font-size: 9px; letter-spacing: .08em; color: var(--text-dim); text-transform: uppercase; }
+
+  /* column header */
+  .col-head { flex: 0 0 auto; display: grid; grid-template-columns: 2.3fr 1.5fr 1.05fr 0.95fr 1.15fr 0.8fr; gap: 12px; padding: 9px 14px 8px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 8px; letter-spacing: .18em; text-transform: uppercase; color: var(--text-dim); }
+  .col-head .c-status { text-align: right; }
+
+  /* rows */
+  .rows { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .ag-row { flex: 1 1 0; min-height: 42px; display: grid; grid-template-columns: 2.3fr 1.5fr 1.05fr 0.95fr 1.15fr 0.8fr; gap: 12px; align-items: center; padding: 0 14px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 10.5px; cursor: pointer; }
+  .ag-row:last-child { border-bottom: 0; }
+  .ag-row:hover { background: var(--panel-2); }
+  .ag-row.disabled-row { opacity: .52; }
+
+  .ag-id-col { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .ag-badge { width: 24px; height: 24px; border-radius: 2px; flex: 0 0 auto; background: var(--panel-3); border: 1px solid var(--line-2); display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 10px; font-weight: 700; color: var(--accent); }
+  .ag-info { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .ag-name { font-family: var(--sans); font-size: 12.5px; font-weight: 600; color: var(--text-bright); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ag-sub { font-family: var(--mono); font-size: 8px; letter-spacing: .04em; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ag-model { font-size: 9px; letter-spacing: .02em; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ag-sched { font-size: 9.5px; letter-spacing: .02em; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ag-sched.none { color: var(--text-dim); font-style: italic; }
+  .ag-lim { font-size: 9px; letter-spacing: .03em; color: var(--text-dim); white-space: nowrap; }
+  .ag-run { display: flex; align-items: center; gap: 7px; font-size: 9.5px; letter-spacing: .02em; color: var(--text); white-space: nowrap; }
+  .ag-run .dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 6px rgba(60,240,196,.5); }
+  .dot.run { background: var(--run); box-shadow: 0 0 6px rgba(60,240,196,.5); }
+  .dot.err { background: var(--err); box-shadow: 0 0 6px rgba(255,77,109,.5); }
+  .dot.idle { background: var(--idle); box-shadow: 0 0 6px rgba(255,180,84,.5); }
+  .dot.off { background: #3a4550; box-shadow: none; }
+  .ag-run.none { color: var(--text-dim); font-style: italic; }
+  .ag-status { justify-self: end; }
+  .badge { height: 18px; padding: 0 7px; border-radius: 2px; font-family: var(--mono); font-size: 8px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; display: flex; align-items: center; }
+  .b-run { background: rgba(60, 240, 196, .1); color: var(--accent); box-shadow: inset 0 0 0 1px rgba(60, 240, 196, .35); }
+  .b-ok { background: rgba(139, 151, 162, .08); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
+  .b-off { background: transparent; color: var(--text-dim); box-shadow: inset 0 0 0 1px var(--line-2); border: 1px dashed var(--line-2); }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-mark"><span>A</span></div>
+        <div class="brand-name">ATC</div>
+      </div>
+      <div class="tabs">
+        <div class="tab">Overview</div>
+        <div class="tab active">Agents</div>
+        <div class="tab">Runs</div>
+        <div class="tab">Events</div>
+        <div class="tab">Scheduler</div>
+        <div class="tab">Settings</div>
+      </div>
+      <div class="spacer"></div>
+      <div class="env-pill">container</div>
+      <div class="btn">+ New agent</div>
+    </div>
+
+    <div class="content">
+      <div class="panel-full">
+        <div class="ph">Agents <span class="spacer-r"></span><span class="ph-right">12 agents</span></div>
+        <div class="col-head">
+          <span>Agent</span>
+          <span>Model</span>
+          <span>Schedule</span>
+          <span>Limits</span>
+          <span>Last run</span>
+          <span class="c-status">Status</span>
+        </div>
+        <div class="rows">
+          <div class="ag-row">
+            <div class="ag-id-col"><div class="ag-badge">I</div><div class="ag-info"><div class="ag-name">Inkling Chat</div><div class="ag-sub">inkling</div></div></div>
+            <div class="ag-model">thinkingmachines/inkling-2-small</div>
+            <div class="ag-sched">Every 15 min</div>
+            <div class="ag-lim">30s &middot; 5 rounds</div>
+            <div class="ag-run"><span class="dot run"></span><span>running now &middot; ok 1m ago</span></div>
+            <span class="ag-status badge b-run">running</span>
+          </div>
+          <div class="ag-row">
+            <div class="ag-id-col"><div class="ag-badge">T</div><div class="ag-info"><div class="ag-name">Triage</div><div class="ag-sub">triage</div></div></div>
+            <div class="ag-model">anthropic/claude-sonnet-4.5</div>
+            <div class="ag-sched none">&mdash;</div>
+            <div class="ag-lim">30s &middot; 5 rounds</div>
+            <div class="ag-run"><span class="dot ok"></span><span>ok &middot; 2m ago</span></div>
+            <span class="ag-status badge b-ok">enabled</span>
+          </div>
+          <div class="ag-row">
+            <div class="ag-id-col"><div class="ag-badge">N</div><div class="ag-info"><div class="ag-name">Nightly Report</div><div class="ag-sub">nightly-report</div></div></div>
+            <div class="ag-model">openai/gpt-5.1</div>
+            <div class="ag-sched">Daily at 9:00</div>
+            <div class="ag-lim">30s &middot; 5 rounds</div>
+            <div class="ag-run"><span class="dot idle"></span><span>timeout &middot; 18m ago</span></div>
+            <span class="ag-status badge b-ok">enabled</span>
+          </div>
+          <div class="ag-row">
+            <div class="ag-id-col"><div class="ag-badge">E</div><div class="ag-info"><div class="ag-name">Export</div><div class="ag-sub">export</div></div></div>
+            <div class="ag-model">thinkingmachines/inkling-2-small</div>
+            <div class="ag-sched">Weekly &middot; Mon 20:00</div>
+            <div class="ag-lim">30s &middot; 5 rounds</div>
+            <div class="ag-run"><span class="dot ok"></span><span>ok &middot; 31m ago</span></div>
+            <span class="ag-status badge b-ok">enabled</span>
+          </div>
+          <div class="ag-row">
+            <div class="ag-id-col"><div class="ag-badge">I</div><div class="ag-info"><div class="ag-name">Inbox Digest</div><div class="ag-sub">inbox-digest</div></div></div>
+            <div class="ag-model">anthropic/claude-sonnet-4.5</div>
+            <div class="ag-sched">Every 15 min</div>
+            <div class="ag-lim">30s &middot; 5 rounds</div>
+            <div class="ag-run"><span class="dot ok"></span><span>ok &middot; 6m ago</span></div>
+            <span class="ag-status badge b-ok">enabled</span>
+          </div>
+          <div class="ag-row disabled-row">
+            <div class="ag-id-col"><div class="ag-badge">B</div><div class="ag-info"><div class="ag-name">Billing Check</div><div class="ag-sub">billing-check</div></div></div>
+            <div class="ag-model">openai/gpt-5.1</div>
+            <div class="ag-sched">Daily at 17:00</div>
+            <div class="ag-lim">60s &middot; 8 rounds</div>
+            <div class="ag-run"><span class="dot ok"></span><span>ok &middot; 1h ago</span></div>
+            <span class="ag-status badge b-off">disabled</span>
+          </div>
+          <div class="ag-row disabled-row">
+            <div class="ag-id-col"><div class="ag-badge">W</div><div class="ag-info"><div class="ag-name">Weekly Digest</div><div class="ag-sub">weekly-digest</div></div></div>
+            <div class="ag-model">thinkingmachines/inkling-2-small</div>
+            <div class="ag-sched">Weekly &middot; Sun 18:00</div>
+            <div class="ag-lim">30s &middot; 5 rounds</div>
+            <div class="ag-run none">never ran</div>
+            <span class="ag-status badge b-off">disabled</span>
+          </div>
+          <div class="ag-row">
+            <div class="ag-id-col"><div class="ag-badge">S</div><div class="ag-info"><div class="ag-name">Slack Notify</div><div class="ag-sub">slack-notify</div></div></div>
+            <div class="ag-model">anthropic/claude-sonnet-4.5</div>
+            <div class="ag-sched none">&mdash;</div>
+            <div class="ag-lim">15s &middot; 3 rounds</div>
+            <div class="ag-run"><span class="dot err"></span><span>error &middot; 4m ago</span></div>
+            <span class="ag-status badge b-ok">enabled</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -55,14 +55,21 @@ type RunQuery struct {
 	Since   string // RFC3339 date or date-only, optional
 }
 
-// Store persists agents, runs, and events. Implemented by the SQLite and
-// in-memory stores; injectable for tests.
+// Store persists agents, runs, events, and the shared custom-provider
+// registry. Implemented by the SQLite and in-memory stores; injectable for
+// tests.
 type Store interface {
 	CreateAgent(ctx context.Context, a *Agent) error
 	GetAgent(ctx context.Context, id string) (*Agent, error)
 	UpdateAgent(ctx context.Context, a *Agent) error
 	DeleteAgent(ctx context.Context, id string) error
 	ListAgents(ctx context.Context, opts ListOpts) ([]*Agent, error)
+
+	ListProviders(ctx context.Context) (map[string]CustomProvider, error)
+	GetProvider(ctx context.Context, name string) (*CustomProvider, error)
+	CreateProvider(ctx context.Context, name string, p CustomProvider) error
+	UpdateProvider(ctx context.Context, name string, p CustomProvider) error
+	DeleteProvider(ctx context.Context, name string) error
 
 	InsertRun(ctx context.Context, r *Run) error
 	GetRun(ctx context.Context, id string) (*Run, error)

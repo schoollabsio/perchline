@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Type options — minimal retro-future</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Orbitron:wght@500;700&family=Michroma&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=VT323&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+  :root {
+    --bg: #07090c; --panel: #0d1116; --line: #1b222b; --line-2: #242e38;
+    --text-dim: #4f5a66; --text: #8b97a2; --text-bright: #e9eef2;
+    --accent: #3cf0c4; --magenta: #ff4fa3; --err: #ff4d6d; --idle: #ffb454;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+    padding: 28px; min-height: 100vh;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { color: var(--text-bright); font-size: 22px; font-weight: 600; letter-spacing: .02em; margin-bottom: 6px; }
+  .lede { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 12px; letter-spacing: .05em; color: var(--text-dim); margin-bottom: 22px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  .opt { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 18px; }
+  .opt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+  .opt-name { color: var(--text-bright); font-size: 14px; font-weight: 600; letter-spacing: .02em; }
+  .opt-pair { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: .08em; color: var(--text-dim); text-transform: uppercase; }
+  .opt-vibe { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: .04em; color: var(--accent); margin-bottom: 14px; min-height: 12px; }
+  .disp { color: var(--text-bright); line-height: 1.05; margin-bottom: 12px; }
+  .disp .t-display { display: inline-block; }
+  .sub { color: var(--text); margin-bottom: 10px; }
+  .mono-line { color: var(--text); font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; letter-spacing: .03em; margin-bottom: 12px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 3px; }
+  .chips { display: flex; gap: 6px; }
+  .chip { font-family: ui-monospace, monospace; font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 2px; }
+  .chip.run { color: var(--accent); box-shadow: inset 0 0 0 1px rgba(60,240,196,.35); background: rgba(60,240,196,.08); }
+  .chip.ok { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); background: rgba(139,151,162,.08); }
+  .chip.err { color: var(--err); box-shadow: inset 0 0 0 1px rgba(255,77,109,.35); background: rgba(255,77,109,.1); }
+
+  /* per-pairing typography */
+  .p1 .disp .t-display { font-family: "Space Grotesk", sans-serif; font-size: 30px; font-weight: 600; }
+  .p1 .sub { font-family: "Space Grotesk", sans-serif; font-size: 14px; }
+  .p1 .mono-line { font-family: "Space Mono", ui-monospace, monospace; }
+
+  .p2 .disp .t-display { font-family: "Orbitron", sans-serif; font-size: 22px; font-weight: 700; letter-spacing: .06em; }
+  .p2 .sub { font-family: "Orbitron", sans-serif; font-size: 13px; font-weight: 500; }
+  .p2 .mono-line { font-family: "Space Mono", ui-monospace, monospace; }
+
+  .p3 .disp .t-display { font-family: "Michroma", sans-serif; font-size: 20px; font-weight: 700; }
+  .p3 .sub { font-family: "Michroma", sans-serif; font-size: 13px; }
+  .p3 .mono-line { font-family: "JetBrains Mono", ui-monospace, monospace; }
+
+  .p4 .disp .t-display { font-family: "IBM Plex Sans", sans-serif; font-size: 30px; font-weight: 600; }
+  .p4 .sub { font-family: "IBM Plex Sans", sans-serif; font-size: 15px; }
+  .p4 .mono-line { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+
+  .p5 .disp .t-display { font-family: "VT323", monospace; font-size: 42px; font-weight: 400; letter-spacing: .02em; }
+  .p5 .sub { font-family: "Inter", sans-serif; font-size: 15px; }
+  .p5 .mono-line { font-family: "VT323", monospace; font-size: 17px; }
+
+  .p6 .disp .t-display { font-family: "Inter", sans-serif; font-size: 30px; font-weight: 600; letter-spacing: -.02em; }
+  .p6 .sub { font-family: "Inter", sans-serif; font-size: 15px; }
+  .p6 .mono-line { font-family: "JetBrains Mono", ui-monospace, monospace; }
+
+  .foot { margin-top: 18px; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: .04em; color: var(--text-dim); }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Type options</h1>
+    <div class="lede">// minimal retro-future &middot; 6 pairings &mdash; brand / body / mono</div>
+    <div class="grid">
+
+      <div class="opt p1">
+        <div class="opt-head"><span class="opt-name">Space</span><span class="opt-pair">Space Grotesk + Space Mono</span></div>
+        <div class="opt-vibe">geometric / retro-future &middot; my favourite fit</div>
+        <div class="disp"><span class="t-display">AGENT</span></div>
+        <div class="sub">Live run stream &middot; overview</div>
+        <div class="mono-line">run &hellip;f42 &middot; 12:04:02 &middot; $0.0003</div>
+        <div class="chips"><span class="chip run">running</span><span class="chip ok">ok</span></div>
+      </div>
+
+      <div class="opt p2">
+        <div class="opt-head"><span class="opt-name">Orbitron</span><span class="opt-pair">Orbitron + Space Mono</span></div>
+        <div class="opt-vibe">synthwave / sci-fi</div>
+        <div class="disp"><span class="t-display">AGENT</span></div>
+        <div class="sub">Live run stream &middot; overview</div>
+        <div class="mono-line">run &hellip;f42 &middot; 12:04:02 &middot; $0.0003</div>
+        <div class="chips"><span class="chip run">running</span><span class="chip ok">ok</span></div>
+      </div>
+
+      <div class="opt p3">
+        <div class="opt-head"><span class="opt-name">Michroma</span><span class="opt-pair">Michroma + JetBrains Mono</span></div>
+        <div class="opt-vibe">retro sci-fi / wide</div>
+        <div class="disp"><span class="t-display">AGENT</span></div>
+        <div class="sub">Live run stream &middot; overview</div>
+        <div class="mono-line">run &hellip;f42 &middot; 12:04:02 &middot; $0.0003</div>
+        <div class="chips"><span class="chip run">running</span><span class="chip ok">ok</span></div>
+      </div>
+
+      <div class="opt p4">
+        <div class="opt-head"><span class="opt-name">IBM Plex</span><span class="opt-pair">IBM Plex Sans + IBM Plex Mono</span></div>
+        <div class="opt-vibe">technical / minimal &middot; cohesive system</div>
+        <div class="disp"><span class="t-display">AGENT</span></div>
+        <div class="sub">Live run stream &middot; overview</div>
+        <div class="mono-line">run &hellip;f42 &middot; 12:04:02 &middot; $0.0003</div>
+        <div class="chips"><span class="chip run">running</span><span class="chip ok">ok</span></div>
+      </div>
+
+      <div class="opt p5">
+        <div class="opt-head"><span class="opt-name">VT323</span><span class="opt-pair">VT323 + Inter</span></div>
+        <div class="opt-vibe">retro terminal / CRT</div>
+        <div class="disp"><span class="t-display">AGENT</span></div>
+        <div class="sub">Live run stream &middot; overview</div>
+        <div class="mono-line">run &hellip;f42 &middot; 12:04:02 &middot; $0.0003</div>
+        <div class="chips"><span class="chip run">running</span><span class="chip ok">ok</span></div>
+      </div>
+
+      <div class="opt p6">
+        <div class="opt-head"><span class="opt-name">Inter</span><span class="opt-pair">Inter + JetBrains Mono</span></div>
+        <div class="opt-vibe">minimal modern &middot; safest</div>
+        <div class="disp"><span class="t-display">AGENT</span></div>
+        <div class="sub">Live run stream &middot; overview</div>
+        <div class="mono-line">run &hellip;f42 &middot; 12:04:02 &middot; $0.0003</div>
+        <div class="chips"><span class="chip run">running</span><span class="chip ok">ok</span></div>
+      </div>
+
+    </div>
+    <div class="foot">// 5 candidates &middot; mono for data + kickers, display for brand + headers, sans for body</div>
+  </div>
+</body>
+</html>

@@ -1,6 +1,7 @@
 package atc
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -71,6 +72,9 @@ func dockerRunArgs(spec RunSpec, cfg ContainerConfig) []string {
 
 // ContainerLauncher executes one run in a container and returns its stdout
 // (the JSONL event stream) plus a closer that stops and reaps the container.
+// Container stderr is logged line-by-line (prefixed with the run ID) so
+// failures are diagnosable in the serve log; it is intentionally not part of
+// the JSONL stream, which stays a machine-readable event log.
 // It is an interface so tests can inject a fake without Docker.
 type ContainerLauncher interface {
 	Launch(ctx context.Context, spec RunSpec, cfg ContainerConfig) (stdout io.Reader, close func() error, err error)
@@ -90,6 +94,22 @@ func newDockerLauncher(binary string) *dockerLauncher {
 	return &dockerLauncher{binary: binary}
 }
 
+// drainStderr logs each non-empty line of a container's stderr, so the
+// operator sees the real failure (e.g. pi's error) in the serve log instead
+// of an opaque "sidecar exited". It runs until stderr reaches EOF (the
+// container exits and the pipe closes).
+func drainStderr(r io.Reader, runID string, log func(format string, args ...any)) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		log("run %s (container stderr): %s", runID, line)
+	}
+}
+
 func (d *dockerLauncher) Launch(ctx context.Context, spec RunSpec, cfg ContainerConfig) (io.Reader, func() error, error) {
 
 	cmd := exec.CommandContext(ctx, d.binary, dockerRunArgs(spec, cfg)...)
@@ -105,10 +125,17 @@ func (d *dockerLauncher) Launch(ctx context.Context, spec RunSpec, cfg Container
 	if err != nil {
 		return nil, nil, err
 	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		_ = stdout.Close()
+		return nil, nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		_ = stdout.Close()
+		_ = stderr.Close()
 		return nil, nil, fmt.Errorf("start %s: %w", d.binary, err)
 	}
+	go drainStderr(stderr, spec.Run.ID, logfErr)
 	return stdout, func() error {
 		_ = cmd.Process.Kill()
 		return cmd.Wait()
@@ -155,7 +182,12 @@ func consumeStreamFinal(r io.Reader, onEvent func(*RunEvent), onFinish func(*Run
 // the terminal run. If the container exits without a terminal record (e.g. it
 // was killed on timeout), the run is marked timeout.
 func (s *Server) runInContainer(ctx context.Context, r *Run, a *Agent) error {
-	spec := RunSpec{Agent: a, Run: r}
+	registry, err := s.store.ListProviders(ctx)
+	if err != nil {
+		s.ensureTerminal(r, StatusError, "load providers: "+err.Error())
+		return err
+	}
+	spec := RunSpec{Agent: a, Run: r, Providers: providersForAgent(a, registry)}
 	cfg := ContainerConfig{
 		Image:      s.opts.Image,
 		Memory:     s.opts.Memory,
@@ -164,7 +196,7 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Agent) error {
 		DataDir:    "/atc",
 		PiBinary:   s.opts.PiBinary,
 		DenoBinary: s.opts.DenoBinary,
-		ExtraEnv:   leastPrivilegeEnv(a),
+		ExtraEnv:   leastPrivilegeEnv(a, registry),
 	}
 
 	runCtx := ctx
@@ -239,13 +271,16 @@ func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
 // the API key for the agent's declared provider (from ATC's own environment)
 // plus any env vars the agent declares in Permissions.Env (also resolved from
 // ATC's own environment, default-deny). Nothing else leaks in.
-func leastPrivilegeEnv(a *Agent) []string {
+func leastPrivilegeEnv(a *Agent, registry map[string]CustomProvider) []string {
 	var env []string
 	if name, ok := providerEnv(a); ok {
 		if key := os.Getenv(name); key != "" {
 			env = append(env, name+"="+key)
 		}
 	}
+	// Custom-provider api keys (from ATC's own environment). These carry no
+	// other secrets; models.json references them as "$<NAME>".
+	env = append(env, CustomProviderEnv(registry, resolveCustomProvider(a))...)
 	for _, name := range a.Permissions.Env {
 		if v := os.Getenv(name); v != "" {
 			env = append(env, name+"="+v)

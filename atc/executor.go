@@ -28,7 +28,14 @@ type executor struct {
 // out over the SSE hub, and the final run is written back. It delegates the
 // pi-driving to drive, supplying store+hub sinks.
 func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
-	e.drive(ctx, a, r,
+	// Load the shared provider registry at launch time so CRUD changes apply
+	// immediately to every run.
+	registry, err := e.store.ListProviders(ctx)
+	if err != nil {
+		e.logError("load providers: %v", err)
+		return
+	}
+	e.drive(ctx, a, r, registry,
 		func(ev *RunEvent) {
 			_ = e.store.AppendEvent(ctx, ev)
 			if e.hub != nil {
@@ -44,7 +51,7 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 // and the terminal result through finish. It performs no persistence itself:
 // callers supply store+hub+SSE behavior (executeAgentRun) or a JSONL stream
 // (the container runner, via RunAgent). settle runs exactly once.
-func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
+func (e *executor) drive(ctx context.Context, a *Agent, r *Run, providers map[string]CustomProvider,
 	emit func(*RunEvent), finish func(*Run)) {
 
 	if a.MaxRuntime != "" {
@@ -68,13 +75,13 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 	}
 
 	// Prepare workspace + pi config.
-	if err := e.prepareAgent(a); err != nil {
+	if err := e.prepareAgent(a, providers); err != nil {
 		settle(StatusError, "", err.Error(), 0, 0, 0)
 		e.logError("prepare %s: %v", a.ID, err)
 		return
 	}
 
-	client, cmd, err := e.spawnPi(a)
+	client, cmd, err := e.spawnPi(a, providers)
 	if err != nil {
 		settle(StatusError, "", fmt.Sprintf("spawn pi: %v", err), 0, 0, 0)
 		e.logError("spawn %s: %v", a.ID, err)
@@ -193,9 +200,9 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run,
 
 // prepareAgent ensures the agent's on-disk layout exists and writes its pi
 // config and the deno_run.ts extension into .pi/.
-func (e *executor) prepareAgent(a *Agent) error {
+func (e *executor) prepareAgent(a *Agent, providers map[string]CustomProvider) error {
 	dir := AgentDir(e.dataDir, a.ID)
-	for _, sub := range []string{"workspace", "out", filepath.Join(".pi", "extensions")} {
+	for _, sub := range []string{"workspace", "out", filepath.Join(".pi", "extensions"), filepath.Join(".pi", "agent")} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			return err
 		}
@@ -219,11 +226,24 @@ func (e *executor) prepareAgent(a *Agent) error {
 	if err := os.WriteFile(filepath.Join(dir, ".pi", "config.json"), b, 0o644); err != nil {
 		return err
 	}
+	// Write pi's models.json when the agent carries a custom provider. This
+	// file carries no secrets — apiKey is the "$<ENV_VAR>" reference pi
+	// resolves from its own environment at request time.
+	customProvider := resolveCustomProvider(a)
+	if customProvider != "" {
+		modelsJSON, err := ModelsJSON(providers, customProvider)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".pi", "agent", "models.json"), modelsJSON, 0o644); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // spawnPi builds the launch env and starts pi.
-func (e *executor) spawnPi(a *Agent) (*piadapter.Client, *exec.Cmd, error) {
+func (e *executor) spawnPi(a *Agent, providers map[string]CustomProvider) (*piadapter.Client, *exec.Cmd, error) {
 	dir := AgentDir(e.dataDir, a.ID)
 	extPath := filepath.Join(dir, ".pi", "extensions", "deno_run.ts")
 
@@ -236,19 +256,12 @@ func (e *executor) spawnPi(a *Agent) (*piadapter.Client, *exec.Cmd, error) {
 	env := DenoEnvArgs(allowFlags, imports, e.denoBinary)
 	env = append(env, e.agentEnv(a)...)
 	env = append(env, e.providerKeys()...)
+	env = append(env, CustomProviderEnv(providers, resolveCustomProvider(a))...)
+	// pi reads its agent dir (where models.json lives) from PI_CODING_AGENT_DIR.
+	env = append(env, "PI_CODING_AGENT_DIR="+filepath.Join(dir, ".pi", "agent"))
 
 	// Resolve the provider explicitly so pi routes to the right backend.
-	// An explicit Agent.Provider wins; otherwise infer from the model
-	// string (e.g. "amazon/ergo-1.0" -> "amazon").
-	provider := strings.TrimSpace(a.Provider)
-	if provider == "" {
-		m := strings.TrimSpace(a.Model)
-		if i := strings.IndexByte(m, '/'); i > 0 {
-			provider = m[:i]
-		} else {
-			provider = m
-		}
-	}
+	provider := resolveProviderForAgent(a.Provider, a.Model)
 
 	cfg := piadapter.LaunchConfig{
 		Binary:       e.piBinary,

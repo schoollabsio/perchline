@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -23,11 +24,14 @@ type SQLite struct {
 // OpenSQLite opens (creating if needed) the SQLite store at path and runs
 // the embedded schema.
 func OpenSQLite(path string) (*SQLite, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
 	// modernc.org/sqlite pragma wiring via DSN query params.
+	// Busy timeout is set via the DSN so every pooled connection waits
+	// instead of failing immediately with SQLITE_BUSY under concurrent writes
+	// (e.g. two interval agents firing at the same instant).
 	if _, err := db.Exec("PRAGMA journal_mode=WAL;"); err != nil {
 		db.Close()
 		return nil, err
@@ -45,8 +49,17 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, err
 	}
-	// Migrate existing databases: add the provider column if missing.
 	if err := ensureColumn(db, "agents", "provider", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := ensureColumn(db, "agents", "deleted_at", "TEXT"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Migrate legacy databases: the agents table once carried providers inline.
+	// Move each entry into the shared registry and drop the column.
+	if err := migrateInlineProviders(db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -63,7 +76,7 @@ func (s *SQLite) Close() error { return s.db.Close() }
 // agentCols is the canonical agents column list, in scanAgent's expected order.
 // An explicit list (not SELECT *) keeps scanAgent correct whether the provider
 // column was created in place (fresh schema) or appended by the migration.
-const agentCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at"
+const agentCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at"
 
 func (s *SQLite) CreateAgent(ctx context.Context, a *atc.Agent) error {
 	return s.upsertAgent(ctx, a, false)
@@ -75,15 +88,15 @@ func (s *SQLite) upsertAgent(ctx context.Context, a *atc.Agent, replace bool) er
 	if created.IsZero() {
 		created = time.Now().UTC()
 	}
-	query := "INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+	query := "INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 	if replace {
-		query = "INSERT OR REPLACE INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+		query = "INSERT OR REPLACE INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 	}
 	_, err := s.db.ExecContext(ctx, query,
 		a.ID, a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
 		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
 		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
-		a.Source, created.Format(time.RFC3339Nano), now)
+		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt))
 	return err
 }
 
@@ -105,18 +118,19 @@ type rowScanner interface {
 
 func scanAgent(r rowScanner) (*atc.Agent, error) {
 	var (
-		n                                   string
-		name, desc, prompt                  string
+		n                         string
+		name, desc, prompt        string
 		model, provider, mo, perms, imports string
-		schedule                            sql.NullString
-		secret                              sql.NullString
-		maxRuntime                          string
-		maxRounds                           int
-		enabled                             int
-		source                              string
-		created, updated                    string
+		schedule                  sql.NullString
+		secret                    sql.NullString
+		maxRuntime                string
+		maxRounds                 int
+		enabled                   int
+		source                    string
+		created, updated          string
+		deletedAt                 sql.NullString
 	)
-	err := r.Scan(&n, &name, &desc, &prompt, &model, &provider, &mo, &perms, &imports, &schedule, &secret, &maxRuntime, &maxRounds, &enabled, &source, &created, &updated)
+	err := r.Scan(&n, &name, &desc, &prompt, &model, &provider, &mo, &perms, &imports, &schedule, &secret, &maxRuntime, &maxRounds, &enabled, &source, &created, &updated, &deletedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +158,7 @@ func scanAgent(r rowScanner) (*atc.Agent, error) {
 	if t, err := time.Parse(time.RFC3339Nano, updated); err == nil {
 		a.UpdatedAt = t
 	}
+	a.DeletedAt = nullTime(deletedAt)
 	return a, nil
 }
 
@@ -153,7 +168,10 @@ func (s *SQLite) UpdateAgent(ctx context.Context, a *atc.Agent) error {
 }
 
 func (s *SQLite) DeleteAgent(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, "DELETE FROM agents WHERE id=?", id)
+	// Soft delete: the agent record stays (runs included) but is marked deleted
+	// and hidden from the UI and the API.
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	res, err := s.db.ExecContext(ctx, "UPDATE agents SET deleted_at=?, updated_at=? WHERE id=? AND deleted_at IS NULL", now, now, id)
 	if err != nil {
 		return err
 	}
@@ -165,7 +183,7 @@ func (s *SQLite) DeleteAgent(ctx context.Context, id string) error {
 }
 
 func (s *SQLite) ListAgents(ctx context.Context, opts atc.ListOpts) ([]*atc.Agent, error) {
-	query := "SELECT " + agentCols + " FROM agents"
+	query := "SELECT " + agentCols + " FROM agents WHERE deleted_at IS NULL"
 	var args []any
 	var where []string
 	if opts.Enabled != nil {
@@ -180,7 +198,7 @@ func (s *SQLite) ListAgents(ctx context.Context, opts atc.ListOpts) ([]*atc.Agen
 		}
 	}
 	if len(where) > 0 {
-		query += " WHERE " + joinWhere(where)
+		query += " AND " + joinWhere(where)
 	}
 	query += " ORDER BY id ASC"
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -201,6 +219,99 @@ func scanAgents(rows *sql.Rows) ([]*atc.Agent, error) {
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// --- providers ---
+
+func (s *SQLite) ListProviders(ctx context.Context) (map[string]atc.CustomProvider, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT name, base_url, api, auth_header, api_key_env, models FROM custom_providers ORDER BY name ASC")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]atc.CustomProvider)
+	for rows.Next() {
+		var name, baseURL, api, keyEnv, models string
+		var authHeader int
+		if err := rows.Scan(&name, &baseURL, &api, &authHeader, &keyEnv, &models); err != nil {
+			return nil, err
+		}
+		p := atc.CustomProvider{
+			BaseURL: baseURL, API: api, AuthHeader: authHeader != 0, APIKeyEnv: keyEnv,
+		}
+		if err := jsonUnmarshalStrict(models, &p.Models); err != nil {
+			return nil, err
+		}
+		out[name] = p
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) GetProvider(ctx context.Context, name string) (*atc.CustomProvider, error) {
+	query := "SELECT name, base_url, api, auth_header, api_key_env, models FROM custom_providers WHERE name=?"
+	row := s.db.QueryRowContext(ctx, query, name)
+	var n, baseURL, api, keyEnv, models string
+	var authHeader int
+	if err := row.Scan(&n, &baseURL, &api, &authHeader, &keyEnv, &models); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, atc.ErrProviderNotFound
+		}
+		return nil, err
+	}
+	p := &atc.CustomProvider{
+		BaseURL: baseURL, API: api, AuthHeader: authHeader != 0, APIKeyEnv: keyEnv,
+	}
+	if err := jsonUnmarshalStrict(models, &p.Models); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (s *SQLite) CreateProvider(ctx context.Context, name string, p atc.CustomProvider) error {
+	models, err := jsonMarshal(p.Models)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx,
+		"INSERT INTO custom_providers (name, base_url, api, auth_header, api_key_env, models) VALUES(?,?,?,?,?,?)",
+		name, p.BaseURL, p.API, boolToInt(p.AuthHeader), p.APIKeyEnv, string(models))
+	if err != nil {
+		if isUniqueViolation(err) {
+			return atc.ErrProviderConflict
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *SQLite) UpdateProvider(ctx context.Context, name string, p atc.CustomProvider) error {
+	models, err := jsonMarshal(p.Models)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE custom_providers SET base_url=?, api=?, auth_header=?, api_key_env=?, models=? WHERE name=?",
+		p.BaseURL, p.API, boolToInt(p.AuthHeader), p.APIKeyEnv, string(models), name)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return atc.ErrProviderNotFound
+	}
+	return nil
+}
+
+func (s *SQLite) DeleteProvider(ctx context.Context, name string) error {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM custom_providers WHERE name=?", name)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return atc.ErrProviderNotFound
+	}
+	return nil
 }
 
 // --- runs ---
@@ -237,9 +348,10 @@ func (s *SQLite) UpdateRun(ctx context.Context, r *atc.Run) error {
 }
 
 func (s *SQLite) ListRuns(ctx context.Context, q atc.RunQuery) ([]*atc.Run, error) {
-	query := "SELECT * FROM runs"
+	query := "SELECT runs.* FROM runs JOIN agents ON agents.id=runs.agent_id"
 	var args []any
 	var where []string
+	where = append(where, "agents.deleted_at IS NULL")
 	if q.AgentID != "" {
 		where = append(where, "agent_id=?")
 		args = append(args, q.AgentID)
@@ -359,6 +471,107 @@ func scheduleJSON(s *atc.Schedule) sql.NullString {
 		return sql.NullString{String: "{}", Valid: true}
 	}
 	return sql.NullString{String: string(b), Valid: true}
+}
+
+// --- migrations ---
+
+// migrateInlineProviders moves each agent's legacy inline providers into the
+// shared registry (custom_providers, keyed by name), then drops the column
+// from agents. It is idempotent — a no-op once the column is gone.
+func migrateInlineProviders(db *sql.DB) error {
+	// Does the agents table still carry a providers column?
+	cols, err := tableColumns(db, "agents")
+	if err != nil {
+		return err
+	}
+	if _, ok := cols["providers"]; !ok {
+		return nil
+	}
+	// Read each agent's inline providers.
+	rows, err := db.Query("SELECT id, providers FROM agents WHERE providers IS NOT NULL AND providers != '' AND providers != '{}'")
+	if err != nil {
+		return err
+	}
+	var legacy map[string]map[string]atc.CustomProvider
+	legacy = map[string]map[string]atc.CustomProvider{}
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		var p map[string]atc.CustomProvider
+		if err := jsonUnmarshalStrict(raw, &p); err != nil {
+			rows.Close()
+			return fmt.Errorf("legacy providers for agent %s: %w", id, err)
+		}
+		if len(p) > 0 {
+			legacy[id] = p
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// Insert into the registry (first-write-wins on name collisions: a hand-
+	// edited registry entry beats a legacy inline copy).
+	for _, entries := range legacy {
+		for name, p := range entries {
+			p.Models = append([]atc.CustomModel(nil), p.Models...)
+			var exists bool
+			err := db.QueryRow("SELECT 1 FROM custom_providers WHERE name=?", name).Scan(&exists)
+			if err == nil && exists {
+				continue
+			}
+			if err != nil && err != sql.ErrNoRows {
+				return err
+			}
+			models, err := jsonMarshal(p.Models)
+			if err != nil {
+				return err
+			}
+			if _, err := db.Exec("INSERT INTO custom_providers (name, base_url, api, auth_header, api_key_env, models) VALUES(?,?,?,?,?,?)",
+				name, p.BaseURL, p.API, boolToInt(p.AuthHeader), p.APIKeyEnv, string(models)); err != nil {
+				return fmt.Errorf("migrate provider %s: %w", name, err)
+			}
+		}
+	}
+	// Drop the legacy column.
+	if _, err := db.Exec("ALTER TABLE agents DROP COLUMN providers"); err != nil {
+		return fmt.Errorf("drop agents.providers: %w", err)
+	}
+	return nil
+}
+
+// tableColumns returns the column names present in a table.
+func tableColumns(db *sql.DB, table string) (map[string]bool, error) {
+	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notnull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &colType, &notnull, &dflt, &pk); err != nil {
+			return nil, err
+		}
+		out[name] = true
+	}
+	return out, rows.Err()
+}
+
+// isUniqueViolation reports whether err is a SQLite UNIQUE constraint
+// violation (modernc.org/sqlite surfaces it as a plain error string).
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed")
 }
 
 // ensureColumn adds a column to an existing table if it is missing — a minimal,

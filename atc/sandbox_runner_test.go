@@ -36,6 +36,7 @@ func TestRunAgentStreamsEvents(t *testing.T) {
 
 	var types []string
 	final := atc.RunAgent(context.Background(), t.TempDir(), fakepiBin, "deno", digestAgent(), digestRun("run-1"),
+		map[string]atc.CustomProvider{},
 		func(ev *atc.RunEvent) { types = append(types, ev.Type) },
 		func(*atc.Run) {},
 	)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +132,12 @@ func TestAPIAgentCRUD(t *testing.T) {
 	if created.Enabled {
 		t.Fatalf("agent still enabled after disable")
 	}
+	if created.Name != "Digest v2" || created.Prompt != "Summarize" || created.Model != "anthropic/claude-sonnet-4-6" {
+		t.Fatalf("fields not preserved across a partial PUT: name=%q prompt=%q model=%q", created.Name, created.Prompt, created.Model)
+	}
+	if created.Source != atc.SourceAPI {
+		t.Fatalf("source = %s, want api after a PUT", created.Source)
+	}
 	status, _ = doJSON(t, ts, http.MethodPut, "/v1/agents/digest", map[string]any{"enabled": true})
 	if status != http.StatusOK {
 		t.Fatalf("enable status = %d, want 200", status)
@@ -142,6 +149,46 @@ func TestAPIAgentNotFound(t *testing.T) {
 	status, _ := doJSON(t, ts, http.MethodGet, "/v1/agents/missing", nil)
 	if status != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", status)
+	}
+}
+
+// TestAPIAgentSecretRedacted ensures the webhook secret never appears in agent
+// responses (create/get/list) — it is server-only state and must not leave the
+// server with a UI reading the agent list.
+func TestAPIAgentSecretRedacted(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	const secret = "super-secret-key"
+	agent := map[string]any{
+		"id":             "digest",
+		"name":           "Digest",
+		"prompt":         "Summarize",
+		"model":          "anthropic/claude-sonnet-4-6",
+		"max_runtime":    "30s",
+		"max_rounds":     5,
+		"enabled":        true,
+		"webhook_secret": secret,
+		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+	}
+	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", agent)
+	if status != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201 (%s)", status, body)
+	}
+	if strings.Contains(string(body), secret) {
+		t.Fatalf("create response leaked the webhook secret: %s", body)
+	}
+	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents/digest", nil)
+	if status != http.StatusOK {
+		t.Fatalf("get status = %d (%s)", status, body)
+	}
+	if strings.Contains(string(body), secret) {
+		t.Fatalf("get response leaked the webhook secret: %s", body)
+	}
+	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list status = %d (%s)", status, body)
+	}
+	if strings.Contains(string(body), secret) {
+		t.Fatalf("list response leaked the webhook secret: %s", body)
 	}
 }
 
@@ -167,6 +214,84 @@ func TestAPIRunsEmpty(t *testing.T) {
 	status, _ = doJSON(t, ts, http.MethodGet, "/v1/runs/nope/events", nil)
 	if status != http.StatusNotFound {
 		t.Fatalf("get events status = %d, want 404", status)
+	}
+}
+
+func TestAPIListRuns(t *testing.T) {
+	st := store.NewMemory()
+	ts := newAPIServer(t, st, "")
+
+	// Create the referenced agents first: runs of a missing agent are invisible.
+	ctx := context.Background()
+	for _, id := range []string{"agent-a", "agent-b"} {
+		if err := st.CreateAgent(ctx, &atc.Agent{ID: id, Name: id, Prompt: "p", Model: "m", Enabled: true, Source: atc.SourceAPI}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	now := time.Now().UTC()
+	old := &atc.Run{ID: "run-old", AgentID: "agent-a", Trigger: "http", Status: atc.StatusOK, StartedAt: &now, DurationMs: 100}
+	mid := &atc.Run{ID: "run-mid", AgentID: "agent-b", Trigger: "schedule", Status: atc.StatusError, StartedAt: &now, DurationMs: 200}
+	newer := &atc.Run{ID: "run-new", AgentID: "agent-a", Trigger: "http", Status: atc.StatusOK, StartedAt: &now, DurationMs: 300}
+	for _, r := range []*atc.Run{old, mid, newer} {
+		if err := st.InsertRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// All runs, newest first (memory store: reverse insertion order).
+	status, body := doJSON(t, ts, http.MethodGet, "/v1/runs", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list status = %d (%s)", status, body)
+	}
+	var runs []*atc.Run
+	if err := json.Unmarshal(body, &runs); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 3 {
+		t.Fatalf("runs len = %d, want 3", len(runs))
+	}
+	if runs[0].ID != "run-new" || runs[2].ID != "run-old" {
+		t.Fatalf("order = [%s %s %s], want [new mid old]", runs[0].ID, runs[1].ID, runs[2].ID)
+	}
+
+	// limit
+	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs?limit=2", nil)
+	if status != http.StatusOK {
+		t.Fatalf("limit status = %d (%s)", status, body)
+	}
+	var runs2 []*atc.Run
+	if err := json.Unmarshal(body, &runs2); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs2) != 2 || runs2[0].ID != "run-new" {
+		t.Fatalf("limit runs = %+v, want [new mid]", runs2)
+	}
+
+	// agent filter
+	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs?agent=agent-a", nil)
+	if status != http.StatusOK {
+		t.Fatalf("agent filter status = %d (%s)", status, body)
+	}
+	var runs3 []*atc.Run
+	if err := json.Unmarshal(body, &runs3); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs3) != 2 || runs3[0].AgentID != "agent-a" || runs3[1].AgentID != "agent-a" {
+		t.Fatalf("agent filter runs = %+v", runs3)
+	}
+
+	// status filter
+	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs?status=error", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status filter status = %d (%s)", status, body)
+	}
+	var runs4 []*atc.Run
+	if err := json.Unmarshal(body, &runs4); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs4) != 1 || runs4[0].ID != "run-mid" {
+		t.Fatalf("status filter runs = %+v, want [run-mid]", runs4)
 	}
 }
 
@@ -360,5 +485,417 @@ done:
 	}
 	if v, _ := views[0]["running"].(float64); v != 0 {
 		t.Fatalf("running = %v, want 0 after completion", views[0]["running"])
+	}
+}
+
+// TestAPIProviderValidation covers the registry CRUD contract and the
+// registry-backed agent validation.
+func TestAPIProviderValidation(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+
+	// Create the registry entry the builder agent will reference.
+	providerIn := map[string]any{
+		"name":       "radiance",
+		"base_url":   "http://titan/radiance/v1",
+		"api":        "openai-completions",
+		"auth_header": true,
+		"api_key_env": "RADIANCE_API_KEY",
+		"models":     []map[string]any{{"id": "inkling-2-mini", "name": "Inkling 2 Mini", "context_window": 131072}},
+	}
+	status, body := doJSON(t, ts, http.MethodPost, "/v1/providers", providerIn)
+	if status != http.StatusCreated {
+		t.Fatalf("create provider status = %d (%s)", status, body)
+	}
+
+	// Duplicate create -> 409.
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/providers", providerIn); status != http.StatusConflict {
+		t.Fatalf("create duplicate status = %d, want 409", status)
+	}
+
+	// A bad entry (no base_url) is rejected.
+	bad := map[string]any{}
+	for k, v := range providerIn {
+		bad[k] = v
+	}
+	bad["name"] = "broken"
+	bad["base_url"] = ""
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/providers", bad); status != http.StatusBadRequest {
+		t.Fatalf("create bad provider status = %d, want 400", status)
+	}
+
+	// An empty name is rejected.
+	emptyName := map[string]any{}
+	for k, v := range providerIn {
+		emptyName[k] = v
+	}
+	emptyName["name"] = ""
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/providers", emptyName); status != http.StatusBadRequest {
+		t.Fatalf("create empty-name status = %d, want 400", status)
+	}
+
+	// A built-in name is rejected (built-ins never live in the registry).
+	builtin := map[string]any{}
+	for k, v := range providerIn {
+		builtin[k] = v
+	}
+	builtin["name"] = "anthropic"
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/providers", builtin); status != http.StatusBadRequest {
+		t.Fatalf("create built-in-name status = %d, want 400", status)
+	}
+
+	// Create the builder agent referencing the registry.
+	builder := map[string]any{
+		"id":          "builder",
+		"name":        "Builder",
+		"prompt":      "do it",
+		"model":       "inkling-2-mini",
+		"provider":    "radiance",
+		"max_runtime": "30s",
+		"max_rounds":  5,
+		"enabled":     true,
+	}
+	status, body = doJSON(t, ts, http.MethodPost, "/v1/agents", builder)
+	if status != http.StatusCreated {
+		t.Fatalf("create builder status = %d (%s)", status, body)
+	}
+	if strings.Contains(string(body), "sk-") {
+		t.Fatalf("response leaked a secret: %s", body)
+	}
+
+	// An agent pointing at an unknown registry entry is rejected.
+	unknown := map[string]any{}
+	for k, v := range builder {
+		unknown[k] = v
+	}
+	unknown["id"] = "unknown-agent"
+	unknown["provider"] = "nonexistent"
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents", unknown); status != http.StatusBadRequest {
+		t.Fatalf("create unknown-provider status = %d, want 400", status)
+	}
+
+	// Built-in provider, no registry entry -> 201 (built-ins are not validated).
+	builtinAgent := map[string]any{}
+	for k, v := range builder {
+		builtinAgent[k] = v
+	}
+	builtinAgent["id"] = "builtin-agent"
+	builtinAgent["provider"] = "openrouter"
+	builtinAgent["model"] = "thinkingmachines/inkling-2-small:low"
+	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", builtinAgent); status != http.StatusCreated {
+		t.Fatalf("create built-in status = %d (%s)", status, body)
+	}
+
+	// The list view reports in_use_by.
+	if status, body := doJSON(t, ts, http.MethodGet, "/v1/providers", nil); status != http.StatusOK {
+		t.Fatalf("list providers status = %d (%s)", status, body)
+	} else {
+		var list struct {
+			Providers []struct {
+				Name    string
+				InUseBy []string `json:"in_use_by"`
+			}
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Providers) != 1 || list.Providers[0].Name != "radiance" {
+			t.Fatalf("providers = %+v", list.Providers)
+		}
+		if strings.Join(list.Providers[0].InUseBy, ",") != "builder" {
+			t.Fatalf("in_use_by = %v, want [builder]", list.Providers[0].InUseBy)
+		}
+	}
+
+	// Deletion is blocked while an agent references the provider.
+	if status, body := doJSON(t, ts, http.MethodDelete, "/v1/providers/radiance", nil); status != http.StatusConflict {
+		t.Fatalf("delete in-use provider status = %d, want 409 (%s)", status, body)
+	}
+
+	// Update the builder's model away from the catalog -> 400.
+	if status, _ := doJSON(t, ts, http.MethodPut, "/v1/agents/builder", map[string]any{"model": "not-in-catalog"}); status != http.StatusBadRequest {
+		t.Fatalf("update model-not-in-catalog status = %d, want 400", status)
+	}
+
+	// Remove the builder's reference; then the provider can be deleted.
+	if status, _ := doJSON(t, ts, http.MethodDelete, "/v1/agents/builtin-agent", nil); status != http.StatusNoContent {
+		t.Fatalf("delete built-in agent status = %d", status)
+	}
+	// builder is the only reference; re-point it to a non-referenced built-in.
+	if status, _ := doJSON(t, ts, http.MethodPut, "/v1/agents/builder", map[string]any{"provider": "anthropic", "model": "openai/gpt-5"}); status != http.StatusOK {
+		t.Fatalf("re-point builder status = %d", status)
+	}
+	// Re-point back via hot-patch can't be undone cleanly (agents hold one provider
+	// at a time) — use a fresh agent instead and delete it to unblock.
+	if status, _ := doJSON(t, ts, http.MethodDelete, "/v1/agents/builder", nil); status != http.StatusNoContent {
+		t.Fatalf("delete builder status = %d", status)
+	}
+	if status, body := doJSON(t, ts, http.MethodDelete, "/v1/providers/radiance", nil); status != http.StatusNoContent {
+		t.Fatalf("delete unused provider status = %d (%s)", status, body)
+	}
+}
+
+// TestAPIProviderYAMLSync verifies that provider mutations rewrite the
+// canonical agents.yaml snapshot (top-level providers section).
+func TestAPIProviderYAMLSync(t *testing.T) {
+	dir := t.TempDir()
+	st := store.NewMemory()
+	srv, err := atc.New(atc.Options{DataDir: dir, MaxConc: 1, PiBinary: "", Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Stop() })
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	snapshot := filepath.Join(dir, "agents.yaml")
+	providerIn := map[string]any{
+		"name":         "radiance",
+		"base_url":     "http://titan/radiance/v1",
+		"api":          "openai-completions",
+		"auth_header":  true,
+		"api_key_env":  "RADIANCE_API_KEY",
+		"models":       []map[string]any{{"id": "inkling-2-mini"}},
+	}
+
+	// Create — the registry entry lands in the snapshot.
+	if status, body := doJSON(t, ts, http.MethodPost, "/v1/providers", providerIn); status != http.StatusCreated {
+		t.Fatalf("create provider status = %d (%s)", status, body)
+	}
+	data, err := os.ReadFile(snapshot)
+	if err != nil {
+		t.Fatalf("snapshot after create: %v", err)
+	}
+	if !strings.Contains(string(data), "radiance") {
+		t.Fatalf("snapshot after create missing the entry:\n%s", data)
+	}
+
+	// Update — the snapshot reflects the new base_url.
+	if status, body := doJSON(t, ts, http.MethodPut, "/v1/providers/radiance", map[string]any{"base_url": "http://titan/radiance/v2"}); status != http.StatusOK {
+		t.Fatalf("update provider status = %d (%s)", status, body)
+	}
+	data, err = os.ReadFile(snapshot)
+	if err != nil {
+		t.Fatalf("snapshot after update: %v", err)
+	}
+	if !strings.Contains(string(data), "http://titan/radiance/v2") {
+		t.Fatalf("snapshot after update missing the new base_url:\n%s", data)
+	}
+
+	// Delete — the snapshot drops the entry.
+	if status, body := doJSON(t, ts, http.MethodDelete, "/v1/providers/radiance", nil); status != http.StatusNoContent {
+		t.Fatalf("delete provider status = %d (%s)", status, body)
+	}
+	data, err = os.ReadFile(snapshot)
+	if err != nil {
+		t.Fatalf("snapshot after delete: %v", err)
+	}
+	if strings.Contains(string(data), "radiance") {
+		t.Fatalf("snapshot after delete still contains the entry:\n%s", data)
+	}
+}
+
+// TestAPIAgentSoftDelete exercises the soft-delete contract: DELETE marks the
+// agent (record and runs survive) but makes the agent and its runs invisible —
+// list, get, runs, events, invoke, create, and the scheduler all hide it.
+func TestAPIAgentSoftDelete(t *testing.T) {
+	st := store.NewMemory()
+	ts := newAPIServer(t, st, "")
+	ctx := context.Background()
+
+	agent := map[string]any{
+		"id":          "del",
+		"name":        "Del",
+		"prompt":      "Summarize",
+		"model":       "anthropic/claude-sonnet-4-6",
+		"max_runtime": "30s",
+		"max_rounds":  5,
+		"enabled":     true,
+		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+	}
+	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", agent); status != http.StatusCreated {
+		t.Fatalf("create status = %d (%s)", status, body)
+	}
+
+	// Seed a run for the agent via the store.
+	now := time.Now().UTC()
+	if err := st.InsertRun(ctx, &atc.Run{ID: "run-del", AgentID: "del", Trigger: "http", Status: atc.StatusOK, StartedAt: &now}); err != nil {
+		t.Fatal(err)
+	}
+
+	// DELETE is a soft delete: 204, the record survives, the agent goes invisible.
+	if status, body := doJSON(t, ts, http.MethodDelete, "/v1/agents/del", nil); status != http.StatusNoContent {
+		t.Fatalf("delete status = %d (%s)", status, body)
+	}
+
+	// The agent is hidden from the listing.
+	if status, body := doJSON(t, ts, http.MethodGet, "/v1/agents", nil); status != http.StatusOK {
+		t.Fatalf("list status = %d (%s)", status, body)
+	} else {
+		var views []map[string]any
+		if err := json.Unmarshal(body, &views); err != nil {
+			t.Fatal(err)
+		}
+		if len(views) != 0 {
+			t.Fatalf("list agents = %+v, want none", views)
+		}
+	}
+
+	// Direct GETs are 404.
+	for _, path := range []string{"/v1/agents/del", "/v1/agents/del/runs"} {
+		if status, _ := doJSON(t, ts, http.MethodGet, path, nil); status != http.StatusNotFound {
+			t.Fatalf("GET %s status = %d, want 404", path, status)
+		}
+	}
+
+	// Runs of the deleted agent are excluded from /v1/runs...
+	if status, body := doJSON(t, ts, http.MethodGet, "/v1/runs", nil); status != http.StatusOK {
+		t.Fatalf("runs status = %d (%s)", status, body)
+	} else {
+		var runs []*atc.Run
+		if err := json.Unmarshal(body, &runs); err != nil {
+			t.Fatal(err)
+		}
+		if len(runs) != 0 {
+			t.Fatalf("runs = %+v, want none", runs)
+		}
+	}
+	// ...and the run itself is invisible (404, not 200).
+	for _, path := range []string{"/v1/runs/run-del", "/v1/runs/run-del/events"} {
+		if status, _ := doJSON(t, ts, http.MethodGet, path, nil); status != http.StatusNotFound {
+			t.Fatalf("GET %s status = %d, want 404", path, status)
+		}
+	}
+
+	// Invoke is 404 (no enqueue).
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents/del/invoke", map[string]any{"input": "hi"}); status != http.StatusNotFound {
+		t.Fatalf("invoke status = %d, want 404", status)
+	}
+
+	// Create with the same id does not resurrect the agent: 404.
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents", agent); status != http.StatusNotFound {
+		t.Fatalf("create same id status = %d, want 404", status)
+	}
+
+	// A second delete is 404.
+	if status, _ := doJSON(t, ts, http.MethodDelete, "/v1/agents/del", nil); status != http.StatusNotFound {
+		t.Fatalf("second delete status = %d, want 404", status)
+	}
+
+	// The record still exists in the store, marked deleted.
+	rec, err := st.GetAgent(ctx, "del")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rec.Deleted() {
+		t.Fatalf("agent should still be marked deleted after all the above")
+	}
+}
+
+// TestInitFromConfigIsInitOnly verifies the YAML file is the init source,
+// never re-applied after boot: seeding happens once on an empty store and is
+// skipped once the store holds agents.
+func TestInitFromConfigIsInitOnly(t *testing.T) {
+	dir := t.TempDir()
+	yamlPath := filepath.Join(dir, "atc.yaml")
+	yaml := `agents:
+  - id: hidden-agent
+    name: Hidden
+    prompt: p
+    model: anthropic/claude-sonnet-4-6
+    max_runtime: 30s
+`
+	if err := os.WriteFile(yamlPath, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st := store.NewMemory()
+	srv, err := atc.New(atc.Options{DataDir: filepath.Join(dir, "data"), MaxConc: 1, PiBinary: "", Store: st, ConfigPath: yamlPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Stop() })
+
+	// Empty store: the file is applied.
+	res, err := srv.InitFromConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Seeded != 1 {
+		t.Fatalf("seeded = %d, want 1", res.Seeded)
+	}
+
+	// Store now holds agents: a second boot skips the file entirely.
+	res, err = srv.InitFromConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Skipped {
+		t.Fatalf("expected the file to be skipped on a non-empty store")
+	}
+
+	// Reload writes the snapshot from the store — never the other way around —
+	// and must not resurrect a soft-deleted agent.
+	if err := st.DeleteAgent(ctx, "hidden-agent"); err != nil {
+		t.Fatal(err)
+	}
+	lr, err := srv.Reload(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lr.Loaded != 0 {
+		t.Fatalf("loaded = %d, want 0 (soft-deleted agent excluded)", lr.Loaded)
+	}
+	list, err := st.ListAgents(ctx, atc.ListOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("list = %+v, want none", list)
+	}
+	// The agent stays deleted in the store (the snapshot never resurrects it).
+	rec, err := st.GetAgent(ctx, "hidden-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rec.Deleted() {
+		t.Fatalf("agent should remain marked deleted after reload")
+	}
+}
+
+// TestFireForTestSoftDeletedAgentSkipsRun verifies the scheduler records no run
+// for a soft-deleted agent (missed-run policy: no backfill).
+func TestFireForTestSoftDeletedAgentSkipsRun(t *testing.T) {
+	st := store.NewMemory()
+	srv, err := atc.New(atc.Options{DataDir: t.TempDir(), MaxConc: 1, Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	t.Cleanup(func() { _ = srv.Stop() })
+
+	if err := st.CreateAgent(ctx, &atc.Agent{ID: "gone", Name: "Gone", Prompt: "p", Model: "m", Enabled: true, Source: atc.SourceAPI}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteAgent(ctx, "gone"); err != nil {
+		t.Fatal(err)
+	}
+
+	srv.FireForTest("gone", "")
+
+	// The record is hidden from the runs listing (no run is ever enqueued for a
+	// soft-deleted agent).
+	runs, err := st.ListRuns(ctx, atc.RunQuery{AgentID: "gone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("runs = %+v, want none", runs)
 	}
 }

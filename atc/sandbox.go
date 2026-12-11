@@ -18,6 +18,10 @@ import (
 type RunSpec struct {
 	Agent *Agent `json:"agent"`
 	Run   *Run   `json:"run"`
+	// Providers carries the registry entries the agent resolves to (almost
+	// always one). It is the snapshot of custom providers this run needs —
+	// no secrets (api keys travel as env vars, not in the spec).
+	Providers map[string]CustomProvider `json:"providers,omitempty"`
 }
 
 // StreamRecord is one line of the container's stdout event stream (JSONL). The
@@ -35,10 +39,11 @@ type StreamRecord struct {
 // writes the per-agent workspace and pi config inside the container. It
 // returns the terminal run (also delivered via finish).
 func RunAgent(ctx context.Context, dataDir, piBinary, denoBinary string, a *Agent, r *Run,
+	providers map[string]CustomProvider,
 	emit func(*RunEvent), finish func(*Run)) *Run {
 	var final *Run
 	e := &executor{dataDir: dataDir, piBinary: piBinary, denoBinary: denoBinary}
-	e.drive(ctx, a, r,
+	e.drive(ctx, a, r, providers,
 		emit,
 		func(fr *Run) { final = fr; finish(fr) },
 	)
@@ -60,7 +65,7 @@ func RunStream(ctx context.Context, in io.Reader, out io.Writer, dataDir, piBina
 	w := json.NewEncoder(out)
 	emit := func(ev *RunEvent) { _ = w.Encode(StreamRecord{Kind: "event", Event: ev}) }
 	finish := func(r *Run) { _ = w.Encode(StreamRecord{Kind: "finish", Run: r}) }
-	RunAgent(ctx, dataDir, piBinary, denoBinary, spec.Agent, spec.Run, emit, finish)
+	RunAgent(ctx, dataDir, piBinary, denoBinary, spec.Agent, spec.Run, spec.Providers, emit, finish)
 	return nil
 }
 

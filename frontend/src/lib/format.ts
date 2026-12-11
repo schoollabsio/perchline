@@ -1,0 +1,38 @@
+// Display formatters.
+
+/** Local HH:MM:SS for an ISO timestamp (blank if missing). */
+export function timeOf(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString('en-GB', { hour12: false })
+}
+
+/** Short wall-clock duration, e.g. 1.1s / 30.0s / 1m12s. */
+export function durationOf(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return '—'
+  if (ms < 1000) return `${ms}ms`
+  const sec = ms / 1000
+  if (sec < 60) return `${sec.toFixed(1)}s`
+  const m = Math.floor(sec / 60)
+  const s = Math.floor(sec % 60)
+  return `${m}m${s.toString().padStart(2, '0')}s`
+}
+
+/** $0.002-style cost (2 decimal places is not enough for small runs). */
+export function costOf(usd: number | null | undefined): string {
+  if (usd === null || usd === undefined) return '—'
+  if (usd === 0) return '$0.00'
+  return `$${usd.toFixed(3)}`
+}
+
+/** First 8 chars of a run id — enough to scan. */
+export function shortId(id: string): string {
+  return id?.slice(0, 8) ?? ''
+}
+
+/** Truncate a detail string with an ellipsis. */
+export function truncate(s: string, n = 90): string {
+  const t = (s ?? '').trim().replace(/\s+/g, ' ')
+  return t.length <= n ? t : `${t.slice(0, n - 1)}…`
+}
