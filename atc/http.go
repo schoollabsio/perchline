@@ -53,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/v1/runs/{id}", s.handleGetRun)
 	r.Get("/v1/runs/{id}/events", s.handleListEvents)
 	r.Get("/v1/runs/{id}/stream", s.handleStreamRun)
+	r.Post("/v1/runs/{id}/stop", s.handleStopRun)
 	r.Get("/v1/runs", s.handleListRuns)
 
 	// The embedded SPA: serves /, assets, and /components (dev mode only).
@@ -106,6 +107,10 @@ func (s *Server) writeAPIError(w http.ResponseWriter, err error, agentID string)
 		status = http.StatusConflict
 	case errors.Is(err, ErrQueueFull):
 		status = http.StatusTooManyRequests
+	case errors.Is(err, ErrRunNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, ErrRunTerminal):
+		status = http.StatusConflict
 	}
 	writeErr(w, status, err, agentID)
 }
@@ -868,6 +873,27 @@ func (s *Server) handleGetRun(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, r)
 }
 
+// handleStopRun stops an in-flight run. Responds 200 with the updated run;
+// 404 if the run is unknown; 409 if the run is already terminal.
+func (s *Server) handleStopRun(w http.ResponseWriter, req *http.Request) {
+	id := chi.URLParam(req, "id")
+	r, err := s.store.GetRun(req.Context(), id)
+	if err != nil || r == nil || s.hiddenRun(req.Context(), r) {
+		s.writeRunNotFound(w, id)
+		return
+	}
+	if err := s.StopRun(req.Context(), id); err != nil {
+		s.writeAPIError(w, err, id)
+		return
+	}
+	updated, err := s.store.GetRun(req.Context(), id)
+	if err != nil || updated == nil {
+		s.writeRunNotFound(w, id)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
 func (s *Server) handleListEvents(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	r, err := s.store.GetRun(req.Context(), id)
@@ -895,7 +921,7 @@ func (s *Server) handleListEvents(w http.ResponseWriter, req *http.Request) {
 // isTerminalStatus reports whether a run has reached a final state.
 func isTerminalStatus(status string) bool {
 	switch status {
-	case StatusOK, StatusError, StatusTimeout, StatusMaxRounds:
+	case StatusOK, StatusError, StatusTimeout, StatusMaxRounds, StatusCancelled:
 		return true
 	}
 	return false

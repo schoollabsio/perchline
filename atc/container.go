@@ -180,7 +180,8 @@ func consumeStreamFinal(r io.Reader, onEvent func(*RunEvent), onFinish func(*Run
 // It applies the agent's max_runtime as a hard timeout (the container is
 // reaped when it fires), dispatches events to the store + SSE hub, and writes
 // the terminal run. If the container exits without a terminal record (e.g. it
-// was killed on timeout), the run is marked timeout.
+// was killed on timeout, or died on its own — both are marked accordingly.
+// A container that dies before emitting a terminal record (e.g. reaped mid-run) is marked error, not timeout.
 func (s *Server) runInContainer(ctx context.Context, r *Run, a *Agent) error {
 	registry, err := s.store.ListProviders(ctx)
 	if err != nil {
@@ -226,15 +227,30 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Agent) error {
 			s.ensureTerminal(r, StatusError, res.err.Error())
 			return res.err
 		}
+		// Stream ended without a finish record. Distinguish the three
+		// causes so we don't mislabel a dead container as a timeout:
+		// if the deadline already fired it was a max_runtime timeout, let
+		// the cancel path win, otherwise the container died on its own.
 		if res.final == nil {
-			s.ensureTerminal(r, StatusTimeout, "container exited without a terminal event")
+			switch {
+			case runCtx.Err() == context.DeadlineExceeded:
+				s.ensureTerminal(r, StatusTimeout, "max_runtime exceeded")
+			case ctx.Err() == context.Canceled:
+				s.ensureTerminal(r, StatusCancelled, "run stopped")
+			default:
+				s.ensureTerminal(r, StatusError, "container exited without a terminal event")
+			}
 		}
 	case <-runCtx.Done():
 		// Timeout/cancel: the launcher reaps the container; drain the stream
 		// result and mark the run timed out if it never finished.
 		res := <-resultCh
 		if res.err == nil && res.final == nil {
-			s.ensureTerminal(r, StatusTimeout, "max_runtime exceeded")
+			if ctx.Err() == context.Canceled {
+				s.ensureTerminal(r, StatusCancelled, "run stopped")
+			} else {
+				s.ensureTerminal(r, StatusTimeout, "max_runtime exceeded")
+			}
 		}
 	}
 	return nil
@@ -255,7 +271,7 @@ func (s *Server) persistFinish(r *Run) { _ = s.store.UpdateRun(context.Backgroun
 // terminal (so a finish record's status is never overwritten).
 func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
 	switch r.Status {
-	case StatusOK, StatusError, StatusTimeout, StatusMaxRounds:
+	case StatusOK, StatusError, StatusTimeout, StatusMaxRounds, StatusCancelled:
 		return
 	}
 	now := time.Now().UTC()

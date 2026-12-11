@@ -166,8 +166,9 @@ flowchart TB
 ```
 
 The container is reaped when the run's `max_runtime` fires (`exec.CommandContext`
-ties the container lifetime to the per-job context). If the container exits without
-a `finish` record, the run is marked `timeout`.
+ties the container lifetime to the per-job context) or when the run is stopped
+via `POST /v1/runs/{id}/stop` (same context cancel → `docker kill`). If the container exits without
+a `finish` record, the run is marked `timeout` (or `cancelled` if the stop context cancelled first).
 
 > **Gotcha (easy to regress):** `dockerRunArgs` must emit each flag and its value
 > as **separate** slice entries (`"--tmpfs", "/atc:mode=1777"`, `"-e", "K=V"`).
@@ -315,7 +316,7 @@ erDiagram
         string agent_id FK
         string trigger "http | schedule | webhook"
         string input
-        string status "pending -> ok|error|timeout|max_rounds"
+        string status "pending -> ok|error|timeout|max_rounds|cancelled"
         float cost_usd
         int tokens_in
         int tokens_out
@@ -331,7 +332,10 @@ erDiagram
 ```
 
 Run status is set exactly once at the end (`settle` / `ensureTerminal` never
-overwrites an already-terminal status).
+overwrites an already-terminal status). A run can be stopped explicitly via
+`POST /v1/runs/{id}/stop`, which cancels the run's context; the in-process path
+kills pi, the container path calls `docker kill`, and the run is marked
+`cancelled`.
 
 ---
 

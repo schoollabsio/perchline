@@ -21,6 +21,7 @@ export function Inspector({ pendingRunId }: { pendingRunId?: string | null }) {
   const [run, setRun] = useState<Run | null>(null)
   const [events, setEvents] = useState<RunEvent[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [confirmingStop, setConfirmingStop] = useState<string | null>(null)
 
   const loadAgentsRuns = useCallback(async () => {
     try {
@@ -75,6 +76,35 @@ export function Inspector({ pendingRunId }: { pendingRunId?: string | null }) {
     }
   }, [selectedId])
 
+  const isActive = (r: Run | null) => !!r && (r.status === 'pending' || r.status === 'running')
+
+  // Auto-cancel the confirm state after a few seconds so a stale "Confirm?"
+  // button doesn't linger.
+  useEffect(() => {
+    if (!confirmingStop) return
+    const t = setTimeout(() => setConfirmingStop(null), 5000)
+    return () => clearTimeout(t)
+  }, [confirmingStop])
+
+  const stopRun = async (id: string) => {
+    if (confirmingStop !== id) {
+      setConfirmingStop(id)
+      return
+    }
+    setConfirmingStop(null)
+    try {
+      await api.stop(id)
+      loadAgentsRuns()
+      if (selectedId === id) {
+        const [r, ev] = await Promise.all([api.run(id), api.events(id)])
+        setRun(r)
+        setEvents(ev)
+      }
+    } catch {
+      // allow retry
+    }
+  }
+
   const agentName = (id: string) => agents?.find((a) => a.id === id)?.name ?? id
   const runningCount = agents?.reduce((n, a) => n + (a.running ?? 0), 0) ?? 0
 
@@ -127,20 +157,34 @@ export function Inspector({ pendingRunId }: { pendingRunId?: string | null }) {
                 const b = statusToBadge(r.status)
                 const selected = r.id === selectedId
                 return (
-                  <button
+                  <div
                     key={r.id}
-                    type="button"
                     className={`run-line ${selected ? 'selected' : ''}`}
-                    onClick={() => setSelectedId(r.id)}
                     title={`${r.id} · ${r.status}`}
                   >
-                    <span className="rid">{shortId(r.id)}</span>
-                    <span className="agent">{agentName(r.agent_id)}</span>
-                    <TriggerPill compact trigger={r.trigger} />
-                    <span className="when" title={r.started_at ?? ''}>{timeOf(r.started_at)}</span>
-                    <span className="dur">{durationOf(r.duration_ms)}</span>
-                    <Badge kind={b.kind}>{b.label}</Badge>
-                  </button>
+                    <button
+                      type="button"
+                      className="run-line-main"
+                      onClick={() => setSelectedId(r.id)}
+                    >
+                      <span className="rid">{shortId(r.id)}</span>
+                      <span className="agent">{agentName(r.agent_id)}</span>
+                      <TriggerPill compact trigger={r.trigger} />
+                      <span className="when" title={r.started_at ?? ''}>{timeOf(r.started_at)}</span>
+                      <span className="dur">{durationOf(r.duration_ms)}</span>
+                      <Badge kind={b.kind}>{b.label}</Badge>
+                    </button>
+                    {isActive(r) && (
+                      <button
+                        type="button"
+                        className={`run-stop ${confirmingStop === r.id ? 'confirming' : ''}`}
+                        onClick={() => stopRun(r.id)}
+                        title={confirmingStop === r.id ? 'Click again to confirm stop' : 'Stop run'}
+                      >
+                        {confirmingStop === r.id ? 'Confirm?' : 'Stop'}
+                      </button>
+                    )}
+                  </div>
                 )
               })}
             </div>
@@ -149,7 +193,21 @@ export function Inspector({ pendingRunId }: { pendingRunId?: string | null }) {
           {/* trace */}
           <Panel
             title="Session trace"
-            right={run ? `${shortId(run.id)} · ${durationOf(run.duration_ms)}` : '…'}
+            right={
+              <span className="trace-right">
+                {run ? `${shortId(run.id)} · ${durationOf(run.duration_ms)}` : '…'}
+                {run && isActive(run) && (
+                  <button
+                    type="button"
+                    className={`run-stop ${confirmingStop === run.id ? 'confirming' : ''}`}
+                    onClick={() => stopRun(run.id)}
+                    title={confirmingStop === run.id ? 'Click again to confirm stop' : 'Stop run'}
+                  >
+                    {confirmingStop === run.id ? 'Confirm stop' : 'Stop'}
+                  </button>
+                )}
+              </span>
+            }
           >
             {run ? (
               <>

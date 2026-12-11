@@ -28,30 +28,31 @@ const (
 	StatusError     = "error"
 	StatusTimeout   = "timeout"
 	StatusMaxRounds = "max_rounds"
+	StatusCancelled = "cancelled"
 )
 
 // Agent is a fully-resolved runtime agent (what the API and store use).
 type Agent struct {
-	ID            string                    `json:"id"`
-	Name          string                    `json:"name"`
-	Description   string                    `json:"description"`
-	Prompt        string                    `json:"prompt"`
-	Model         string                    `json:"model"`
-	Provider      string                    `json:"provider,omitempty"` // explicit provider (e.g. "anthropic"); inferred from Model when empty
-	ModelOpts     ModelOpts                 `json:"model_opts"`
-	Permissions   Perms                     `json:"permissions"`
-	Imports       map[string]string         `json:"imports"` // resolved: {"mail": "file:///..."}
-	Schedule      *Schedule                 `json:"schedule"`
-	WebhookSecret string                    `json:"webhook_secret,omitempty"`
-	MaxRuntime    string                    `json:"max_runtime"`
-	MaxRounds     int                       `json:"max_rounds"`
-	Enabled       bool                      `json:"enabled"`
-	Source        string                    `json:"source"` // "yaml" | "api"
-	CreatedAt     time.Time                 `json:"created_at"`
-	UpdatedAt     time.Time                 `json:"updated_at"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Description   string            `json:"description"`
+	Prompt        string            `json:"prompt"`
+	Model         string            `json:"model"`
+	Provider      string            `json:"provider,omitempty"` // explicit provider (e.g. "anthropic"); inferred from Model when empty
+	ModelOpts     ModelOpts         `json:"model_opts"`
+	Permissions   Perms             `json:"permissions"`
+	Imports       map[string]string `json:"imports"` // resolved: {"mail": "file:///..."}
+	Schedule      *Schedule         `json:"schedule"`
+	WebhookSecret string            `json:"webhook_secret,omitempty"`
+	MaxRuntime    string            `json:"max_runtime"`
+	MaxRounds     int               `json:"max_rounds"`
+	Enabled       bool              `json:"enabled"`
+	Source        string            `json:"source"` // "yaml" | "api"
+	CreatedAt     time.Time         `json:"created_at"`
+	UpdatedAt     time.Time         `json:"updated_at"`
 	// DeletedAt marks a soft-deleted agent: the record (and its runs) survive in
 	// the store, but the agent is hidden from the UI and the API.
-	DeletedAt     *time.Time               `json:"deleted_at,omitempty"`
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 }
 
 // Deleted reports whether the agent is soft-deleted.

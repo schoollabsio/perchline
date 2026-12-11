@@ -54,8 +54,9 @@ type Server struct {
 	syncMu    sync.Mutex
 	running   atomic.Int64
 	queued    atomic.Int64
+	cancels   map[string]context.CancelFunc
+	cancelsMu sync.Mutex
 }
-
 
 // Job is one unit of work enqueued for a worker.
 type Job struct {
@@ -78,9 +79,9 @@ func sortedKeys[V any](m map[string]V) []string {
 
 // InitResult reports what a boot-time config seed did (or did not do).
 type InitResult struct {
-	Seeded   int  // agents created from the file
-	SeededP  int  // registry entries created from the file
-	Skipped  bool // the store already held agents — the file was not applied
+	Seeded  int  // agents created from the file
+	SeededP int  // registry entries created from the file
+	Skipped bool // the store already held agents — the file was not applied
 }
 
 // ReloadResult reports what a manual reload did. Agent content is never
@@ -128,6 +129,7 @@ func New(opts Options) (*Server, error) {
 		jobs:       make(chan Job, 1024), // unbounded in-process queue
 		maxConc:    opts.MaxConc,
 		hub:        newEventHub(),
+		cancels:    map[string]context.CancelFunc{},
 	}
 	if opts.LogDir != "" {
 		if fl, err := installFileLogger(opts.LogDir); err == nil {
@@ -185,6 +187,51 @@ func (s *Server) Stop() error {
 		return c.Close()
 	}
 	return nil
+}
+
+// StopRun requests that an in-flight run be stopped. It returns
+// ErrRunNotFound if the run does not exist, ErrRunTerminal if the run has
+// already reached a terminal state. If the run is still queued (pending,
+// not yet picked up), it is marked cancelled and the worker will skip it.
+// If the run is in flight, its per-job context is cancelled and the
+// executor/container tears down pi (or the container).
+func (s *Server) StopRun(ctx context.Context, runID string) error {
+	r, err := s.store.GetRun(ctx, runID)
+	if err != nil || r == nil {
+		return ErrRunNotFound
+	}
+	if isTerminalStatus(r.Status) {
+		return ErrRunTerminal
+	}
+	s.cancelsMu.Lock()
+	cancel := s.cancels[runID]
+	s.cancelsMu.Unlock()
+	if cancel != nil {
+		cancel()
+		return nil
+	}
+	// Pending and not yet picked up: mark it cancelled so the worker skips it.
+	now := time.Now().UTC()
+	r.Status = StatusCancelled
+	r.EndedAt = &now
+	if r.StartedAt != nil {
+		r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
+	}
+	return s.store.UpdateRun(ctx, r)
+}
+
+// registerCancel tracks a per-job cancel func for a run in flight.
+func (s *Server) registerCancel(runID string, cancel context.CancelFunc) {
+	s.cancelsMu.Lock()
+	defer s.cancelsMu.Unlock()
+	s.cancels[runID] = cancel
+}
+
+// unregisterCancel drops a run's cancel func after the job ends.
+func (s *Server) unregisterCancel(runID string) {
+	s.cancelsMu.Lock()
+	defer s.cancelsMu.Unlock()
+	delete(s.cancels, runID)
 }
 
 // Invoke enqueues an agent invocation and returns the reserved run id.

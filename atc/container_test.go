@@ -122,8 +122,9 @@ done:
 }
 
 // A container stream that ends without a finish record leaves the run marked
-// timeout (covers the ensureTerminal timeout path).
-func TestContainerNoFinishMarksTimeout(t *testing.T) {
+// error — not timeout — when the deadline has not fired (covers the
+// ensureTerminal error path).
+func TestContainerNoFinishMarksError(t *testing.T) {
 	launcher := &fakeLauncher{emit: func(spec atc.RunSpec) string {
 		return fmt.Sprintf(`{"kind":"event","event":{"run_id":%q,"type":"text","data":"x"}}`, spec.Run.ID)
 	}}
@@ -157,7 +158,7 @@ func TestContainerNoFinishMarksTimeout(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 done:
-	if run.Status != atc.StatusTimeout {
-		t.Fatalf("status = %q, want timeout", run.Status)
+	if run.Status != atc.StatusError {
+		t.Fatalf("status = %q, want error", run.Status)
 	}
 }

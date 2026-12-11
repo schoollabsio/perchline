@@ -88,11 +88,26 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run, providers map[st
 		return
 	}
 	defer func() { _ = cmd.Process.Kill() }()
+	// Kill pi as soon as the run is cancelled (StopRun) so the event loop unblocks.
+	stopKill := make(chan struct{})
+	defer close(stopKill)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = cmd.Process.Kill()
+		case <-stopKill:
+		}
+	}()
 
 	resp, err := client.SendPrompt(ctx, piadapter.Prompt{
 		Message: firstNonEmpty(strings.TrimSpace(r.Input), a.Prompt),
 	})
 	if err != nil {
+		if ctx.Err() == context.Canceled {
+			settle(StatusCancelled, "", "run stopped", 0, 0, 0)
+			e.logError("stop %s: %v", a.ID, err)
+			return
+		}
 		settle(StatusError, "", fmt.Sprintf("send prompt: %v", err), 0, 0, 0)
 		e.logError("send %s: %v", a.ID, err)
 		return
@@ -178,6 +193,8 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run, providers map[st
 	// Determine final status. settle runs exactly once.
 	output := firstNonEmpty(finalText, textOut.String())
 	switch {
+	case ctx.Err() == context.Canceled:
+		settle(StatusCancelled, output, "run stopped", usageIn, usageOut, usageCost)
 	case ctx.Err() == context.DeadlineExceeded:
 		settle(StatusTimeout, output, "max_runtime exceeded", usageIn, usageOut, usageCost)
 	case settled && providerError:

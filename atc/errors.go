@@ -21,6 +21,10 @@ var (
 	// ErrProviderInUse is returned when deleting a provider that agents still
 	// reference (blocked so agents don't silently break).
 	ErrProviderInUse = errors.New("provider_in_use")
+	// ErrRunNotFound is returned when a run id does not exist.
+	ErrRunNotFound = errors.New("run_not_found")
+	// ErrRunTerminal is returned when a run is already terminal and cannot be stopped.
+	ErrRunTerminal = errors.New("run_terminal")
 )
 
 // APIError is an error with a stable type and HTTP status, surfaced in the
@@ -59,6 +63,12 @@ func NewAPIError(err error, status int, agentID string) *APIError {
 	case errors.Is(err, ErrQueueFull):
 		typ = "queue_full"
 		msg = "all workers busy"
+	case errors.Is(err, ErrRunNotFound):
+		typ = "run_not_found"
+		msg = "run '" + agentID + "' does not exist"
+	case errors.Is(err, ErrRunTerminal):
+		typ = "run_terminal"
+		msg = "run '" + agentID + "' is already terminal"
 	}
 	return &APIError{Type: typ, Message: msg, AgentID: agentID}
 }

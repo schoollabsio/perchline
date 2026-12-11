@@ -30,6 +30,7 @@
 | 404  | `run_not_found`      | run id does not exist |
 | 409  | `agent_conflict`     | create an agent whose id already exists |
 | 409  | `agent_disabled`     | invoke a disabled agent |
+| 409  | `run_terminal`       | stop a run that is already terminal |
 | 429  | `queue_full`         | all workers busy (see concurrency) |
 | 500  | *(raw error string)* | internal/store error |
 
@@ -290,6 +291,10 @@ missing) agents are excluded. Same filters as `GET /v1/agents/{id}/runs`, plus `
 Returns the [`Run`](#run). **404 `run_not_found`** if it does not exist or its agent is
 soft-deleted or missing.
 
+### `POST /v1/runs/{id}/stop` — stop an in-flight run
+
+Stops a pending or running run. **200** with the updated run (status `cancelled`); **404 `run_not_found`** if the run is unknown/hidden; **409 `run_terminal`** if the run is already terminal. While a run is in-flight, in-process execution kills pi; container mode kills the container (`docker kill`).
+
 ### `GET /v1/runs/{id}/events` — list events
 
 Returns the recorded event stream for a run. Requires the run to exist.
@@ -440,7 +445,7 @@ One execution of an agent.
 | `agent_id` | string | |
 | `trigger` | string | `"http"` \| `"webhook"` \| `"schedule"` |
 | `input` | string | user/scheduled input (omitted if empty) |
-| `status` | string | `pending` → `running` → one of `ok`\|`error`\|`timeout`\|`max_rounds` |
+| `status` | string | `pending` → `running` → one of `ok`\|`error`\|`timeout`\|`max_rounds`\|`cancelled` |
 | `output` | string | final agent output (omitted if none) |
 | `error` | string | error detail (omitted unless failed) |
 | `tokens_in` | int | input tokens reported by the provider |
@@ -485,10 +490,11 @@ One entry in a run's event stream. `data` is a **JSON string** holding pi's raw 
 pending ──▶ running* ──▶ ok
             │            └─▶ error
             │            └─▶ timeout
-            └─▶ max_rounds
+            │            └─▶ max_rounds
+            └─▶ cancelled  (explicit stop, pending or running)
 ```
 
-`running*` = zero or more live transitions while a worker executes the run. The **terminal** status is set exactly once by `settle`/`ensureTerminal` and is never overwritten. `pending` is the initial persisted state; `running` is only a live-count marker.
+`running*` = zero or more live transitions while a worker executes the run. The **terminal** status is set exactly once by `settle`/`ensureTerminal` and is never overwritten. `pending` is the initial persisted state; `running` is only a live-count marker. `cancelled` is set explicitly via `POST /v1/runs/{id}/stop` (or, later, `ensureTerminal` for an interrupted container).
 
 ---
 

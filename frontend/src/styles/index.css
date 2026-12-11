@@ -377,18 +377,57 @@ body {
   min-height: 32px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 0 8px;
   border-bottom: 1px solid var(--color-line);
   font-family: var(--font-mono);
+  transition: background 150ms ease;
+}
+.run-line-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  background: none;
+  border: 0;
   cursor: pointer;
   text-align: left;
-  background: none;
-  border-top: 0;
-  border-left: 0;
-  border-right: 0;
-  width: 100%;
-  transition: background 150ms ease;
+  font: inherit;
+  color: inherit;
+}
+.run-stop {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--color-line);
+  background: transparent;
+  color: #ff7a7a;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.run-stop:hover {
+  border-color: #ff7a7a;
+  background: rgba(255, 122, 122, 0.08);
+}
+.run-stop.confirming {
+  background: #d33;
+  border-color: #d33;
+  color: #fff;
+}
+.trace-stop {
+  display: inline-flex;
+  align-items: center;
+}
+.trace-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
 }
 .run-line:last-child { border-bottom: 0; }
 .run-line:hover { background: var(--color-panel-2); }

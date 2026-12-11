@@ -154,6 +154,8 @@ export const api = {
   // Invoke an agent from the UI (trigger "http"); returns the reserved run id.
   invoke: (agentId: string, input: string) =>
     post<{ run_id: string }>(`/v1/agents/${encodeURIComponent(agentId)}/invoke`, { input }),
+  // Stop a pending or running run (POST /v1/runs/{id}/stop). Returns the updated run.
+  stop: (id: string) => post<Run>(`/v1/runs/${encodeURIComponent(id)}/stop`, {}),
   // Hot-patch update (PUT /v1/agents/{id}). Presence-based merge: any field present
   // in the body overwrites the stored value; absent fields are preserved.
   // Schedule is special: an object sets it, null or an empty object clears it.

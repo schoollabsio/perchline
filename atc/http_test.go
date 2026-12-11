@@ -495,12 +495,12 @@ func TestAPIProviderValidation(t *testing.T) {
 
 	// Create the registry entry the builder agent will reference.
 	providerIn := map[string]any{
-		"name":       "radiance",
-		"base_url":   "http://titan/radiance/v1",
-		"api":        "openai-completions",
+		"name":        "radiance",
+		"base_url":    "http://titan/radiance/v1",
+		"api":         "openai-completions",
 		"auth_header": true,
 		"api_key_env": "RADIANCE_API_KEY",
-		"models":     []map[string]any{{"id": "inkling-2-mini", "name": "Inkling 2 Mini", "context_window": 131072}},
+		"models":      []map[string]any{{"id": "inkling-2-mini", "name": "Inkling 2 Mini", "context_window": 131072}},
 	}
 	status, body := doJSON(t, ts, http.MethodPost, "/v1/providers", providerIn)
 	if status != http.StatusCreated {
@@ -652,12 +652,12 @@ func TestAPIProviderYAMLSync(t *testing.T) {
 
 	snapshot := filepath.Join(dir, "agents.yaml")
 	providerIn := map[string]any{
-		"name":         "radiance",
-		"base_url":     "http://titan/radiance/v1",
-		"api":          "openai-completions",
-		"auth_header":  true,
-		"api_key_env":  "RADIANCE_API_KEY",
-		"models":       []map[string]any{{"id": "inkling-2-mini"}},
+		"name":        "radiance",
+		"base_url":    "http://titan/radiance/v1",
+		"api":         "openai-completions",
+		"auth_header": true,
+		"api_key_env": "RADIANCE_API_KEY",
+		"models":      []map[string]any{{"id": "inkling-2-mini"}},
 	}
 
 	// Create — the registry entry lands in the snapshot.
@@ -897,5 +897,80 @@ func TestFireForTestSoftDeletedAgentSkipsRun(t *testing.T) {
 	}
 	if len(runs) != 0 {
 		t.Fatalf("runs = %+v, want none", runs)
+	}
+}
+
+// TestAPIStopRun covers the stop endpoint: 404 for an unknown run, 409 for a
+// terminal run, and a 200 that marks a pending run cancelled.
+func TestAPIStopRun(t *testing.T) {
+	st := store.NewMemory()
+	ts := newAPIServer(t, st, "")
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// Seed an agent so the runs aren't treated as hidden (unknown agent).
+	if err := st.CreateAgent(ctx, &atc.Agent{ID: "a", Name: "A", Prompt: "p", Model: "m", Enabled: true, Source: atc.SourceAPI}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unknown run -> 404.
+	if status, body := doJSON(t, ts, http.MethodPost, "/v1/runs/nope/stop", nil); status != http.StatusNotFound {
+		t.Fatalf("unknown run status = %d, want 404", status)
+	} else {
+		var env struct {
+			Error struct {
+				Type string `json:"type"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(body, &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Error.Type != "run_not_found" {
+			t.Fatalf("error.type = %q, want run_not_found", env.Error.Type)
+		}
+	}
+
+	// Terminal run -> 409.
+	if err := st.InsertRun(ctx, &atc.Run{ID: "run-done", AgentID: "a", Trigger: "http", Status: atc.StatusOK, StartedAt: &now, DurationMs: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := doJSON(t, ts, http.MethodPost, "/v1/runs/run-done/stop", nil); status != http.StatusConflict {
+		t.Fatalf("terminal run status = %d, want 409 (%s)", status, body)
+	} else {
+		var env struct {
+			Error struct {
+				Type string `json:"type"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(body, &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Error.Type != "run_terminal" {
+			t.Fatalf("error.type = %q, want run_terminal", env.Error.Type)
+		}
+	}
+
+	// Pending run (queued, not yet picked up) -> 200, marked cancelled.
+	if err := st.InsertRun(ctx, &atc.Run{ID: "run-pending", AgentID: "a", Trigger: "http", Status: atc.StatusPending, StartedAt: &now}); err != nil {
+		t.Fatal(err)
+	}
+	status, body := doJSON(t, ts, http.MethodPost, "/v1/runs/run-pending/stop", nil)
+	if status != http.StatusOK {
+		t.Fatalf("pending run status = %d, want 200 (%s)", status, body)
+	}
+	var updated atc.Run
+	if err := json.Unmarshal(body, &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Status != atc.StatusCancelled {
+		t.Fatalf("status = %q, want %q", updated.Status, atc.StatusCancelled)
+	}
+	// The store agrees.
+	rec, err := st.GetRun(ctx, "run-pending")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != atc.StatusCancelled {
+		t.Fatalf("store status = %q, want %q", rec.Status, atc.StatusCancelled)
 	}
 }

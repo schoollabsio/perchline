@@ -19,29 +19,39 @@ func (s *Server) work() {
 	for job := range s.jobs {
 		s.queued.Add(-1)
 		s.running.Add(1)
-		ctx, cancel := context.WithCancel(context.Background())
-		r, _ := s.store.GetRun(ctx, job.RunID)
-		if r == nil {
-			cancel()
-			continue
-		}
-		a, err := s.store.GetAgent(ctx, job.AgentID)
-		if err != nil {
-			s.exec.finish(r, StatusError, "", err.Error(), "", 0, 0, 0)
-			cancel()
-			continue
-		}
-		if !a.Enabled {
-			s.exec.finish(r, StatusError, "", "agent disabled", a.Model, 0, 0, 0)
-			cancel()
-			continue
-		}
-		if s.launcher != nil {
-			_ = s.runInContainer(ctx, r, a)
-		} else {
-			s.exec.executeAgentRun(ctx, r, a)
-		}
-		cancel()
+		s.processJob(job)
 		s.running.Add(-1)
+	}
+}
+
+// processJob executes one queued job with a per-job cancellable context.
+// The cancel func is registered in the server so StopRun can stop an
+// in-flight run.
+func (s *Server) processJob(job Job) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer s.unregisterCancel(job.RunID)
+	s.registerCancel(job.RunID, cancel)
+	r, _ := s.store.GetRun(ctx, job.RunID)
+	if r == nil {
+		return
+	}
+	// The run may have been stopped while queued: skip it entirely.
+	if isTerminalStatus(r.Status) {
+		return
+	}
+	a, err := s.store.GetAgent(ctx, job.AgentID)
+	if err != nil {
+		s.exec.finish(r, StatusError, "", err.Error(), "", 0, 0, 0)
+		return
+	}
+	if !a.Enabled {
+		s.exec.finish(r, StatusError, "", "agent disabled", a.Model, 0, 0, 0)
+		return
+	}
+	if s.launcher != nil {
+		_ = s.runInContainer(ctx, r, a)
+	} else {
+		s.exec.executeAgentRun(ctx, r, a)
 	}
 }
