@@ -7,19 +7,20 @@ import (
 
 // Run is one execution of an agent.
 type Run struct {
-	ID         string     `json:"id"`
-	AgentID    string     `json:"agent_id"`
-	Trigger    string     `json:"trigger"`
-	Input      string     `json:"input,omitempty"`
-	Status     string     `json:"status"`
-	Output     string     `json:"output,omitempty"`
-	Error      string     `json:"error,omitempty"`
-	TokensIn   int        `json:"tokens_in"`
-	TokensOut  int        `json:"tokens_out"`
-	CostUSD    float64    `json:"cost_usd"`
-	StartedAt  *time.Time `json:"started_at,omitempty"`
-	EndedAt    *time.Time `json:"ended_at,omitempty"`
-	DurationMs int64      `json:"duration_ms,omitempty"`
+	ID          string     `json:"id"`
+	AgentID     string     `json:"agent_id"`
+	Trigger     string     `json:"trigger"`
+	Input       string     `json:"input,omitempty"`
+	Status      string     `json:"status"`
+	Output      string     `json:"output,omitempty"`
+	Error       string     `json:"error,omitempty"`
+	TokensIn    int        `json:"tokens_in"`
+	TokensOut   int        `json:"tokens_out"`
+	CostUSD     float64    `json:"cost_usd"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
+	DurationMs  int64      `json:"duration_ms,omitempty"`
+	ContainerID string     `json:"container_id,omitempty"`
 }
 
 // RunEvent is one recorded event in a run's event stream.
@@ -49,10 +50,11 @@ type ListOpts struct {
 
 // RunQuery filters ListRuns.
 type RunQuery struct {
-	AgentID string
-	Status  string // empty = any
-	Limit   int    // 0 = default (100)
-	Since   string // RFC3339 date or date-only, optional
+	AgentID        string
+	Status         string // empty = any
+	Limit          int    // 0 = default (100)
+	Since          string // RFC3339 date or date-only, optional
+	HasContainerID bool   // only runs with a container ID set
 }
 
 // Store persists agents, runs, events, and the shared custom-provider
@@ -75,9 +77,22 @@ type Store interface {
 	GetRun(ctx context.Context, id string) (*Run, error)
 	UpdateRun(ctx context.Context, r *Run) error
 	ListRuns(ctx context.Context, q RunQuery) ([]*Run, error)
+	// SetContainerID sets (or clears, with "") a run's container ID without
+	// touching any other column. It is a single-column write so it never
+	// clobbers a terminal finish record written from a concurrent goroutine.
+	SetContainerID(ctx context.Context, runID, id string) error
 
 	AppendEvent(ctx context.Context, e *RunEvent) error
 	ListEvents(ctx context.Context, runID string, afterSeq int) ([]*RunEvent, error)
+
+	// Secrets: global, keyed by env-var name. Values are never returned by
+	// any method — only ResolveSecret (the execution path) yields a value,
+	// and ListSecrets returns metadata only.
+	ListSecrets(ctx context.Context) ([]SecretMeta, error)
+	ResolveSecret(ctx context.Context, name string) (string, bool)
+	SeedSecret(ctx context.Context, name, value string) error
+	SetSecret(ctx context.Context, name, value string) error
+	DeleteSecret(ctx context.Context, name string) error
 }
 
 // GetAgentOrNotFound returns an agent or ErrAgentNotFound.

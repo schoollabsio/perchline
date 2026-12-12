@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,25 +18,49 @@ import (
 // fakeLauncher is a ContainerLauncher that emits a canned JSONL stream built
 // from the run spec. It lets the container dispatch path be exercised without
 // Docker. The finish record uses spec.Run.ID so UpdateRun lands on the real
-// run.
+// run. The fake always reports a fake container ID so the reaper path is
+// exercised without Docker.
 type fakeLauncher struct {
-	emit func(spec atc.RunSpec) string
+	emit  func(spec atc.RunSpec) string
+	mu    sync.Mutex
+	kills []string
 }
 
-func (f *fakeLauncher) Launch(_ context.Context, spec atc.RunSpec, _ atc.ContainerConfig) (io.Reader, func() error, error) {
-	return strings.NewReader(f.emit(spec)), func() error { return nil }, nil
+func (f *fakeLauncher) Launch(_ context.Context, spec atc.RunSpec, _ atc.ContainerConfig) (*atc.LaunchResult, error) {
+	return &atc.LaunchResult{
+		Stdout:      strings.NewReader(f.emit(spec)),
+		ContainerID: "fake-" + spec.Run.ID,
+		Close:       func() error { return nil },
+	}, nil
 }
 
-func newContainerAPIServer(t *testing.T, st atc.Store, la atc.ContainerLauncher) *httptest.Server {
+func (f *fakeLauncher) Kill(_ context.Context, containerID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.kills = append(f.kills, containerID)
+	return nil
+}
+
+func (f *fakeLauncher) killed() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.kills...)
+}
+
+func newContainerAPIServer(t *testing.T, st atc.Store, la atc.ContainerLauncher, reaperInterval ...time.Duration) *httptest.Server {
 	t.Helper()
-	srv, err := atc.New(atc.Options{
+	opts := atc.Options{
 		DataDir:   t.TempDir(),
 		MaxConc:   2,
 		Store:     st,
 		Execution: "container",
 		Image:     "test-image",
 		Launcher:  la,
-	})
+	}
+	if len(reaperInterval) > 0 {
+		opts.ReaperInterval = reaperInterval[0]
+	}
+	srv, err := atc.New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,5 +184,68 @@ func TestContainerNoFinishMarksError(t *testing.T) {
 done:
 	if run.Status != atc.StatusError {
 		t.Fatalf("status = %q, want error", run.Status)
+	}
+}
+
+// TestContainerReaperKillsTerminalRun: a container run that reaches a terminal
+// status leaves its container ID behind; the reaper should kill that container
+// and clear the stored ID.
+func TestContainerReaperKillsTerminalRun(t *testing.T) {
+	launcher := &fakeLauncher{emit: func(spec atc.RunSpec) string {
+		return fmt.Sprintf(`{"kind":"finish","run":{"id":%q,"agent_id":%q,"trigger":"http","status":"ok","output":"done"}}`, spec.Run.ID, spec.Run.AgentID)
+	}}
+	st := store.NewMemory()
+	ts := newContainerAPIServer(t, st, launcher, 25*time.Millisecond)
+
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents", containerAgent()); status != http.StatusCreated {
+		t.Fatalf("create agent status = %d, want 201", status)
+	}
+	_, body := doJSON(t, ts, http.MethodPost, "/v1/agents/smoke/invoke", map[string]any{"input": "hello"})
+	var inv struct {
+		RunID string `json:"run_id"`
+	}
+	if err := json.Unmarshal(body, &inv); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for the run to finish (terminal) and have its container ID recorded.
+	var run atc.Run
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID, nil)
+		if err := json.Unmarshal(body, &run); err != nil {
+			t.Fatal(err)
+		}
+		if run.Status == atc.StatusOK && run.ContainerID != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run %s never reached ok with a container id: %+v", inv.RunID, run)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// The reaper should kill the container and clear the stored ID.
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		_, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID, nil)
+		run = atc.Run{}
+		if err := json.Unmarshal(body, &run); err != nil {
+			t.Fatal(err)
+		}
+		if run.ContainerID == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reaper did not clear container id: %+v", run)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	kills := launcher.killed()
+	if len(kills) == 0 {
+		t.Fatal("reaper did not kill the container")
+	}
+	if kills[0] != "fake-"+inv.RunID {
+		t.Fatalf("killed = %v, want fake-%s", kills, inv.RunID)
 	}
 }

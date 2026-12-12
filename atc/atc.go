@@ -33,7 +33,11 @@ type Options struct {
 	Network      string            // container network mode (--network)
 	DockerBinary string            // docker binary path (default "docker")
 	Launcher     ContainerLauncher // injectable for tests
-	Dev          bool              // serve the component library at /components (dev mode)
+	// ReaperInterval is how often the container reaper scans for runs whose
+	// status is terminal but whose container is still running (default
+	// defaultReaperInterval; a negative value disables the reaper).
+	ReaperInterval time.Duration
+	Dev            bool // serve the component library at /components (dev mode)
 }
 
 // Server is the ATC control tower: store + executor + job queue + scheduler.
@@ -45,19 +49,21 @@ type Server struct {
 	denoBinary string
 	configPath string
 
-	jobs      chan Job
-	maxConc   int
-	sched     *scheduler
-	hub       *eventHub
-	logCloser io.Closer
-	launcher  ContainerLauncher
-	wg        sync.WaitGroup
-	syncMu    sync.Mutex
-	running   atomic.Int64
-	queued    atomic.Int64
-	cancels   map[string]context.CancelFunc
-	cancelsMu sync.Mutex
-	baseURL   string // the ATC server URL the delegate extension reaches
+	jobs         chan Job
+	maxConc      int
+	sched        *scheduler
+	hub          *eventHub
+	logCloser    io.Closer
+	launcher     ContainerLauncher
+	wg           sync.WaitGroup
+	syncMu       sync.Mutex
+	running      atomic.Int64
+	queued       atomic.Int64
+	cancels      map[string]context.CancelFunc
+	cancelsMu    sync.Mutex
+	reaperCtx    context.Context
+	reaperCancel context.CancelFunc
+	baseURL      string // the ATC server URL the delegate extension reaches
 }
 
 // Job is one unit of work enqueued for a worker.
@@ -140,6 +146,11 @@ func New(opts Options) (*Server, error) {
 	if opts.DenoBinary == "" {
 		opts.DenoBinary = "deno"
 	}
+	if opts.ReaperInterval < 0 {
+		opts.ReaperInterval = 0 // explicitly disabled
+	} else if opts.ReaperInterval == 0 {
+		opts.ReaperInterval = defaultReaperInterval
+	}
 	if err := os.MkdirAll(opts.DataDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -197,6 +208,10 @@ func (s *Server) Start(ctx context.Context) error {
 	s.startWorkers()
 	s.sched.start()
 	s.rearmSchedules(ctx)
+	if s.launcher != nil && s.opts.ReaperInterval > 0 {
+		s.reaperCtx, s.reaperCancel = context.WithCancel(context.Background())
+		go s.reaperLoop(s.reaperCtx)
+	}
 	if logf != nil {
 		logf("atc: started %d workers (datadir=%s)", s.maxConc, s.opts.DataDir)
 	}
@@ -206,6 +221,10 @@ func (s *Server) Start(ctx context.Context) error {
 // Stop drains the queue and waits for in-flight jobs, then stops the
 // scheduler and closes the store.
 func (s *Server) Stop() error {
+	if s.reaperCancel != nil {
+		s.reaperCancel()
+		s.reaperCancel = nil
+	}
 	s.sched.stop()
 	close(s.jobs)
 	s.wg.Wait()

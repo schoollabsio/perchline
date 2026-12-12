@@ -109,10 +109,14 @@ maps them onto ATC's `RunEvent` taxonomy:
 | pi event (wire)          | ATC RunEvent.type |
 |--------------------------|-------------------|
 | `message_update` (text)  | `text`            |
-| `message_update` (tool)  | `tool_call`       |
+| `message_update` (toolcall_end) | `tool_call` |
 | `tool_execution_end`     | `tool_result`     |
 | `agent_settled`          | `complete`        |
 | retry with `success:false` | `error`         |
+
+
+`tool_call` events carry the complete call (`{"toolCall":{"id","name","arguments"}}`) as
+`data`, emitted once at `toolcall_end` — not the first partial `toolcall_delta`.
 
 Terminal signal is `agent_settled` (the agent will not continue through
 retry/compaction). `settle` runs exactly once.
@@ -128,8 +132,9 @@ The control plane and the execution plane are separated by a transport contract:
 - **stdout:** a JSONL stream of `StreamRecord`s (`kind: "event"` | `"finish"`).
 - **stderr:** not part of the JSONL stream — `dockerLauncher` drains it line-by-line (prefixed with the run ID) to the serve log, so failures are diagnosable in the serve log instead of opaque "sidecar exited" errors.
 
-Provider keys are passed to the container as environment variables by ATC; nothing
-else from the host leaks in (least privilege).
+Provider keys are passed to the container as environment variables by ATC, resolved from
+the shared secret store (the environment-seeded value, or a manual override — see §9);
+nothing else from the host leaks in (least privilege).
 
 ```mermaid
 flowchart TB
@@ -142,7 +147,7 @@ flowchart TB
         HF["hardened: --cap-drop=ALL --read-only --tmpfs /atc,/tmp --security-opt=no-new-privileges --network=bridge"]
         LE["leastPrivilegeEnv: provider key + declared env only"]
     end
-    subgraph container["docker run --rm -i atc-base:latest (ephemeral)"]
+    subgraph container["docker create → docker start (ephemeral)"]
         EP["ENTRYPOINT /usr/local/bin/sandbox"]
         RS["atc.RunStream"]
         DR["atc.executor.drive  (reused)"]
@@ -170,6 +175,15 @@ ties the container lifetime to the per-job context) or when the run is stopped
 via `POST /v1/runs/{id}/stop` (same context cancel → `docker kill`). If the container exits without
 a `finish` record, the run is marked `timeout` (or `cancelled` if the stop context cancelled first).
 
+The launch lands as two `docker` calls: `docker create` (prints the container ID,
+`--rm` kept so nothing is left behind) followed by `docker start -a -i <id>`
+(attaches stdout/stderr/stdin). The container ID is stored on the run
+(`runs.container_id`) right after launch so ATC can kill the container even after
+the host process has been killed — the reaper (`atc/reaper.go`, started in
+`Start()` when in container mode) scans every `ReaperInterval` (default 3s)
+for runs carrying a container ID whose status is already terminal, kills the
+container, and clears the stored ID. `Stop()` cancels the reaper's context.
+
 > **Gotcha (easy to regress):** `dockerRunArgs` must emit each flag and its value
 > as **separate** slice entries (`"--tmpfs", "/atc:mode=1777"`, `"-e", "K=V"`).
 > Joining them into one space-containing string makes `exec` pass a single argv
@@ -182,7 +196,7 @@ Custom providers live in a **shared registry** (`custom_providers` in SQLite, to
 
 - `<agent-dir>/.pi/agent/models.json` — rendered from the agent's referenced entry (`base_url`/`api`/`auth_header`/`api_key_env`/`models` → camelCase `baseUrl`/`api`/`authHeader`/`apiKey`/`models`), with `apiKey` written as a `$ENV_VAR` reference, never the literal value.
 - `PI_CODING_AGENT_DIR=<agent-dir>/.pi/agent` is set on every spawn (both in-process and container mode) so pi reads **that** `models.json` instead of the shared `~/.pi/agent` one. Session dir stays `<agent-dir>/.pi`.
-- The key named by `api_key_env` flows to the runner as its own environment variable (`leastPrivilegeEnv`, plus `CustomProviderEnv` in in-process mode) — the value lives in ATC's process environment, never in the config, the API, or the file.
+- The key named by `api_key_env` flows to the runner as its own environment variable (`leastPrivilegeEnv` in container mode, `CustomProviderEnv` in in-process mode), resolved from the shared secret store (`atc/secrets.go`, `store/secrets.go`) — never from the config, the API, or a file.
 - `resolveProviderForAgent` decides the provider to pass to pi: an explicit `provider` wins, otherwise the first path segment of the `model` (e.g. `acme/x` → `acme`), otherwise the whole string. `providersForAgent` builds a snapshot containing exactly the referenced entry so the launcher only reads the entry that applies.
 - The registry is seeded from the YAML init source when the store is empty, migrated once at store open (agents carrying inline `providers:` blocks are migrated into `custom_providers`, then the column is dropped), and re-synced into the YAML snapshot on every API mutation. Deleting a referenced provider is refused (`409 provider_in_use`).
 - Validation of custom providers (unknown provider, missing `base_url`/`api`/`api_key_env`, bad scheme, unknown `api`, empty/invalid `models`, model not in `models`) is a soft check — `atc validate` reports problems and `POST/PUT` return 400 rather than storing an unlaunchable agent. Built-in providers are not validated.
@@ -352,13 +366,15 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | Execution: drive pi        | `atc/executor.go`                                   |
 | pi sidecar wrapper + rpc   | `piadapter/{adapter,lifecycle,protocol}.go`         |
 | Container launch + contract| `atc/container.go`, `atc/sandbox.go`                |
+| Container ID tracking + reaper | `atc/reaper.go`, `atc/container.go`, `store/sqlite.go` |
 | Container entrypoint       | `cmd/sandbox/main.go` (`atc.RunStream`)             |
 | Worker pool                | `atc/worker.go`                                     |
 | Scheduler                  | `atc/scheduler.go`                                  |
 | SSE hub                    | `atc/hub.go`                                        |
 | YAML config model          | `atc/config.go`, `atc/agent.go`                     |
 | Custom providers (registry)| `atc/custom_provider.go`, `atc/snapshot.go`        |
-| Persistence                | `store/{sqlite,memory}.go`, `store/schema.sql`      |
+| Secrets                    | `atc/secrets.go`, `atc/secrets_http.go`, `store/secrets.go` |
+| Persistence                | `store/{sqlite,memory}.go`, `store/{secrets}.go`, `store/schema.sql` |
 | Deno extension (embedded)  | `tools/deno_run.ts`, `tools/delegate.ts`, `atc/extension_embed.go` |
 | Container image            | `Dockerfile` (`atc-base:latest`)                    |
 | YAML snapshot (store)      | `<data-dir>/agents.yaml` (generated)               |
@@ -374,3 +390,23 @@ kills pi, the container path calls `docker kill`, and the run is marked
   pi repo `docs/rpc.md`).
 - **Spec** — the project specification transcript (see session history).
 - **Isolation design** — `Dockerfile` + `atc/container.go` hardened flags.
+
+---
+
+## 9. Secrets management (env-seeded, store-managed)
+
+ATC manages a small set of environment secrets **globally by name** — the key
+env vars of every shared provider, the `Permissions.Env` vars of every agent, the
+built-in key env var for agents on built-ins, plus the four standard built-in
+keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
+`OPENROUTER_API_KEY`). The environment is read **once at boot** (`SeedSecrets`):
+names with no stored row are seeded, names with a stored row are left alone —
+stored values always win. Agents receive a secret only when they declare it
+(provider key + `Permissions.Env`); nothing else leaks in (least privilege,
+§3).
+
+- **Storage (SQLite).** `secrets` table — `name TEXT PRIMARY KEY` (unique), `env_cipher`, `manual_cipher`, `updated_at`. Values are AES-256-GCM ciphertext (base64); the key lives in a sibling file `<atc.db>.key` (created 0600 on first run). Anyone with both files can read the secrets — this is protection against accidental exposure, not an isolation boundary. The in-memory store (CLI / tests) holds plaintext in a map.
+- **Resolution.** One helper reads a secret by name: the store when present (in-process executor and the container-launcher env builder), the process environment otherwise (the in-container runner, which receives secrets via `docker -e`). The manual value overrides the environment; DELETE clears the manual value, falling back to the seeded env value (or to unset).
+- **One-way API.** `GET /v1/secrets` returns metadata only (`SecretMeta`: name, has_env, has_manual, updated_at) — never a value. `PUT /v1/secrets/{name}` sets the manual override; `DELETE /v1/secrets/{name}` clears it. The YAML snapshot and the API never carry secret values.
+- **UI.** The Secrets tab (`/secrets`) lists every managed secret with its state (from env / manual override / not set) and which agents declare it — editing is one-click; values are never displayed or echoed.
+

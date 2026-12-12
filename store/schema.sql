@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS runs (
     cost_usd     REAL NOT NULL DEFAULT 0.0,
     started_at   TEXT,
     ended_at     TEXT,
-    duration_ms  INTEGER
+    duration_ms  INTEGER,
+    container_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_runs_agent_time ON runs(agent_id, started_at DESC);
@@ -62,3 +63,13 @@ CREATE TABLE IF NOT EXISTS run_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_run ON run_events(run_id, seq);
+
+-- Shared secrets, global by env-var name. Both value columns are AES-256-GCM
+-- ciphertext (base64), never plaintext — values are never returned by any
+-- route; the only read is the execution path's ResolveSecret.
+CREATE TABLE IF NOT EXISTS secrets (
+    name          TEXT PRIMARY KEY,
+    env_cipher    TEXT NOT NULL DEFAULT '',
+    manual_cipher TEXT NOT NULL DEFAULT '',
+    updated_at    TEXT NOT NULL DEFAULT ''
+);

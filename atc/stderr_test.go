@@ -36,6 +36,10 @@ func TestDrainStderr(t *testing.T) {
 func TestDockerLauncherLogsContainerStderr(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "fake-docker")
 	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"create\" ]; then\n" +
+		"  echo fake-container-42\n" +
+		"  exit 0\n" +
+		"fi\n" +
 		"cat >/dev/null\n" +
 		"echo '{\"kind\":\"finish\",\"run\":{\"id\":\"run-42\",\"agent_id\":\"agent\",\"trigger\":\"http\",\"status\":\"ok\"}}'\n" +
 		"echo 'the real pi error' >&2\n" +
@@ -50,9 +54,13 @@ func TestDockerLauncherLogsContainerStderr(t *testing.T) {
 	t.Cleanup(func() { logfErr = orig })
 
 	la := newDockerLauncher(bin)
-	stdout, closeFn, err := la.Launch(context.Background(), RunSpec{Run: &Run{ID: "run-42"}}, ContainerConfig{Image: "whatever"})
+	res, err := la.Launch(context.Background(), RunSpec{Run: &Run{ID: "run-42"}}, ContainerConfig{Image: "whatever"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	stdout, closeFn := res.Stdout, res.Close
+	if res.ContainerID != "fake-container-42" {
+		t.Fatalf("container id = %q, want fake-container-42", res.ContainerID)
 	}
 	// Read the stream to EOF so the process is reaped and the drain goroutine
 	// sees the stderr EOF.

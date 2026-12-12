@@ -16,9 +16,12 @@ import (
 //go:embed schema.sql
 var schemaFS embed.FS
 
-// SQLite is an atc.Store backed by a single SQLite file (WAL mode).
+// SQLite is an atc.Store backed by a single SQLite file (WAL mode). Secret
+// values are AES-256-GCM ciphertext at rest; the key lives in a sibling
+// file (<path>.key) created with 0600 permissions on first run.
 type SQLite struct {
-	db *sql.DB
+	db  *sql.DB
+	key []byte
 }
 
 // OpenSQLite opens (creating if needed) the SQLite store at path and runs
@@ -26,6 +29,11 @@ type SQLite struct {
 func OpenSQLite(path string) (*SQLite, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
+		return nil, err
+	}
+	key, err := loadOrCreateSecretKey(path + ".key")
+	if err != nil {
+		db.Close()
 		return nil, err
 	}
 	// modernc.org/sqlite pragma wiring via DSN query params.
@@ -61,13 +69,17 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "runs", "container_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// Migrate legacy databases: the agents table once carried providers inline.
 	// Move each entry into the shared registry and drop the column.
 	if err := migrateInlineProviders(db); err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &SQLite{db: db}, nil
+	return &SQLite{db: db, key: key}, nil
 }
 
 // DB exposes the underlying handle (for tests).
@@ -329,13 +341,21 @@ func (s *SQLite) InsertRun(ctx context.Context, r *atc.Run) error {
 }
 
 func (s *SQLite) upsertRun(ctx context.Context, r *atc.Run, replace bool) error {
-	query := "INSERT INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+	query := "INSERT INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms,container_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 	if replace {
-		query = "INSERT OR REPLACE INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+		// An empty incoming container_id preserves the stored one — the finish
+		// record written by the streaming goroutine carries no container ID
+		// (the sandbox never knows it), but must not wipe the one the launcher
+		// recorded. SetContainerID clears/sets explicitly for the reaper.
+		query = "INSERT OR REPLACE INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms,container_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(NULLIF(?,''), (SELECT container_id FROM runs WHERE id=?)))"
 	}
-	_, err := s.db.ExecContext(ctx, query, r.ID, r.AgentID, r.Trigger, r.Input,
+	args := []any{r.ID, r.AgentID, r.Trigger, r.Input,
 		r.Status, r.Output, r.Error, r.TokensIn, r.TokensOut, r.CostUSD,
-		ptrTime(r.StartedAt), ptrTime(r.EndedAt), r.DurationMs)
+		ptrTime(r.StartedAt), ptrTime(r.EndedAt), r.DurationMs, r.ContainerID}
+	if replace {
+		args = append(args, r.ID)
+	}
+	_, err := s.db.ExecContext(ctx, query, args...)
 	return err
 }
 
@@ -351,6 +371,11 @@ func (s *SQLite) GetRun(ctx context.Context, id string) (*atc.Run, error) {
 	return r, nil
 }
 
+func (s *SQLite) SetContainerID(ctx context.Context, runID, id string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE runs SET container_id=? WHERE id=?", id, runID)
+	return err
+}
+
 func (s *SQLite) UpdateRun(ctx context.Context, r *atc.Run) error {
 	return s.upsertRun(ctx, r, true)
 }
@@ -363,6 +388,9 @@ func (s *SQLite) ListRuns(ctx context.Context, q atc.RunQuery) ([]*atc.Run, erro
 	if q.AgentID != "" {
 		where = append(where, "agent_id=?")
 		args = append(args, q.AgentID)
+	}
+	if q.HasContainerID {
+		where = append(where, "container_id != ''")
 	}
 	if q.Status != "" {
 		where = append(where, "status=?")
@@ -400,12 +428,13 @@ func scanRun(r rowScanner) (*atc.Run, error) {
 	var (
 		n, agentID, trigger, status, output, errStr sql.NullString
 		input                                       string
+		containerID                                 string
 		tin, tout                                   int
 		cost                                        float64
 		dur                                         sql.NullInt64
 		started, ended                              sql.NullString
 	)
-	err := r.Scan(&n, &agentID, &trigger, &input, &status, &output, &errStr, &tin, &tout, &cost, &started, &ended, &dur)
+	err := r.Scan(&n, &agentID, &trigger, &input, &status, &output, &errStr, &tin, &tout, &cost, &started, &ended, &dur, &containerID)
 	if err != nil {
 		return nil, err
 	}
@@ -413,7 +442,7 @@ func scanRun(r rowScanner) (*atc.Run, error) {
 		ID: n.String, AgentID: agentID.String, Trigger: trigger.String, Input: input,
 		Status: status.String, Output: output.String, Error: errStr.String,
 		TokensIn: tin, TokensOut: tout, CostUSD: cost, DurationMs: int64(dur.Int64),
-		StartedAt: nullTime(started), EndedAt: nullTime(ended),
+		StartedAt: nullTime(started), EndedAt: nullTime(ended), ContainerID: containerID,
 	}, nil
 }
 

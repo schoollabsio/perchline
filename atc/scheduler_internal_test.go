@@ -80,7 +80,7 @@ func (s *lifecycleStoreStub) UpdateProvider(ctx context.Context, name string, p 
 	return nil
 }
 func (s *lifecycleStoreStub) DeleteProvider(ctx context.Context, name string) error { return nil }
-func (s *lifecycleStoreStub) InsertRun(ctx context.Context, r *Run) error { return nil }
+func (s *lifecycleStoreStub) InsertRun(ctx context.Context, r *Run) error           { return nil }
 func (s *lifecycleStoreStub) GetRun(ctx context.Context, id string) (*Run, error) {
 	return nil, nil
 }
@@ -88,10 +88,23 @@ func (s *lifecycleStoreStub) UpdateRun(ctx context.Context, r *Run) error { retu
 func (s *lifecycleStoreStub) ListRuns(ctx context.Context, q RunQuery) ([]*Run, error) {
 	return nil, nil
 }
+func (s *lifecycleStoreStub) SetContainerID(ctx context.Context, runID, id string) error {
+	return nil
+}
 func (s *lifecycleStoreStub) AppendEvent(ctx context.Context, e *RunEvent) error { return nil }
 func (s *lifecycleStoreStub) ListEvents(ctx context.Context, runID string, afterSeq int) ([]*RunEvent, error) {
 	return nil, nil
 }
+
+func (s *lifecycleStoreStub) ListSecrets(ctx context.Context) ([]SecretMeta, error) {
+	return nil, nil
+}
+func (s *lifecycleStoreStub) ResolveSecret(ctx context.Context, name string) (string, bool) {
+	return "", false
+}
+func (s *lifecycleStoreStub) SeedSecret(ctx context.Context, name, value string) error { return nil }
+func (s *lifecycleStoreStub) SetSecret(ctx context.Context, name, value string) error  { return nil }
+func (s *lifecycleStoreStub) DeleteSecret(ctx context.Context, name string) error      { return nil }
 
 // TestIntervalTickerLifecycle registers an interval agent on a real scheduler
 // (with a short interval) and verifies the ticker goroutine starts, fires,

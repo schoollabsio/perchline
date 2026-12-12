@@ -1,11 +1,13 @@
 package atc_test
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/schoollabsio/atc/atc"
+	"github.com/schoollabsio/atc/store"
 )
 
 // radianceRegistry returns the shared registry carrying one radiance entry
@@ -133,28 +135,65 @@ func TestProviderProblems(t *testing.T) {
 }
 
 // TestCustomProviderEnv verifies the api key flows to pi via env (never into a
-// file), and that a missing key simply omits the entry.
+// file), and that a missing key simply omits the entry. Resolution goes
+// through the shared secret store: environment-seeded values, manual
+// overrides, and delete-clearing-manual all behave as specified.
 func TestCustomProviderEnv(t *testing.T) {
-	t.Setenv("RADIANCE_API_KEY", "super-secret-value-never-written")
-	env := atc.CustomProviderEnv(radianceRegistry(), "radiance")
+	ctx := context.Background()
+	st := store.NewMemory()
+
+	if err := st.SeedSecret(ctx, "RADIANCE_API_KEY", "env-value-never-written"); err != nil {
+		t.Fatal(err)
+	}
+	env := atc.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
 	var found bool
 	for _, e := range env {
-		if e == "RADIANCE_API_KEY=super-secret-value-never-written" {
+		if e == "RADIANCE_API_KEY=env-value-never-written" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("env = %v, want RADIANCE_API_KEY=<value>", env)
+		t.Fatalf("env = %v, want RADIANCE_API_KEY=<env value>", env)
+	}
+
+	// Manual override wins.
+	if err := st.SetSecret(ctx, "RADIANCE_API_KEY", "manual-value-override"); err != nil {
+		t.Fatal(err)
+	}
+	env = atc.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	found = false
+	for _, e := range env {
+		if e == "RADIANCE_API_KEY=manual-value-override" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("env = %v, want RADIANCE_API_KEY=<manual override>", env)
+	}
+
+	// Delete the override -> fall back to the environment-seeded value.
+	if err := st.DeleteSecret(ctx, "RADIANCE_API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	env = atc.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	found = false
+	for _, e := range env {
+		if e == "RADIANCE_API_KEY=env-value-never-written" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("env = %v, want RADIANCE_API_KEY=<env value after delete>", env)
 	}
 
 	// Missing env var -> omit, never leak an empty value.
-	t.Setenv("RADIANCE_API_KEY", "")
-	if env := atc.CustomProviderEnv(radianceRegistry(), "radiance"); len(env) != 0 {
+	st2 := store.NewMemory()
+	if env := atc.CustomProviderEnv(ctx, st2, radianceRegistry(), "radiance"); len(env) != 0 {
 		t.Fatalf("env = %v, want empty", env)
 	}
 
 	// Unknown provider -> no env at all.
-	if env := atc.CustomProviderEnv(radianceRegistry(), "nonexistent"); len(env) != 0 {
+	if env := atc.CustomProviderEnv(ctx, st, radianceRegistry(), "nonexistent"); len(env) != 0 {
 		t.Fatalf("env = %v, want empty", env)
 	}
 }

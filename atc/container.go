@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -76,19 +75,48 @@ func dockerRunArgs(spec RunSpec, cfg ContainerConfig) []string {
 	return args
 }
 
-// ContainerLauncher executes one run in a container and returns its stdout
-// (the JSONL event stream) plus a closer that stops and reaps the container.
-// Container stderr is logged line-by-line (prefixed with the run ID) so
-// failures are diagnosable in the serve log; it is intentionally not part of
-// the JSONL stream, which stays a machine-readable event log.
-// It is an interface so tests can inject a fake without Docker.
+// LaunchResult is what a launcher hands back from Launch. Stdout is the
+// JSONL event stream; ContainerID is the running container's ID ("" for fake
+// launchers) so the server can persist it on the run and reap the container
+// later; Close stops and reaps the container (idempotent). Container stderr
+// is logged line-by-line (prefixed with the run ID) so failures are
+// diagnosable in the serve log; it is intentionally not part of the JSONL
+// stream, which stays a machine-readable event log.
+type LaunchResult struct {
+	Stdout      io.Reader
+	ContainerID string
+	Close       func() error
+}
+
+// ContainerLauncher executes one run in a container and returns its stream,
+// container ID. It is an interface so tests can inject a fake without Docker.
 type ContainerLauncher interface {
-	Launch(ctx context.Context, spec RunSpec, cfg ContainerConfig) (stdout io.Reader, close func() error, err error)
+	Launch(ctx context.Context, spec RunSpec, cfg ContainerConfig) (*LaunchResult, error)
+	// Kill removes a container by ID (idempotent, best-effort).
+	Kill(ctx context.Context, containerID string) error
+}
+
+// dockerCreateArgs derives the `docker create` argument list from the same
+// flags `docker run` would use. `docker create` takes the same flags; only
+// the leading "run" verb is rewritten to "create". `-i` must stay: the
+// container's stdin behavior is set at create time, so dropping it leaves
+// stdin closed and the sandbox reads EOF immediately (it fails with
+// "decode run spec: EOF" instead of consuming the spec).
+func dockerCreateArgs(spec RunSpec, cfg ContainerConfig) []string {
+	args := dockerRunArgs(spec, cfg)
+	out := []string{"create"}
+	for _, a := range args[1:] { // skip the leading "run"
+		out = append(out, a)
+	}
+	return out
 }
 
 // dockerLauncher is the production ContainerLauncher: it shells out to the
-// docker binary. exec.CommandContext ties the container's lifetime to ctx, so
-// a cancelled (timed-out) ctx reaps the container.
+// docker binary. It creates the container with `docker create` (so the ID is
+// captured) and starts it with `docker start -a -i`, then kills the container
+// on Close. exec.CommandContext ties the start process's lifetime to ctx, so
+// a cancelled (timed-out) ctx also tears down the CLI — the container itself
+// is removed by Close.
 type dockerLauncher struct {
 	binary string
 }
@@ -116,36 +144,75 @@ func drainStderr(r io.Reader, runID string, log func(format string, args ...any)
 	}
 }
 
-func (d *dockerLauncher) Launch(ctx context.Context, spec RunSpec, cfg ContainerConfig) (io.Reader, func() error, error) {
+func (d *dockerLauncher) Launch(ctx context.Context, spec RunSpec, cfg ContainerConfig) (*LaunchResult, error) {
+	// 1. Create — capture the container ID from stdout ("<id>\n").
+	createCmd := exec.CommandContext(ctx, d.binary, dockerCreateArgs(spec, cfg)...)
+	var createStderr bytes.Buffer
+	createCmd.Stderr = &createStderr
+	out, err := createCmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(createStderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, fmt.Errorf("docker create: %s", msg)
+	}
+	containerID := strings.TrimSpace(string(out))
+	if containerID == "" {
+		return nil, fmt.Errorf("docker create returned no container id")
+	}
 
-	cmd := exec.CommandContext(ctx, d.binary, dockerRunArgs(spec, cfg)...)
+	// 2. Start — attach stdin (the RunSpec JSON, same as the old `docker run -i`),
+	// stdout (the JSONL stream) and stderr (logged).
+	startCmd := exec.CommandContext(ctx, d.binary, "start", "-a", "-i", containerID)
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(spec); err != nil {
-		return nil, nil, fmt.Errorf("encode run spec: %w", err)
+		_ = exec.Command(d.binary, "rm", "-f", containerID).Run()
+		return nil, fmt.Errorf("encode run spec: %w", err)
 	}
+	startCmd.Stdin = &buf
 
-	cmd.Stdin = &buf
-
-	stdout, err := cmd.StdoutPipe()
+	stdout, err := startCmd.StdoutPipe()
 	if err != nil {
-		return nil, nil, err
+		_ = exec.Command(d.binary, "rm", "-f", containerID).Run()
+		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
+	stderr, err := startCmd.StderrPipe()
 	if err != nil {
 		_ = stdout.Close()
-		return nil, nil, err
+		_ = exec.Command(d.binary, "rm", "-f", containerID).Run()
+		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	if err := startCmd.Start(); err != nil {
 		_ = stdout.Close()
 		_ = stderr.Close()
-		return nil, nil, fmt.Errorf("start %s: %w", d.binary, err)
+		_ = exec.Command(d.binary, "rm", "-f", containerID).Run()
+		return nil, fmt.Errorf("start %s: %w", d.binary, err)
 	}
 	go drainStderr(stderr, spec.Run.ID, logfErr)
-	return stdout, func() error {
-		_ = cmd.Process.Kill()
-		return cmd.Wait()
+	return &LaunchResult{
+		Stdout:      stdout,
+		ContainerID: containerID,
+		Close: func() error {
+			// rm -f is idempotent; --rm would normally do this, but the
+			// container is stopped by ctx cancel separately, so remove it
+			// explicitly here too.
+			_ = exec.Command(d.binary, "rm", "-f", containerID).Run()
+			return startCmd.Wait()
+		},
 	}, nil
+}
+
+// Kill removes a container by ID. It is best-effort: an already-removed or
+// never-existing container is a no-op error and the caller ignores it.
+func (d *dockerLauncher) Kill(ctx context.Context, containerID string) error {
+	if containerID == "" {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, d.binary, "rm", "-f", containerID)
+	_ = cmd.Run()
+	return nil
 }
 
 // consumeResult carries the outcome of consuming a container's event stream.
@@ -203,7 +270,7 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Agent) error {
 		DataDir:    "/atc",
 		PiBinary:   s.opts.PiBinary,
 		DenoBinary: s.opts.DenoBinary,
-		ExtraEnv:   leastPrivilegeEnv(a, registry),
+		ExtraEnv:   leastPrivilegeEnv(ctx, s.store, a, registry),
 	}
 	cfg.ExtraEnv = append(cfg.ExtraEnv, s.delegateEnv(a)...)
 	if len(a.DelegateTargets) > 0 {
@@ -219,12 +286,21 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Agent) error {
 		}
 	}
 
-	out, close, err := s.launcher.Launch(runCtx, spec, cfg)
+	res, err := s.launcher.Launch(runCtx, spec, cfg)
 	if err != nil {
 		s.ensureTerminal(r, StatusError, "launch container: "+err.Error())
 		return err
 	}
-	defer func() { _ = close() }()
+	if res.ContainerID != "" {
+		// Persist the container ID on the run so the reaper can find (and
+		// kill) the container even if we die before the stream ends.
+		r.ContainerID = res.ContainerID
+		if err := s.store.SetContainerID(context.Background(), r.ID, res.ContainerID); err != nil {
+			logfErr("run %s (container): persist container id: %v", r.ID, err)
+		}
+	}
+	out := res.Stdout
+	defer func() { _ = res.Close() }()
 
 	resultCh := make(chan consumeResult, 1)
 	go func() {
@@ -294,21 +370,22 @@ func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
 }
 
 // leastPrivilegeEnv returns the ["KEY=value"] entries the container needs:
-// the API key for the agent's declared provider (from ATC's own environment)
-// plus any env vars the agent declares in Permissions.Env (also resolved from
-// ATC's own environment, default-deny). Nothing else leaks in.
-func leastPrivilegeEnv(a *Agent, registry map[string]CustomProvider) []string {
+// the API key for the agent's declared provider (resolved from the shared
+// secret store — the environment-seeded value or a manual override) plus any
+// env vars the agent declares in Permissions.Env (same source, default-deny).
+// Nothing else leaks in.
+func leastPrivilegeEnv(ctx context.Context, store Store, a *Agent, registry map[string]CustomProvider) []string {
 	var env []string
 	if name, ok := providerEnv(a); ok {
-		if key := os.Getenv(name); key != "" {
-			env = append(env, name+"="+key)
+		if v, ok := store.ResolveSecret(ctx, name); ok && v != "" {
+			env = append(env, name+"="+v)
 		}
 	}
-	// Custom-provider api keys (from ATC's own environment). These carry no
+	// Custom-provider api keys (resolved from the shared store). These carry no
 	// other secrets; models.json references them as "$<NAME>".
-	env = append(env, CustomProviderEnv(registry, resolveCustomProvider(a))...)
+	env = append(env, CustomProviderEnv(ctx, store, registry, resolveCustomProvider(a))...)
 	for _, name := range a.Permissions.Env {
-		if v := os.Getenv(name); v != "" {
+		if v, ok := store.ResolveSecret(ctx, name); ok && v != "" {
 			env = append(env, name+"="+v)
 		}
 	}

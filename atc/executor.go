@@ -102,7 +102,7 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run, providers map[st
 		return
 	}
 
-	client, cmd, err := e.spawnPi(a, providers)
+	client, cmd, err := e.spawnPi(ctx, a, providers)
 	if err != nil {
 		settle(StatusError, "", fmt.Sprintf("spawn pi: %v", err), 0, 0, 0)
 		e.logError("spawn %s: %v", a.ID, err)
@@ -149,7 +149,6 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run, providers map[st
 		usageOut      int
 		providerError bool
 		settled       bool
-		inToolCall    bool
 		usageCost     float64
 	)
 
@@ -165,9 +164,10 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run, providers map[st
 					} `json:"cost"`
 				} `json:"usage"`
 				Assistant struct {
-					Type    string `json:"type"`
-					Delta   string `json:"delta"`
-					Content string `json:"content"`
+					Type     string          `json:"type"`
+					Delta    string          `json:"delta"`
+					Content  string          `json:"content"`
+					ToolCall json.RawMessage `json:"toolCall"`
 				} `json:"assistantMessageEvent"`
 			}
 			_ = json.Unmarshal(ev.Raw, &mu)
@@ -181,13 +181,13 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run, providers map[st
 				emit(&RunEvent{RunID: r.ID, Type: EventText, Data: string(ev.Raw)})
 			case "text_end":
 				textOut.WriteString(mu.Assistant.Content)
-			case "toolcall_delta":
-				if !inToolCall {
-					inToolCall = true
-					emit(&RunEvent{RunID: r.ID, Type: EventToolCall, Data: string(ev.Raw)})
-				}
 			case "toolcall_end":
-				inToolCall = false
+				if len(mu.Assistant.ToolCall) > 0 {
+					data, err := json.Marshal(map[string]any{"toolCall": json.RawMessage(mu.Assistant.ToolCall)})
+					if err == nil {
+						emit(&RunEvent{RunID: r.ID, Type: EventToolCall, Data: string(data)})
+					}
+				}
 			}
 		case piadapter.EventMessageEnd:
 			if t := extractMessageText(ev.Raw); t != "" {
@@ -281,7 +281,7 @@ func (e *executor) prepareAgent(a *Agent, providers map[string]CustomProvider) e
 }
 
 // spawnPi builds the launch env and starts pi.
-func (e *executor) spawnPi(a *Agent, providers map[string]CustomProvider) (*piadapter.Client, *exec.Cmd, error) {
+func (e *executor) spawnPi(ctx context.Context, a *Agent, providers map[string]CustomProvider) (*piadapter.Client, *exec.Cmd, error) {
 	dir := AgentDir(e.dataDir, a.ID)
 	extPath := filepath.Join(dir, ".pi", "extensions", a.extensionFile())
 
@@ -292,9 +292,9 @@ func (e *executor) spawnPi(a *Agent, providers map[string]CustomProvider) (*piad
 	}
 
 	env := DenoEnvArgs(allowFlags, imports, e.denoBinary)
-	env = append(env, e.agentEnv(a)...)
-	env = append(env, e.providerKeys()...)
-	env = append(env, CustomProviderEnv(providers, resolveCustomProvider(a))...)
+	env = append(env, e.agentEnv(ctx, a)...)
+	env = append(env, e.providerKeys(ctx)...)
+	env = append(env, CustomProviderEnv(ctx, e.store, providers, resolveCustomProvider(a))...)
 	// pi reads its agent dir (where models.json lives) from PI_CODING_AGENT_DIR.
 	env = append(env, "PI_CODING_AGENT_DIR="+filepath.Join(dir, ".pi", "agent"))
 	// Delegate agents get the server base URL + whitelist so the delegate
@@ -321,12 +321,12 @@ func (e *executor) spawnPi(a *Agent, providers map[string]CustomProvider) (*piad
 	return piadapter.StartProcess(cfg)
 }
 
-// agentEnv passes through the agent's allowed env vars from ATC's own
-// environment (default-deny: only vars listed in Permissions.Env).
-func (e *executor) agentEnv(a *Agent) []string {
+// agentEnv passes through the agent's allowed env vars, resolved from the
+// shared secret store (default-deny: only vars listed in Permissions.Env).
+func (e *executor) agentEnv(ctx context.Context, a *Agent) []string {
 	var out []string
 	for _, name := range a.Permissions.Env {
-		if v := os.Getenv(name); v != "" {
+		if v, ok := resolveSecretValue(ctx, e.store, name); ok && v != "" {
 			out = append(out, name+"="+v)
 		}
 	}
@@ -334,12 +334,13 @@ func (e *executor) agentEnv(a *Agent) []string {
 }
 
 // providerKeys passes through known LLM provider keys that are present in
-// ATC's environment. These are read by pi (not the Deno sandbox), so they
-// are not gated by Permissions.Env.
-func (e *executor) providerKeys() []string {
+// the shared secret store (environment-seeded or a manual override). These
+// are read by pi (not the Deno sandbox), so they are not gated by
+// Permissions.Env.
+func (e *executor) providerKeys(ctx context.Context) []string {
 	var out []string
 	for _, name := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"} {
-		if v := os.Getenv(name); v != "" {
+		if v, ok := resolveSecretValue(ctx, e.store, name); ok && v != "" {
 			out = append(out, name+"="+v)
 		}
 	}

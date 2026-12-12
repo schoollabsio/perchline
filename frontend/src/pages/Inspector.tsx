@@ -2,11 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type AgentView, type Run, type RunEvent } from '../lib/api'
 import { Badge, statusToBadge } from '../components/Badge'
 import { StatusDot, statusToDot } from '../components/StatusDot'
-import { EventRow } from '../components/EventRow'
+import { SessionTrace } from '../components/SessionTrace'
 import { Panel } from '../components/Panel'
-import { groupRunEvents, renderPrompt } from '../lib/events'
 import { TriggerPill } from '../components/TriggerPill'
-import { costOf, durationOf, shortId, timeOf } from '../lib/format'
+import { durationOf, shortId, timeOf } from '../lib/format'
 
 
 /**
@@ -108,17 +107,7 @@ export function Inspector({ pendingRunId }: { pendingRunId?: string | null }) {
   const agentName = (id: string) => agents?.find((a) => a.id === id)?.name ?? id
   const runningCount = agents?.reduce((n, a) => n + (a.running ?? 0), 0) ?? 0
 
-  const traceStatus = run?.status ?? null
-  const badge = statusToBadge(traceStatus)
 
-  // Group the raw stream into one row per assistant text block — the trace
-  // shows messages, not streamed chunks.
-  const traceRows = run
-    ? groupRunEvents(events ?? [], {
-        durationLabel: durationOf(run.duration_ms),
-        statusLabel: run.status,
-      })
-    : []
 
   return (
     <main className="content">
@@ -196,6 +185,11 @@ export function Inspector({ pendingRunId }: { pendingRunId?: string | null }) {
             right={
               <span className="trace-right">
                 {run ? `${shortId(run.id)} · ${durationOf(run.duration_ms)}` : '…'}
+                {run && (
+                  <a className="btn-dl" href={`/v1/runs/${encodeURIComponent(run.id)}/session.jsonl`} download={`${run.id}.session.jsonl`}>
+                    ⬇ Download full pi session
+                  </a>
+                )}
                 {run && isActive(run) && (
                   <button
                     type="button"
@@ -210,48 +204,7 @@ export function Inspector({ pendingRunId }: { pendingRunId?: string | null }) {
             }
           >
             {run ? (
-              <>
-                <div className="trace-facts">
-                  <span>
-                    <span className="k">status</span>
-                    <Badge kind={badge.kind}>{badge.label}</Badge>
-                  </span>
-                  <span>
-                    <span className="k">trigger</span>
-                    <TriggerPill trigger={run.trigger} />
-                  </span>
-                  <span>
-                    <span className="k">started</span>
-                    {timeOf(run.started_at)}
-                  </span>
-                  <span>
-                    <span className="k">duration</span>
-                    {durationOf(run.duration_ms)}
-                  </span>
-                  <span>
-                    <span className="k">cost</span>
-                    <b>{costOf(run.cost_usd)}</b>
-                  </span>
-                </div>
-                <div className="event-rows">
-                  <EventRow seq={0} event={renderPrompt(run.input, run.trigger)} />
-                  {events === null && <div className="empty">loading events…</div>}
-                  {events?.length === 0 && <div className="empty">no events recorded</div>}
-                  {traceRows.map((row) => (
-                    <EventRow
-                      key={`${row.seq}-${row.event.label}`}
-                      seq={row.seq}
-                      event={row.event}
-                    />
-                  ))}
-                </div>
-                {run.output || run.error ? (
-                  <div className="trace-out">
-                    <div className="ph-mini">{run.error ? 'Error' : 'Final output'}</div>
-                    <div className="output-text">{run.error || run.output || ''}</div>
-                  </div>
-                ) : null}
-              </>
+              <SessionTrace run={run} events={events} />
             ) : (
               <div className="empty">{error ? error : 'select a run'}</div>
             )}

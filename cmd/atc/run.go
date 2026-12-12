@@ -61,6 +61,12 @@ func cmdRun(args []string) error {
 	}
 	defer srv.Stop()
 
+	// Seed the transient memory store from the environment so the single
+	// agent's launch resolves secrets the same way the server does.
+	if _, err := srv.SeedSecrets(context.Background()); err != nil {
+		return err
+	}
+
 	run, err := srv.Invoke(context.Background(), agentID, input, "cli")
 	if err != nil {
 		return err

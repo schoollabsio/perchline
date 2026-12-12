@@ -84,6 +84,12 @@ func cmdServe(args []string) error {
 			fmt.Printf("atc serve: initialized %d agent(s) from %s\n", res.Seeded, cfgPath)
 		}
 	}
+	// Seed the secrets table from ATC's environment. This only covers names
+	// with no stored row yet — stored values always win, so a manually-set
+	// override is never overwritten by the environment.
+	if _, err := srv.SeedSecrets(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, "atc serve: seed secrets: "+err.Error())
+	}
 	// Keep the data dir's canonical snapshot current (it may not exist yet).
 	if _, err := srv.SyncAgentsFile(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, "atc serve: sync agents.yaml: "+err.Error())

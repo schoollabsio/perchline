@@ -197,3 +197,126 @@ func TestStreamRunLiveReceivesEvent(t *testing.T) {
 		t.Fatalf("live event types = %v, want [text]", got)
 	}
 }
+
+// TestSessionJSONLExport verifies the /v1/runs/{id}/session.jsonl endpoint:
+// the first line is the run summary, followed by one line per recorded event
+// with its data embedded as parsed JSON.
+func TestSessionJSONLExport(t *testing.T) {
+	st := store.NewMemory()
+	srv, err := atc.New(atc.Options{DataDir: t.TempDir(), Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Stop() })
+	ctx := context.Background()
+
+	a := &atc.Agent{ID: "a1", Name: "A1", Prompt: "p", Model: "anthropic/claude-3-5-sonnet", Enabled: true}
+	if err := st.CreateAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	r := &atc.Run{ID: "r1", AgentID: "a1", Trigger: "manual", Input: "hi", Status: atc.StatusOK, StartedAt: &now, EndedAt: &now}
+	if err := st.InsertRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []*atc.RunEvent{
+		{RunID: "r1", Type: atc.EventText, Data: `{"assistantMessageEvent":{"type":"text_delta","delta":"hello"}}`},
+		{RunID: "r1", Type: atc.EventToolCall, Data: `{"toolCall":{"id":"call_1","name":"run_code","arguments":{"code":"readInbox()"}}}`},
+		{RunID: "r1", Type: atc.EventComplete, Data: `{"output":"done"}`},
+	} {
+		if err := st.AppendEvent(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	resp, err := http.Get(ts.URL + "/v1/runs/r1/session.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/x-ndjson") {
+		t.Fatalf("content-type = %q, want application/x-ndjson", ct)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, "attachment") || !strings.Contains(cd, "r1.session.jsonl") {
+		t.Fatalf("content-disposition = %q, want attachment with r1.session.jsonl", cd)
+	}
+
+	body, _ := io.ReadAll(resp.Body)
+	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("lines = %d, want 4\n%s", len(lines), body)
+	}
+
+	var runRec struct {
+		Type string          `json:"type"`
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &runRec); err != nil {
+		t.Fatal(err)
+	}
+	if runRec.Type != "run" {
+		t.Fatalf("first record type = %q, want run", runRec.Type)
+	}
+	var runData struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(runRec.Data, &runData); err != nil {
+		t.Fatal(err)
+	}
+	if runData.ID != "r1" || runData.Status != atc.StatusOK {
+		t.Fatalf("run record data = %+v, want id r1 status ok", runData)
+	}
+
+	for i, wantType := range []string{atc.EventText, atc.EventToolCall, atc.EventComplete} {
+		var rec struct {
+			Seq  int             `json:"seq"`
+			Type string          `json:"type"`
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(lines[i+1]), &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Type != wantType {
+			t.Fatalf("line %d type = %q, want %q", i+1, rec.Type, wantType)
+		}
+		if rec.Seq != i+1 {
+			t.Fatalf("line %d seq = %d, want %d", i+1, rec.Seq, i+1)
+		}
+		if !json.Valid(rec.Data) {
+			t.Fatalf("line %d data not valid JSON: %s", i+1, rec.Data)
+		}
+	}
+}
+
+// TestSessionJSONLExport404 verifies the endpoint 404s for unknown runs.
+func TestSessionJSONLExport404(t *testing.T) {
+	st := store.NewMemory()
+	srv, err := atc.New(atc.Options{DataDir: t.TempDir(), Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Stop() })
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	resp, err := http.Get(ts.URL + "/v1/runs/missing/session.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+}

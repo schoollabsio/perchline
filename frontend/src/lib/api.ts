@@ -62,6 +62,29 @@ export interface ProviderModel {
   max_tokens?: number
 }
 
+// Secret metadata — never the value. Values are stored server-side and
+// never returned by any route.
+export interface Secret {
+  name: string
+  has_env: boolean
+  has_manual: boolean
+  updated_at: string
+}
+
+async function delJson<T>(path: string): Promise<T | null> {
+  const res = await fetch(path, { method: 'DELETE', headers: { Accept: 'application/json' } })
+  if (res.status === 204) return null
+  let message = `HTTP ${res.status}`
+  try {
+    const b = await res.json()
+    if (b?.error?.message) message = b.error.message
+  } catch {
+    // keep the HTTP status as the message
+  }
+  if (!res.ok) throw new ApiError(res.status, message)
+  return (await res.json()) as T
+}
+
 export interface Provider {
   name: string
   base_url: string
@@ -176,4 +199,10 @@ export const api = {
   updateProvider: (name: string, body: unknown) =>
     put<Provider>(`/v1/providers/${encodeURIComponent(name)}`, body),
   deleteProvider: (name: string) => del(`/v1/providers/${encodeURIComponent(name)}`),
+  // Secrets: one-way. The list returns metadata only; PUT sets the manual
+  // override (never the value); DELETE clears it (falling back to env).
+  secrets: () => get<{ secrets: Secret[] }>('/v1/secrets').then((r) => r.secrets),
+  setSecret: (name: string, value: string) =>
+    put<Secret>(`/v1/secrets/${encodeURIComponent(name)}`, { value }),
+  deleteSecret: (name: string) => delJson<Secret>(`/v1/secrets/${encodeURIComponent(name)}`),
 }

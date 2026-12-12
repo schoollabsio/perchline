@@ -50,9 +50,14 @@ func (s *Server) Handler() http.Handler {
 	r.Put("/v1/providers/{name}", s.handleUpdateProvider)
 	r.Delete("/v1/providers/{name}", s.handleDeleteProvider)
 
+	r.Get("/v1/secrets", s.handleListSecrets)
+	r.Put("/v1/secrets/{name}", s.handlePutSecret)
+	r.Delete("/v1/secrets/{name}", s.handleDeleteSecret)
+
 	r.Get("/v1/agents/{id}/runs", s.handleListAgentRuns)
 	r.Get("/v1/runs/{id}", s.handleGetRun)
 	r.Get("/v1/runs/{id}/events", s.handleListEvents)
+	r.Get("/v1/runs/{id}/session.jsonl", s.handleSessionJSONL)
 	r.Get("/v1/runs/{id}/stream", s.handleStreamRun)
 	r.Post("/v1/runs/{id}/stop", s.handleStopRun)
 	r.Get("/v1/runs", s.handleListRuns)
@@ -978,6 +983,38 @@ func (s *Server) handleListEvents(w http.ResponseWriter, req *http.Request) {
 		events = []*RunEvent{}
 	}
 	writeJSON(w, http.StatusOK, events)
+}
+
+// handleSessionJSONL exports the full pi session for a run as newline-delimited
+// JSON (one record per line): the first line is a run summary, followed by one
+// line per recorded event with its raw data embedded. The file is the raw
+// record stream the UI's trace panel renders — `download` naming in the header.
+func (s *Server) handleSessionJSONL(w http.ResponseWriter, req *http.Request) {
+	id := chi.URLParam(req, "id")
+	r, err := s.store.GetRun(req.Context(), id)
+	if err != nil || r == nil || s.hiddenRun(req.Context(), r) {
+		s.writeRunNotFound(w, id)
+		return
+	}
+	events, err := s.store.ListEvents(req.Context(), id, 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err, "")
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", id+".session.jsonl"))
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	_ = enc.Encode(map[string]any{"type": "run", "data": r})
+	for _, e := range events {
+		var data any = e.Data
+		if json.Unmarshal([]byte(e.Data), &data) == nil {
+			// embed parsed data as an object, not a quoted string
+		} else {
+			data = e.Data
+		}
+		_ = enc.Encode(map[string]any{"seq": e.Seq, "type": e.Type, "data": data})
+	}
 }
 
 // isTerminalStatus reports whether a run has reached a final state.

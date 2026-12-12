@@ -219,6 +219,28 @@ Body is a partial patch: any of `base_url`, `api`, `auth_header`, `api_key_env`,
 
 Deletes the entry. **404** if missing. **409 `provider_in_use`** while any agent still references it — the error body carries `agent_id` set to the provider name and the `message` lists the referencing agent ids. Reassign or delete the agents first. **204 No Content** on success.
 
+### `GET /v1/secrets` — list managed secrets
+
+Returns the effective metadata for every secret ATC manages: every provider's `api_key_env`, every agent's declared `Permissions.Env`, the built-in key env var for agents whose provider is a built-in, the four standard built-in provider keys (always listed), and any stored-but-unreferenced name. Sorted by name, wrapped in `{"secrets": [...]}`.
+
+Each entry is a [`SecretMeta`](#secretmeta) — **never the value**. The environment value is present (`has_env`) only when ATC's environment carried a value for the name at boot time; the manual override is present (`has_manual`) when a manual value is set.
+
+### `PUT /v1/secrets/{name}` — set the manual override
+
+Body: `{"value": "<secret>"}`. Sets (or overwrites) the manual override for the name. The manual value wins at resolution time — it overrides the environment-seeded value for agents.
+
+- **200 OK** → the [`SecretMeta`](#secretmeta) for the name. **The value is never written back.**
+- **400** — invalid name (`^[A-Za-z_][A-Za-z0-9_]{0,127}$`) or missing/empty `value`.
+- **500** — store error.
+
+### `DELETE /v1/secrets/{name}` — clear the manual override
+
+Clears the manual override. The environment-seeded value (if any) stays in place and takes back over. The row is deleted only when nothing else remains (no environment value). It is always idempotent — deleting an unset name still returns **200 OK** with the metadata view.
+
+- **200 OK** → the [`SecretMeta`](#secretmeta) for the name.
+- **400** — invalid name.
+- **500** — store error.
+
 ### `POST /v1/agents/{id}/invoke`
 
 Enqueues a run and returns the reserved run id. **Asynchronous** — the run executes in the background.
@@ -327,6 +349,15 @@ Returns the recorded event stream for a run. Requires the run to exist.
   {"id":2,"run_id":"<uuid>","seq":2,"type":"tool_call","data":"{...}"}
 ]
 ```
+
+### `GET /v1/runs/{id}/session.jsonl` — full session export
+
+Downloads the run's full pi session as newline-delimited JSON (`application/x-ndjson`),
+served with `Content-Disposition: attachment; filename="<id>.session.jsonl"`.
+
+The first line is a run summary (`{"type":"run","data":{...Run...}}`); every subsequent
+line is one recorded event (`{"seq":N,"type":"...","data":<parsed object>}`). **404
+`run_not_found`** if the run is unknown/hidden.
 
 ### `GET /v1/runs/{id}/stream` — SSE
 
@@ -437,6 +468,23 @@ Returned by the `/v1/providers` endpoints. The `models` array is the full catalo
 
 Provider keys are read from ATC's **own process environment** at launch; the registry itself is never required to carry the key value.
 
+### SecretMeta
+
+One managed secret, WITHOUT the value. Values are never returned by any route — once set, a manual override can only be replaced or cleared (reset).
+
+```json
+{
+  "name": "RADIANCE_API_KEY",
+  "has_env": true,
+  "has_manual": false,
+  "updated_at": "2026-12-12T01:06:17.218741Z"
+}
+```
+
+- `has_env` — ATC's environment carried a value for this name at boot; it is the default for agents.
+- `has_manual` — a manually-entered value is set (overrides the environment).
+- `updated_at` — last time the row was touched. Absent values are shown as the zero time.
+
 ### AgentView
 
 Returned by `GET /v1/agents`. It is the full [`Agent`](#agent) plus:
@@ -473,6 +521,7 @@ One execution of an agent.
 | `started_at` | string | RFC 3339 UTC (omitted if not started) |
 | `ended_at` | string | RFC 3339 UTC (omitted if not ended) |
 | `duration_ms` | int | wall-clock ms (omitted if not ended) |
+| `container_id` | string | docker container id this run drove (container mode; omitted while unset). Set right after the container is created and cleared by the reaper once the run is terminal |
 
 ### RunEvent
 
@@ -495,7 +544,7 @@ One entry in a run's event stream. `data` is a **JSON string** holding pi's raw 
 | type | meaning |
 |------|---------|
 | `text` | assistant text delta from pi (`message_update`) |
-| `tool_call` | a tool invocation (e.g. the sandboxed Deno `run_code`) |
+| `tool_call` | a tool invocation (e.g. the sandboxed Deno `run_code`); `data` carries the complete `{"toolCall":{"id","name","arguments"}}` emitted once at `toolcall_end` |
 | `tool_result` | the tool's result |
 | `complete` | the run finished successfully (`agent_settled`) |
 | `error` | the run failed (pi `auto_retry_end` with `success:false`) |
@@ -538,7 +587,7 @@ pending ──▶ running* ──▶ ok
 | `--docker-binary` | `ATC_DOCKER_BINARY` | `docker` | docker executable path |
 | `--dev` | `ATC_DEV` | `false` | serve the dev-only component library at `/components` |
 
-- **Provider keys** are read from ATC's **own process environment** (`os.Getenv`), never from the config file. Source them first: `set -a && . ./.env && set +a`.
+- **Provider keys** are read from ATC's **own process environment** (`os.Getenv`), never from the config file. Source them first: `set -a && . ./.env && set +a`. At boot, named env values are seeded into the shared secret store (`SeedSecrets` — [`Secrets`](#secretmeta), one-way); a manual override set through the Secrets tab wins over the seeded value.
 - The DB lives at `<data-dir>/atc.db` (modernc SQLite, WAL).
 - **YAML lifecycle.** The YAML file is the **init source**, never a live reconcile source:
   - At boot, if the store holds no agents, ATC seeds the store from the file

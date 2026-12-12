@@ -13,25 +13,36 @@ import (
 	"github.com/schoollabsio/atc/atc"
 )
 
-// Memory is an in-memory atc.Store implementation.
+// Memory is an in-memory atc.Store implementation. Secrets are held
+// plaintext in the map — the memory store is a test/CLI double, not a
+// durable backing store.
 type Memory struct {
-	mu       sync.RWMutex
-	agents   map[string]*atc.Agent
+	mu        sync.RWMutex
+	agents    map[string]*atc.Agent
 	providers map[string]atc.CustomProvider
-	runs     map[string]*atc.Run
-	events   map[string][]*atc.RunEvent
-	nextSeq  map[string]int
-	runOrder []string
+	runs      map[string]*atc.Run
+	events    map[string][]*atc.RunEvent
+	nextSeq   map[string]int
+	runOrder  []string
+	secrets   map[string]memorySecret
+}
+
+// memorySecret is one name's env/manual values in the in-memory store.
+type memorySecret struct {
+	env     string
+	manual  string
+	updated time.Time
 }
 
 // NewMemory returns an empty in-memory store.
 func NewMemory() *Memory {
 	return &Memory{
-		agents:   make(map[string]*atc.Agent),
+		agents:    make(map[string]*atc.Agent),
 		providers: make(map[string]atc.CustomProvider),
-		runs:     make(map[string]*atc.Run),
-		events:   make(map[string][]*atc.RunEvent),
-		nextSeq:  make(map[string]int),
+		runs:      make(map[string]*atc.Run),
+		events:    make(map[string][]*atc.RunEvent),
+		nextSeq:   make(map[string]int),
+		secrets:   make(map[string]memorySecret),
 	}
 }
 
@@ -188,11 +199,30 @@ func (m *Memory) GetRun(ctx context.Context, id string) (*atc.Run, error) {
 func (m *Memory) UpdateRun(ctx context.Context, r *atc.Run) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.runs[r.ID]; !ok {
+	stored, ok := m.runs[r.ID]
+	if !ok {
 		return fmt.Errorf("run %q not found", r.ID)
 	}
 	clone := *r
+	// An empty incoming container_id preserves the stored one — the finish
+	// record written by the streaming goroutine carries no container ID
+	// (the sandbox never knows it), but must not wipe the one the launcher
+	// recorded. SetContainerID clears/sets explicitly for the reaper.
+	if clone.ContainerID == "" {
+		clone.ContainerID = stored.ContainerID
+	}
 	m.runs[r.ID] = &clone
+	return nil
+}
+
+func (m *Memory) SetContainerID(ctx context.Context, runID, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.runs[runID]
+	if !ok {
+		return fmt.Errorf("run %q not found", runID)
+	}
+	r.ContainerID = id
 	return nil
 }
 
@@ -211,6 +241,9 @@ func (m *Memory) ListRuns(ctx context.Context, q atc.RunQuery) ([]*atc.Run, erro
 			continue
 		}
 		if q.Status != "" && r.Status != q.Status {
+			continue
+		}
+		if q.HasContainerID && r.ContainerID == "" {
 			continue
 		}
 		if q.Since != "" && !afterOrEqual(r.StartedAt, q.Since) {

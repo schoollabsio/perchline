@@ -40,7 +40,11 @@ atc serve --config atc.yaml      # in-process mode, :8080 — serves the UI at /
 
 # frontend (required only when editing the UI):
 cd frontend && npm install && npm run build && cd ..
-# -> rebuilds frontend/dist, then: go build ./...
+# -> rebuilds frontend/dist, then run the full rebuild (native binaries + container image):
+# make rebuild
+
+# full rebuild (native binaries + the container sandbox image):
+make rebuild
 
 # container mode (builds atc-base:latest, then runs each run in Docker):
 BUILD_IMAGE=1 MODE=container ./scripts/run.sh
@@ -49,7 +53,7 @@ BUILD_IMAGE=1 MODE=container ./scripts/run.sh
 Test + vet:
 
 ```bash
-go build ./...
+make rebuild   # native binaries + the container image (use this, not `go build`)
 go vet ./...
 go test -race ./...
 ```
@@ -65,6 +69,10 @@ go test -race ./...
 - **Least privilege.** The container sees only what ATC passes: the agent's provider
   key (`leastPrivilegeEnv`) plus declared `Permissions.Env`. The `RunSpec` carries no
   secrets. Never mount host paths into the sandbox.
+- **Secret values are one-way.** Every managed secret resolves through the shared
+  store (`secrets` table, AES-256-GCM at rest with the key in `<db>.key`, manual
+  values override environment-seeded values). No API route returns a secret value —
+  only presence metadata (`SecretMeta`). Never log, print, or commit secret values.
 - **docker argv must be split.** In `dockerRunArgs` (`atc/container.go`), each flag and
   its value are **separate** slice entries (`"--tmpfs", "/atc:mode=1777"`, `"-e", "K=V"`).
   Joining them into one space-containing string makes `exec` pass a single argv token
@@ -73,12 +81,17 @@ go test -race ./...
   time records the run as `missed` and does not retry.
 - **Status is set once.** `settle` / `ensureTerminal` never overwrite an already
   terminal run (`ok` | `error` | `timeout` | `max_rounds`).
+- **Container IDs are tracked and reaped.** Container mode stores the container
+  ID on the run right after launch (`runs.container_id`, `SetContainerID`). The
+  reaper (`atc/reaper.go`) kills any container of a terminal-run every
+  `ReaperInterval` (default 3s) and clears the stored ID. The finish-record
+  write explicitly preserves the stored ID — never wipe it from the upsert.
 
 ## Where to look
 
 - Control tower wiring: `atc/atc.go` · API: `atc/http.go` · scheduler: `atc/scheduler.go`
 - Execution: `atc/executor.go` (drive) · container: `atc/container.go`, `atc/sandbox.go`
-  · worker: `atc/worker.go` · SSE hub: `atc/hub.go`
+  · container reaper: `atc/reaper.go` · worker: `atc/worker.go` · SSE hub: `atc/hub.go`
 - pi wrapper: `piadapter/` · config: `atc/config.go`, `atc/agent.go`
 - Frontend: `frontend/` (React + Vite + Tailwind 4; `frontend/README.md`) · UI serving: `atc/ui.go`
 - Persistence: `store/` (SQLite `modernc`, WAL) · Deno extension: `tools/deno_run.ts`

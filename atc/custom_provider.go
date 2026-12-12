@@ -1,6 +1,7 @@
 package atc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -197,10 +198,12 @@ func ProviderProblems(registry map[string]CustomProvider, provider, model string
 }
 
 // CustomProviderEnv renders "<NAME>=<value>" entries for the api-key env var
-// of ONE registry provider. The key value is read from ATC's own environment
-// and never persisted anywhere — pi receives it at launch, where models.json
-// resolves it from the same variable.
-func CustomProviderEnv(registry map[string]CustomProvider, providerName string) []string {
+// of ONE registry provider. The key value is resolved from the shared secret
+// store (environment-seeded or a manual override) and never persisted in files —
+// pi receives it at launch, where models.json resolves it from the same variable.
+// When the store is nil (the container runner, which receives secrets via the
+// container environment) the value falls back to the process environment.
+func CustomProviderEnv(ctx context.Context, store Store, registry map[string]CustomProvider, providerName string) []string {
 	if providerName == "" {
 		return nil
 	}
@@ -212,10 +215,23 @@ func CustomProviderEnv(registry map[string]CustomProvider, providerName string) 
 	if name == "" {
 		return nil
 	}
-	if v := os.Getenv(name); v != "" {
+	if v, ok := resolveSecretValue(ctx, store, name); ok && v != "" {
 		return []string{name + "=" + v}
 	}
 	return nil
+}
+
+// resolveSecretValue is the one place ATC reads a secret by name: the store
+// when present, the process environment otherwise. Secrets are never read
+// from anywhere else.
+func resolveSecretValue(ctx context.Context, store Store, name string) (string, bool) {
+	if store != nil {
+		return store.ResolveSecret(ctx, name)
+	}
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v, true
+	}
+	return "", false
 }
 
 // providersForAgent returns a minimal providers snapshot for one agent: just

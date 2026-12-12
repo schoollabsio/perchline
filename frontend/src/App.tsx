@@ -3,6 +3,7 @@ import { Topbar } from './components/Topbar'
 import { SendMessageDialog } from './components/SendMessageDialog'
 import { Agents } from './pages/Agents'
 import { Providers } from './pages/Providers'
+import { Secrets } from './pages/Secrets'
 import { Inspector } from './pages/Inspector'
 import { Components } from './pages/Components'
 import { usePathname, navigate } from './lib/router'
@@ -27,7 +28,9 @@ export default function App() {
         ? 'agents'
         : path === '/providers'
           ? 'providers'
-          : path === '/'
+          : path === '/secrets'
+            ? 'secrets'
+            : path === '/'
             ? 'inspector'
             : 'notfound'
 
@@ -45,6 +48,7 @@ export default function App() {
       {route === 'inspector' && <Inspector pendingRunId={pendingRunId} />}
       {route === 'agents' && <Agents />}
       {route === 'providers' && <Providers />}
+      {route === 'secrets' && <Secrets />}
       {route === 'library' && <Components />}
       {route === 'notfound' && (
         <main className="content">
