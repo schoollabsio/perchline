@@ -1,8 +1,8 @@
-# ATC HTTP API Specification
+# Perchline HTTP API Specification
 
-> **Keep this in sync.** This document is generated from `atc/http.go`, `atc/agent.go`, `atc/store.go`, and `atc/atc.go`. When a route, field, status code, or response shape changes in code, update the matching section here. If unsure whether a change is API-relevant, ask: *would a client's request or response change?* If yes, document it.
+> **Keep this in sync.** This document is generated from `perchline/http.go`, `perchline/agent.go`, `perchline/store.go`, and `perchline/perchline.go`. When a route, field, status code, or response shape changes in code, update the matching section here. If unsure whether a change is API-relevant, ask: *would a client's request or response change?* If yes, document it.
 
-- **Base URL:** `http://<host>:<port>` — default `:8080` (`--port`, env `ATC_PORT`).
+- **Base URL:** `http://<host>:<port>` — default `:8080` (`--port`, env `PERCHLINE_PORT`).
 - **Content type:** all bodies are JSON (`Content-Type: application/json`).
 - **IDs:** run ids are UUIDs; agent ids are free-form strings you choose.
 - **Timezone:** timestamps are RFC 3339 in UTC.
@@ -36,7 +36,7 @@
 
 ## Concurrency & backpressure
 
-- The worker pool size is `max-conc` (default **4**, env `ATC_MAX_CONC`).
+- The worker pool size is `max-conc` (default **4**, env `PERCHLINE_MAX_CONC`).
 - The in-process job queue is buffered at **1024**.
 - Invoking past that limit returns **429 `queue_full`** ("all workers busy"). Runs are **not** backfilled — a missed run is never retried.
 - `StatusRunning` (`"running"`) is a **live-count** filter only; it is not persisted as a final state. A run's terminal status is set exactly once.
@@ -221,9 +221,9 @@ Deletes the entry. **404** if missing. **409 `provider_in_use`** while any agent
 
 ### `GET /v1/secrets` — list managed secrets
 
-Returns the effective metadata for every secret ATC manages: every provider's `api_key_env`, every agent's declared `Permissions.Env`, the built-in key env var for agents whose provider is a built-in, the four standard built-in provider keys (always listed), and any stored-but-unreferenced name. Sorted by name, wrapped in `{"secrets": [...]}`.
+Returns the effective metadata for every secret Perchline manages: every provider's `api_key_env`, every agent's declared `Permissions.Env`, the built-in key env var for agents whose provider is a built-in, the four standard built-in provider keys (always listed), and any stored-but-unreferenced name. Sorted by name, wrapped in `{"secrets": [...]}`.
 
-Each entry is a [`SecretMeta`](#secretmeta) — **never the value**. The environment value is present (`has_env`) only when ATC's environment carried a value for the name at boot time; the manual override is present (`has_manual`) when a manual value is set.
+Each entry is a [`SecretMeta`](#secretmeta) — **never the value**. The environment value is present (`has_env`) only when Perchline's environment carried a value for the name at boot time; the manual override is present (`has_manual`) when a manual value is set.
 
 ### `PUT /v1/secrets/{name}` — set the manual override
 
@@ -274,7 +274,7 @@ curl -X POST http://localhost:8080/v1/agents/digest/delegate \
 # -> 202 { "run_id": "44d79d2f-..." }
 ```
 
-The target agent must be listed in the caller's `delegate_targets` — that whitelist is passed to the caller's sandbox as `ATC_DELEGATE_TARGETS` and is enforced by the `delegate` tool in-process.
+The target agent must be listed in the caller's `delegate_targets` — that whitelist is passed to the caller's sandbox as `PERCHLINE_DELEGATE_TARGETS` and is enforced by the `delegate` tool in-process.
 
 ### `POST /v1/webhooks/{id}` — external trigger
 
@@ -438,14 +438,14 @@ An empty list means **no** permission in that category (deny-by-default).
 
 #### Built-ins vs custom providers
 
-The built-in providers (`anthropic`, `openai`, `gemini`, `google`, `openrouter`) are resolved by ATC from its own environment (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY`). Any other name must be a **custom provider defined in the shared registry** (see the `/v1/providers` endpoints above). ATC renders the entry into pi's per-agent `models.json` (at `<agent-dir>/.pi/agent/models.json`), with the file-based `apiKey` written as a `$ENV_VAR` reference — never the literal value.
+The built-in providers (`anthropic`, `openai`, `gemini`, `google`, `openrouter`) are resolved by Perchline from its own environment (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY`). Any other name must be a **custom provider defined in the shared registry** (see the `/v1/providers` endpoints above). Perchline renders the entry into pi's per-agent `models.json` (at `<agent-dir>/.pi/agent/models.json`), with the file-based `apiKey` written as a `$ENV_VAR` reference — never the literal value.
 
 | field | type | notes |
 |-------|------|-------|
 | `base_url` | string | **(required)** HTTP/HTTPS base URL, e.g. `http://titan/radiance/v1` |
 | `api` | string | **(required)** pi API kind: `openai-completions` (most compatible), `openai-responses`, `anthropic-messages`, `google-generative-ai` |
 | `auth_header` | bool | `true` sends `Authorization: Bearer <key>` (the common case for OpenAI-compatible endpoints); default false |
-| `api_key_env` | string | **(required)** environment-variable **name** whose value ATC passes to the runner as `Authorization: Bearer`. The **value is never stored in the config, the API, or the generated `models.json`** — pi resolves `$NAME` at launch time from the ATC process environment (e.g. `RADIANCE_API_KEY` in `.env`). An empty/missing `api_key_env` fails validation |
+| `api_key_env` | string | **(required)** environment-variable **name** whose value Perchline passes to the runner as `Authorization: Bearer`. The **value is never stored in the config, the API, or the generated `models.json`** — pi resolves `$NAME` at launch time from the Perchline process environment (e.g. `RADIANCE_API_KEY` in `.env`). An empty/missing `api_key_env` fails validation |
 | `models` | array | **(required)** non-empty; each entry is `{id, name?, reasoning?, context_window?, max_tokens?}`; the agent's `model` must be one of the entries |
 
 Provider keys are passed to the execution plane as their own environment variables (the key named by `api_key_env` is injected alongside the built-in provider key for the `provider` field). They do **not** flow through `permissions.env` — that flag is for the sandboxed Deno `run_code` tool only.
@@ -466,7 +466,7 @@ Returned by the `/v1/providers` endpoints. The `models` array is the full catalo
 | `models` | array | as above |
 | `in_use_by` | string[] | agent ids referencing this provider (omitted when none) |
 
-Provider keys are read from ATC's **own process environment** at launch; the registry itself is never required to carry the key value.
+Provider keys are read from Perchline's **own process environment** at launch; the registry itself is never required to carry the key value.
 
 ### SecretMeta
 
@@ -481,7 +481,7 @@ One managed secret, WITHOUT the value. Values are never returned by any route �
 }
 ```
 
-- `has_env` — ATC's environment carried a value for this name at boot; it is the default for agents.
+- `has_env` — Perchline's environment carried a value for this name at boot; it is the default for agents.
 - `has_manual` — a manually-entered value is set (overrides the environment).
 - `updated_at` — last time the row was touched. Absent values are shown as the zero time.
 
@@ -568,36 +568,36 @@ pending ──▶ running* ──▶ ok
 
 ## Server configuration
 
-`atc serve` wires the store, worker pool, scheduler, and HTTP API. All flags have env fallbacks.
+`perchline serve` wires the store, worker pool, scheduler, and HTTP API. All flags have env fallbacks.
 
 | flag | env | default | meaning |
 |------|-----|---------|---------|
-| `--port` | `ATC_PORT` | `8080` | listen port |
-| `--data-dir` | `ATC_DATA_DIR` | `~/.atc` | SQLite DB + agent workspaces + logs |
-| `--config` | `ATC_CONFIG` | `<data-dir>/agents.yaml` | YAML config: init source only (see below). When the flag is unset, ATC defaults to the data dir's canonical `agents.yaml` when one is present |
-| `--max-conc` | `ATC_MAX_CONC` | `4` | worker pool size |
-| `--log-level` | `ATC_LOG_LEVEL` | `info` | |
-| `--pi` | `ATC_PI_BINARY` | `pi` | pi executable path |
-| `--deno` | `ATC_DENO_BINARY` | `deno` | Deno executable path |
-| `--execution` | `ATC_EXECUTION` | `in-process` | `in-process` \| `container` |
-| `--image` | `ATC_IMAGE` | — | base container image (container mode) |
-| `--memory` | `ATC_MEMORY` | — | container memory limit |
-| `--cpus` | `ATC_CPU` | — | container CPU limit |
-| `--network` | `ATC_NETWORK` | `bridge` | container network mode |
-| `--docker-binary` | `ATC_DOCKER_BINARY` | `docker` | docker executable path |
-| `--dev` | `ATC_DEV` | `false` | serve the dev-only component library at `/components` |
+| `--port` | `PERCHLINE_PORT` | `8080` | listen port |
+| `--data-dir` | `PERCHLINE_DATA_DIR` | `~/.perchline` | SQLite DB + agent workspaces + logs |
+| `--config` | `PERCHLINE_CONFIG` | `<data-dir>/agents.yaml` | YAML config: init source only (see below). When the flag is unset, Perchline defaults to the data dir's canonical `agents.yaml` when one is present |
+| `--max-conc` | `PERCHLINE_MAX_CONC` | `4` | worker pool size |
+| `--log-level` | `PERCHLINE_LOG_LEVEL` | `info` | |
+| `--pi` | `PERCHLINE_PI_BINARY` | `pi` | pi executable path |
+| `--deno` | `PERCHLINE_DENO_BINARY` | `deno` | Deno executable path |
+| `--execution` | `PERCHLINE_EXECUTION` | `in-process` | `in-process` \| `container` |
+| `--image` | `PERCHLINE_IMAGE` | — | base container image (container mode) |
+| `--memory` | `PERCHLINE_MEMORY` | — | container memory limit |
+| `--cpus` | `PERCHLINE_CPU` | — | container CPU limit |
+| `--network` | `PERCHLINE_NETWORK` | `bridge` | container network mode |
+| `--docker-binary` | `PERCHLINE_DOCKER_BINARY` | `docker` | docker executable path |
+| `--dev` | `PERCHLINE_DEV` | `false` | serve the dev-only component library at `/components` |
 
-- **Provider keys** are read from ATC's **own process environment** (`os.Getenv`), never from the config file. Source them first: `set -a && . ./.env && set +a`. At boot, named env values are seeded into the shared secret store (`SeedSecrets` — [`Secrets`](#secretmeta), one-way); a manual override set through the Secrets tab wins over the seeded value.
-- The DB lives at `<data-dir>/atc.db` (modernc SQLite, WAL).
+- **Provider keys** are read from Perchline's **own process environment** (`os.Getenv`), never from the config file. Source them first: `set -a && . ./.env && set +a`. At boot, named env values are seeded into the shared secret store (`SeedSecrets` — [`Secrets`](#secretmeta), one-way); a manual override set through the Secrets tab wins over the seeded value.
+- The DB lives at `<data-dir>/perchline.db` (modernc SQLite, WAL).
 - **YAML lifecycle.** The YAML file is the **init source**, never a live reconcile source:
-  - At boot, if the store holds no agents, ATC seeds the store from the file
-    (`--config`/`ATC_CONFIG` wins; otherwise the data dir's canonical `agents.yaml`
+  - At boot, if the store holds no agents, Perchline seeds the store from the file
+    (`--config`/`PERCHLINE_CONFIG` wins; otherwise the data dir's canonical `agents.yaml`
     when one exists). On a non-empty store the file is ignored entirely. The file
     carries a top-level `providers:` section holding the shared custom-provider
     registry (name → entry); agents reference registry entries by name. Inline
     `providers:` blocks on agents are rejected on load (migrate them to the
     top-level section).
-  - After every create/update/delete through the API, ATC rewrites
+  - After every create/update/delete through the API, Perchline rewrites
     `<data-dir>/agents.yaml` from the store (atomically, `0600` — the file carries
     webhook secrets). It is a snapshot of the store, never the other way around,
     and it includes the registry.
@@ -612,12 +612,12 @@ pending ──▶ running* ──▶ ok
 
 ## Frontend (embedded SPA)
 
-The Go binary serves the static React SPA built under `frontend/` and embedded via `//go:embed` (`atc/ui.go`).
+The Go binary serves the static React SPA built under `frontend/` and embedded via `//go:embed` (`perchline/ui.go`).
 
 | path | behavior |
 |------|----------|
 | `/` | SPA `index.html` (`no-cache`) |
-| `/components`, `/components/*` | dev-only component library — served only with `atc serve --dev` / `ATC_DEV=1`, else `404` |
+| `/components`, `/components/*` | dev-only component library — served only with `perchline serve --dev` / `PERCHLINE_DEV=1`, else `404` |
 | `/assets/*` | immutable hashed build assets (long-cache `immutable` header) |
 | anything else | SPA fallback — `index.html` (the client-side router handles the route) |
 | `/v1/*` unknown path | plain `404` (never the SPA) |
@@ -632,10 +632,10 @@ Development: `npm run dev` in `frontend/` starts the Vite dev server on `:5173` 
 
 - **Architecture (control/execution planes, container runtime):** [`docs/architecture.md`](architecture.md)
 - **pi 0.84.2 rpc protocol** that drives the event stream: `piadapter/protocol.go`
-- **Route wiring:** `atc/http.go` (`Handler`) · UI serving: `atc/ui.go`
+- **Route wiring:** `perchline/http.go` (`Handler`) · UI serving: `perchline/ui.go`
 - **Frontend build:** `frontend/` (React + Vite + Tailwind 4, see `frontend/README.md`)
-- **Domain models:** `atc/agent.go`, `atc/store.go`, `atc/atc.go`
-- **Error mapping:** `atc/errors.go`
+- **Domain models:** `perchline/agent.go`, `perchline/store.go`, `perchline/perchline.go`
+- **Error mapping:** `perchline/errors.go`
 
 ---
 

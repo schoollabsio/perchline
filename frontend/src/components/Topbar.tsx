@@ -41,9 +41,9 @@ export function Topbar({ onMessage }: { onMessage?: () => void }) {
         }}
       >
         <span className="brand-mark">
-          <span>AT</span>
+          <span>P</span>
         </span>
-        <span className="brand-name">ATC</span>
+        <span className="brand-name">Perchline</span>
       </a>
       <nav className="tabs" aria-label="Primary">
         <button type="button" className={`tab ${inspectorActive ? 'active' : ''}`} onClick={() => navigate('/')}>

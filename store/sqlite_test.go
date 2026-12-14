@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/schoollabsio/atc/atc"
-	"github.com/schoollabsio/atc/store"
+	"github.com/schoollabsio/perchline/perchline"
+	"github.com/schoollabsio/perchline/store"
 
 	_ "modernc.org/sqlite"
 )
@@ -32,7 +32,7 @@ func TestSQLiteAgentRoundTrip(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 
-	a := &atc.Agent{
+	a := &perchline.Agent{
 		ID:         "digest",
 		Name:       "Digest",
 		Prompt:     "Summarize the inbox",
@@ -40,7 +40,7 @@ func TestSQLiteAgentRoundTrip(t *testing.T) {
 		MaxRuntime: "30s",
 		MaxRounds:  5,
 		Enabled:    true,
-		Source:     atc.SourceYAML,
+		Source:     perchline.SourceYAML,
 	}
 	if err := db.CreateAgent(ctx, a); err != nil {
 		t.Fatalf("create agent: %v", err)
@@ -72,7 +72,7 @@ func TestSQLiteAgentRoundTrip(t *testing.T) {
 	}
 
 	// List.
-	list, err := db.ListAgents(ctx, atc.ListOpts{})
+	list, err := db.ListAgents(ctx, perchline.ListOpts{})
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -87,15 +87,15 @@ func TestSQLiteRunAndEvents(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 
-	a := &atc.Agent{ID: "a", Name: "A", Prompt: "p", Model: "m", Enabled: true, Source: atc.SourceAPI}
+	a := &perchline.Agent{ID: "a", Name: "A", Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}
 	if err := db.CreateAgent(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	r := &atc.Run{ID: "r1", AgentID: "a", Trigger: "http", Status: atc.StatusRunning}
+	r := &perchline.Run{ID: "r1", AgentID: "a", Trigger: "http", Status: perchline.StatusRunning}
 	if err := db.InsertRun(ctx, r); err != nil {
 		t.Fatalf("insert run: %v", err)
 	}
-	r.Status = atc.StatusOK
+	r.Status = perchline.StatusOK
 	r.Output = "# Email Digest"
 	r.TokensIn = 240
 	r.TokensOut = 95
@@ -106,12 +106,12 @@ func TestSQLiteRunAndEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get run: %v", err)
 	}
-	if got.Status != atc.StatusOK || got.Output != "# Email Digest" || got.TokensIn != 240 {
+	if got.Status != perchline.StatusOK || got.Output != "# Email Digest" || got.TokensIn != 240 {
 		t.Fatalf("run round-trip mismatch: %+v", got)
 	}
 
 	for _, typ := range []string{"text", "complete"} {
-		e := &atc.RunEvent{RunID: "r1", Type: typ, Data: `{"x":1}`}
+		e := &perchline.RunEvent{RunID: "r1", Type: typ, Data: `{"x":1}`}
 		if err := db.AppendEvent(ctx, e); err != nil {
 			t.Fatalf("append event: %v", err)
 		}
@@ -132,9 +132,9 @@ func TestSQLiteAgentProviderRoundTrip(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 
-	a := &atc.Agent{
+	a := &perchline.Agent{
 		ID: "gpt", Name: "GPT", Prompt: "p", Model: "openai/gpt-4o",
-		Provider: "openai", Enabled: true, Source: atc.SourceAPI,
+		Provider: "openai", Enabled: true, Source: perchline.SourceAPI,
 	}
 	if err := db.CreateAgent(ctx, a); err != nil {
 		t.Fatalf("create: %v", err)
@@ -212,12 +212,12 @@ func TestSQLiteProviderRoundTrip(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 
-	p := atc.CustomProvider{
+	p := perchline.CustomProvider{
 		BaseURL:    "http://titan/radiance/v1",
 		API:        "openai-completions",
 		AuthHeader: true,
 		APIKeyEnv:  "RADIANCE_API_KEY",
-		Models: []atc.CustomModel{
+		Models: []perchline.CustomModel{
 			{ID: "inkling-2-mini", Name: "Inkling 2 Mini", ContextWindow: 131072},
 		},
 	}
@@ -243,7 +243,7 @@ func TestSQLiteProviderRoundTrip(t *testing.T) {
 
 	// Update preserves the identity and swaps fields.
 	got.BaseURL = "http://titan/radiance/v2"
-	got.Models = append(got.Models, atc.CustomModel{ID: "inkling-2-small"})
+	got.Models = append(got.Models, perchline.CustomModel{ID: "inkling-2-small"})
 	if err := db.UpdateProvider(ctx, "radiance", *got); err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestSQLiteProviderRoundTrip(t *testing.T) {
 	}
 
 	// List returns the registry.
-	if err := db.CreateProvider(ctx, "acme", atc.CustomProvider{BaseURL: "http://acme/v1", API: "openai-completions", APIKeyEnv: "ACME_KEY", Models: []atc.CustomModel{{ID: "big"}}}); err != nil {
+	if err := db.CreateProvider(ctx, "acme", perchline.CustomProvider{BaseURL: "http://acme/v1", API: "openai-completions", APIKeyEnv: "ACME_KEY", Models: []perchline.CustomModel{{ID: "big"}}}); err != nil {
 		t.Fatalf("create acme: %v", err)
 	}
 	list, err := db.ListProviders(ctx)
@@ -345,9 +345,9 @@ func TestSQLiteDelegateTargetsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 
 	// Create with a whitelist.
-	a := &atc.Agent{
+	a := &perchline.Agent{
 		ID: "dispatcher", Name: "Dispatcher", Prompt: "p", Model: "anthropic/x",
-		MaxRuntime: "30s", Enabled: true, Source: atc.SourceAPI,
+		MaxRuntime: "30s", Enabled: true, Source: perchline.SourceAPI,
 		DelegateTargets: []string{"builder", "cocnut-product-agent"},
 	}
 	if err := db.CreateAgent(ctx, a); err != nil {

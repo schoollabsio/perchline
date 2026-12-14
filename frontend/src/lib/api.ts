@@ -1,4 +1,4 @@
-// Typed fetch wrapper for ATC's /v1 JSON API.
+// Typed fetch wrapper for Perchline's /v1 JSON API.
 
 export interface AgentView {
   id: string

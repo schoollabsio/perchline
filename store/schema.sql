@@ -1,4 +1,4 @@
--- ATC SQLite schema. WAL mode; single file (~/.atc/atc.db).
+-- Perchline SQLite schema. WAL mode; single file (~/.perchline/perchline.db).
 PRAGMA journal_mode = WAL;
 
 CREATE TABLE IF NOT EXISTS agents (

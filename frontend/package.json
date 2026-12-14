@@ -1,9 +1,9 @@
 {
-  "name": "atc-frontend",
+  "name": "perchline-frontend",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "ATC inspectability SPA (React + Vite + Tailwind 4). Built into frontend/dist and embedded in the atc binary.",
+  "description": "Perchline inspectability SPA (React + Vite + Tailwind 4). Built into frontend/dist and embedded in the perchline binary.",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",

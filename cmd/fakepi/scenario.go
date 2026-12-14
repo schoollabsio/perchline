@@ -1,5 +1,5 @@
 // Package main is fakepi: a scripted, wire-compatible stand-in for
-// `pi --mode rpc`, used by ATC development and integration tests to
+// `pi --mode rpc`, used by Perchline development and integration tests to
 // exercise the full executor without making LLM calls.
 //
 // It reads JSONL commands on stdin and writes JSONL responses/events on

@@ -6,10 +6,10 @@ export function usePathname(): string {
   useEffect(() => {
     const onChange = () => setPath(window.location.pathname)
     window.addEventListener('popstate', onChange)
-    window.addEventListener('atc:navigate', onChange as EventListener)
+    window.addEventListener('perchline:navigate', onChange as EventListener)
     return () => {
       window.removeEventListener('popstate', onChange)
-      window.removeEventListener('atc:navigate', onChange as EventListener)
+      window.removeEventListener('perchline:navigate', onChange as EventListener)
     }
   }, [])
   return path
@@ -18,5 +18,5 @@ export function usePathname(): string {
 export function navigate(path: string) {
   if (window.location.pathname === path) return
   window.history.pushState({}, '', path)
-  window.dispatchEvent(new Event('atc:navigate'))
+  window.dispatchEvent(new Event('perchline:navigate'))
 }

@@ -369,7 +369,7 @@ function ProviderCard({
             </button>
           </label>
           <span className="agent-form-help">
-            The API key is never stored — ATC injects the env var value into pi at launch. Models must match exactly what agents pass as their model field.
+            The API key is never stored — Perchline injects the env var value into pi at launch. Models must match exactly what agents pass as their model field.
           </span>
           {error && <div className="agent-form-error">{error}</div>}
           <div className="agent-form-footer">

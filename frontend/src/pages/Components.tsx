@@ -23,7 +23,7 @@ const TOKENS: Array<[string, string]> = [
 
 const TYPE_SPECS: Array<[string, string, string, string]> = [
   // [label, specimen, spec, className]
-  ['Display', 'Agent Traffic Control', 'Inter · 700 · 14 · uppercase', 'specimen-display'],
+  ['Display', 'Perchline', 'Inter · 700 · 14 · uppercase', 'specimen-display'],
   ['Heading', 'Inbox digest ready', 'Inter · 700 · 13', 'specimen-head'],
   ['Body', 'Surface agents, runs and live session traces.', 'Inter · 500 · 11', 'specimen-body'],
   ['Data', 'a1b2c3d4 · 1.1s · $0.002', 'JetBrains Mono · 600 · 10.5', 'specimen-data'],

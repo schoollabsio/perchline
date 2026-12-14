@@ -1,10 +1,10 @@
 // Package piadapter wraps the pi sidecar process and its JSONL RPC
 // protocol. It owns the process lifecycle, command/response
 // correlation, and the raw event stream. It deliberately knows nothing
-// about ATC's domain: the executor in package atc does the domain work.
+// about Perchline's domain: the executor in package perchline does the domain work.
 //
-// ATC talks to pi in pi's native rpc mode (spawned with `--mode rpc`):
-// ATC sends a single "prompt" command (the user message), then reads a
+// Perchline talks to pi in pi's native rpc mode (spawned with `--mode rpc`):
+// Perchline sends a single "prompt" command (the user message), then reads a
 // stream of agent events off pi's stdout until pi emits a terminal event
 // ("agent_settled") or the process exits. Events are passed through raw;
 // the executor decodes the fields it cares about. See the pi repo
@@ -13,7 +13,7 @@ package piadapter
 
 import "encoding/json"
 
-// pi event `type` fields. These are passed through verbatim to ATC, which
+// pi event `type` fields. These are passed through verbatim to Perchline, which
 // maps them onto its own RunEvent taxonomy. Terminal signal is
 // "agent_settled" (the agent will not continue through retry/compaction).
 const (
@@ -30,7 +30,7 @@ const (
 	EventAutoRetryEnd   = "auto_retry_end"
 )
 
-// Prompt is the command ATC sends to pi to start one agent invocation.
+// Prompt is the command Perchline sends to pi to start one agent invocation.
 // It maps to pi's rpc "prompt" command; Message is the user message. pi's
 // system prompt is supplied separately at launch (LaunchConfig.SystemPrompt).
 type Prompt struct {

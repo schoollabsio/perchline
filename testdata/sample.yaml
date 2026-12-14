@@ -1,4 +1,4 @@
-# Sample ATC configuration used by the loader tests.
+# Sample Perchline configuration used by the loader tests.
 # Not the live dev instance — that is the store, snapshotted at <data-dir>/agents.yaml.
 
 defaults:

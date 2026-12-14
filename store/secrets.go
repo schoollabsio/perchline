@@ -11,7 +11,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/schoollabsio/atc/atc"
+	"github.com/schoollabsio/perchline/perchline"
 )
 
 // Secret values are AES-256-GCM ciphertext (base64) at rest in the SQLite
@@ -83,20 +83,20 @@ func decryptSecret(key []byte, ciphertext string) (string, error) {
 
 // --- SQLite secrets ---
 
-func (s *SQLite) ListSecrets(ctx context.Context) ([]atc.SecretMeta, error) {
+func (s *SQLite) ListSecrets(ctx context.Context) ([]perchline.SecretMeta, error) {
 	rows, err := s.db.QueryContext(ctx,
 		"SELECT name, env_cipher, manual_cipher, updated_at FROM secrets ORDER BY name ASC")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []atc.SecretMeta
+	var out []perchline.SecretMeta
 	for rows.Next() {
 		var name, envCipher, manualCipher, updated string
 		if err := rows.Scan(&name, &envCipher, &manualCipher, &updated); err != nil {
 			return nil, err
 		}
-		m := atc.SecretMeta{Name: name, HasEnv: envCipher != "", HasManual: manualCipher != ""}
+		m := perchline.SecretMeta{Name: name, HasEnv: envCipher != "", HasManual: manualCipher != ""}
 		if t, err := time.Parse(time.RFC3339Nano, updated); err == nil {
 			m.UpdatedAt = t
 		}
@@ -132,7 +132,7 @@ func (s *SQLite) ResolveSecret(ctx context.Context, name string) (string, bool) 
 	return v, true
 }
 
-// SeedSecret inserts a row seeded from ATC's environment. No-op when the
+// SeedSecret inserts a row seeded from Perchline's environment. No-op when the
 // name already has a row — stored values win.
 func (s *SQLite) SeedSecret(ctx context.Context, name, value string) error {
 	ct, err := encryptSecret(s.key, value)
@@ -176,12 +176,12 @@ func (s *SQLite) DeleteSecret(ctx context.Context, name string) error {
 
 // --- Memory secrets ---
 
-func (m *Memory) ListSecrets(ctx context.Context) ([]atc.SecretMeta, error) {
+func (m *Memory) ListSecrets(ctx context.Context) ([]perchline.SecretMeta, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := make([]atc.SecretMeta, 0, len(m.secrets))
+	out := make([]perchline.SecretMeta, 0, len(m.secrets))
 	for name, s := range m.secrets {
-		out = append(out, atc.SecretMeta{
+		out = append(out, perchline.SecretMeta{
 			Name:      name,
 			HasEnv:    s.env != "",
 			HasManual: s.manual != "",

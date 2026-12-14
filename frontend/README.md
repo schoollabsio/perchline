@@ -1,8 +1,8 @@
-# ATC frontend
+# Perchline frontend
 
-The inspectability SPA for the ATC control tower — React 19 + Vite + Tailwind 4,
-built into `frontend/dist` and embedded in the `atc` binary (`//go:embed`, see
-`atc/ui.go`). Static output, no framework bloat (no react-router — hand-rolled
+The inspectability SPA for the Perchline control tower — React 19 + Vite + Tailwind 4,
+built into `frontend/dist` and embedded in the `perchline` binary (`//go:embed`, see
+`perchline/ui.go`). Static output, no framework bloat (no react-router — hand-rolled
 pathname router).
 
 ## Routes
@@ -11,7 +11,7 @@ pathname router).
 | --- | --- | --- |
 | `/` | **Inspector** — combined agents list + runs list + session trace (MVP·02) | always |
 | `/agents` | **Agents** — every agent on one page, effective config + inline edit — including a schedule editor (None / Cron / Interval + run input) via `PUT /v1/agents/{id}`. **Add** a new agent via the header button (`POST /v1/agents`) and **Delete** one per card (`DELETE /v1/agents/{id}` — soft delete; the record and its runs survive but are hidden) | always |
-| `/components` | **Component library** — tokens, typography, live components (MVP·01) | `atc serve --dev` / `ATC_DEV=1` (dev only) |
+| `/components` | **Component library** — tokens, typography, live components (MVP·01) | `perchline serve --dev` / `PERCHLINE_DEV=1` (dev only) |
 
 Any other path serves the SPA (fallback), which renders a small 404 screen.
 
@@ -25,7 +25,7 @@ npm run dev        # Vite dev server on :5173, proxies /v1 to the Go backend on 
 Run the backend alongside it:
 
 ```bash
-atc serve --config atc.yaml          # or: go run ./cmd/atc serve --config atc.yaml
+perchline serve --config perchline.yaml          # or: go run ./cmd/perchline serve --config perchline.yaml
 ```
 
 ## Build & embed
@@ -40,8 +40,8 @@ Re-run `npm run build` after changing the UI, then `go build`.
 
 ## Dev-only routes
 
-`/components` (the standards sheet) is served only with `atc serve --dev` or
-`ATC_DEV=1`. Otherwise the route 404s, and the API remains available. The Vite
+`/components` (the standards sheet) is served only with `perchline serve --dev` or
+`PERCHLINE_DEV=1`. Otherwise the route 404s, and the API remains available. The Vite
 dev server inherently serves it (it isn't gated by the Go gate).
 
 ## Layout

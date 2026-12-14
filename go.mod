@@ -1,4 +1,4 @@
-module github.com/schoollabsio/atc
+module github.com/schoollabsio/perchline
 
 go 1.26.6
 

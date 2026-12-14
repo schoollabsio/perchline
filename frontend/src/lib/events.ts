@@ -1,6 +1,6 @@
 // Render stored pi events into inspectable rows.
 //
-// Event data is the raw pi event JSON (see atc/executor.go):
+// Event data is the raw pi event JSON (see perchline/executor.go):
 //   text / tool_call  -> message_update  {assistantMessageEvent: {type: text_delta|toolcall_delta, delta}}
 //   tool_result       -> tool_execution_end {toolName, result: {content: [{text}]}, isError}
 //   complete          -> agent_settled

@@ -3,5 +3,5 @@
 *.md
 .coconut
 *.test
-atc.db
+perchline.db
 logs

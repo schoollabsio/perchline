@@ -10,13 +10,13 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/schoollabsio/atc/atc"
+	"github.com/schoollabsio/perchline/perchline"
 )
 
 //go:embed schema.sql
 var schemaFS embed.FS
 
-// SQLite is an atc.Store backed by a single SQLite file (WAL mode). Secret
+// SQLite is an perchline.Store backed by a single SQLite file (WAL mode). Secret
 // values are AES-256-GCM ciphertext at rest; the key lives in a sibling
 // file (<path>.key) created with 0600 permissions on first run.
 type SQLite struct {
@@ -94,11 +94,11 @@ func (s *SQLite) Close() error { return s.db.Close() }
 // column was created in place (fresh schema) or appended by the migration.
 const agentCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets"
 
-func (s *SQLite) CreateAgent(ctx context.Context, a *atc.Agent) error {
+func (s *SQLite) CreateAgent(ctx context.Context, a *perchline.Agent) error {
 	return s.upsertAgent(ctx, a, false)
 }
 
-func (s *SQLite) upsertAgent(ctx context.Context, a *atc.Agent, replace bool) error {
+func (s *SQLite) upsertAgent(ctx context.Context, a *perchline.Agent, replace bool) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	created := a.CreatedAt
 	if created.IsZero() {
@@ -116,11 +116,11 @@ func (s *SQLite) upsertAgent(ctx context.Context, a *atc.Agent, replace bool) er
 	return err
 }
 
-func (s *SQLite) GetAgent(ctx context.Context, id string) (*atc.Agent, error) {
+func (s *SQLite) GetAgent(ctx context.Context, id string) (*perchline.Agent, error) {
 	row := s.db.QueryRowContext(ctx, "SELECT "+agentCols+" FROM agents WHERE id=?", id)
 	a, err := scanAgent(row)
 	if err == sql.ErrNoRows {
-		return nil, atc.ErrAgentNotFound
+		return nil, perchline.ErrAgentNotFound
 	}
 	if err != nil {
 		return nil, err
@@ -132,7 +132,7 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanAgent(r rowScanner) (*atc.Agent, error) {
+func scanAgent(r rowScanner) (*perchline.Agent, error) {
 	var (
 		n                                   string
 		name, desc, prompt                  string
@@ -151,7 +151,7 @@ func scanAgent(r rowScanner) (*atc.Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &atc.Agent{
+	a := &perchline.Agent{
 		ID: n, Name: name, Description: desc, Prompt: prompt, Model: model, Provider: provider,
 		MaxRuntime: maxRuntime, MaxRounds: maxRounds, Enabled: enabled != 0,
 		Source: source, WebhookSecret: secret.String,
@@ -166,7 +166,7 @@ func scanAgent(r rowScanner) (*atc.Agent, error) {
 		return nil, err
 	}
 	if schedule.Valid {
-		a.Schedule = &atc.Schedule{}
+		a.Schedule = &perchline.Schedule{}
 		_ = jsonUnmarshalStrict(schedule.String, &a.Schedule)
 	}
 	if t, err := time.Parse(time.RFC3339Nano, created); err == nil {
@@ -182,7 +182,7 @@ func scanAgent(r rowScanner) (*atc.Agent, error) {
 	return a, nil
 }
 
-func (s *SQLite) UpdateAgent(ctx context.Context, a *atc.Agent) error {
+func (s *SQLite) UpdateAgent(ctx context.Context, a *perchline.Agent) error {
 	a.UpdatedAt = time.Now().UTC()
 	return s.upsertAgent(ctx, a, true)
 }
@@ -197,12 +197,12 @@ func (s *SQLite) DeleteAgent(ctx context.Context, id string) error {
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return atc.ErrAgentNotFound
+		return perchline.ErrAgentNotFound
 	}
 	return nil
 }
 
-func (s *SQLite) ListAgents(ctx context.Context, opts atc.ListOpts) ([]*atc.Agent, error) {
+func (s *SQLite) ListAgents(ctx context.Context, opts perchline.ListOpts) ([]*perchline.Agent, error) {
 	query := "SELECT " + agentCols + " FROM agents WHERE deleted_at IS NULL"
 	var args []any
 	var where []string
@@ -229,8 +229,8 @@ func (s *SQLite) ListAgents(ctx context.Context, opts atc.ListOpts) ([]*atc.Agen
 	return scanAgents(rows)
 }
 
-func scanAgents(rows *sql.Rows) ([]*atc.Agent, error) {
-	var out []*atc.Agent
+func scanAgents(rows *sql.Rows) ([]*perchline.Agent, error) {
+	var out []*perchline.Agent
 	for rows.Next() {
 		a, err := scanAgent(rows)
 		if err != nil {
@@ -243,20 +243,20 @@ func scanAgents(rows *sql.Rows) ([]*atc.Agent, error) {
 
 // --- providers ---
 
-func (s *SQLite) ListProviders(ctx context.Context) (map[string]atc.CustomProvider, error) {
+func (s *SQLite) ListProviders(ctx context.Context) (map[string]perchline.CustomProvider, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT name, base_url, api, auth_header, api_key_env, models FROM custom_providers ORDER BY name ASC")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := make(map[string]atc.CustomProvider)
+	out := make(map[string]perchline.CustomProvider)
 	for rows.Next() {
 		var name, baseURL, api, keyEnv, models string
 		var authHeader int
 		if err := rows.Scan(&name, &baseURL, &api, &authHeader, &keyEnv, &models); err != nil {
 			return nil, err
 		}
-		p := atc.CustomProvider{
+		p := perchline.CustomProvider{
 			BaseURL: baseURL, API: api, AuthHeader: authHeader != 0, APIKeyEnv: keyEnv,
 		}
 		if err := jsonUnmarshalStrict(models, &p.Models); err != nil {
@@ -267,18 +267,18 @@ func (s *SQLite) ListProviders(ctx context.Context) (map[string]atc.CustomProvid
 	return out, rows.Err()
 }
 
-func (s *SQLite) GetProvider(ctx context.Context, name string) (*atc.CustomProvider, error) {
+func (s *SQLite) GetProvider(ctx context.Context, name string) (*perchline.CustomProvider, error) {
 	query := "SELECT name, base_url, api, auth_header, api_key_env, models FROM custom_providers WHERE name=?"
 	row := s.db.QueryRowContext(ctx, query, name)
 	var n, baseURL, api, keyEnv, models string
 	var authHeader int
 	if err := row.Scan(&n, &baseURL, &api, &authHeader, &keyEnv, &models); err != nil {
 		if err == sql.ErrNoRows {
-			return nil, atc.ErrProviderNotFound
+			return nil, perchline.ErrProviderNotFound
 		}
 		return nil, err
 	}
-	p := &atc.CustomProvider{
+	p := &perchline.CustomProvider{
 		BaseURL: baseURL, API: api, AuthHeader: authHeader != 0, APIKeyEnv: keyEnv,
 	}
 	if err := jsonUnmarshalStrict(models, &p.Models); err != nil {
@@ -287,7 +287,7 @@ func (s *SQLite) GetProvider(ctx context.Context, name string) (*atc.CustomProvi
 	return p, nil
 }
 
-func (s *SQLite) CreateProvider(ctx context.Context, name string, p atc.CustomProvider) error {
+func (s *SQLite) CreateProvider(ctx context.Context, name string, p perchline.CustomProvider) error {
 	models, err := jsonMarshal(p.Models)
 	if err != nil {
 		return err
@@ -297,14 +297,14 @@ func (s *SQLite) CreateProvider(ctx context.Context, name string, p atc.CustomPr
 		name, p.BaseURL, p.API, boolToInt(p.AuthHeader), p.APIKeyEnv, string(models))
 	if err != nil {
 		if isUniqueViolation(err) {
-			return atc.ErrProviderConflict
+			return perchline.ErrProviderConflict
 		}
 		return err
 	}
 	return nil
 }
 
-func (s *SQLite) UpdateProvider(ctx context.Context, name string, p atc.CustomProvider) error {
+func (s *SQLite) UpdateProvider(ctx context.Context, name string, p perchline.CustomProvider) error {
 	models, err := jsonMarshal(p.Models)
 	if err != nil {
 		return err
@@ -317,7 +317,7 @@ func (s *SQLite) UpdateProvider(ctx context.Context, name string, p atc.CustomPr
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return atc.ErrProviderNotFound
+		return perchline.ErrProviderNotFound
 	}
 	return nil
 }
@@ -329,18 +329,18 @@ func (s *SQLite) DeleteProvider(ctx context.Context, name string) error {
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return atc.ErrProviderNotFound
+		return perchline.ErrProviderNotFound
 	}
 	return nil
 }
 
 // --- runs ---
 
-func (s *SQLite) InsertRun(ctx context.Context, r *atc.Run) error {
+func (s *SQLite) InsertRun(ctx context.Context, r *perchline.Run) error {
 	return s.upsertRun(ctx, r, false)
 }
 
-func (s *SQLite) upsertRun(ctx context.Context, r *atc.Run, replace bool) error {
+func (s *SQLite) upsertRun(ctx context.Context, r *perchline.Run, replace bool) error {
 	query := "INSERT INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms,container_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 	if replace {
 		// An empty incoming container_id preserves the stored one — the finish
@@ -359,7 +359,7 @@ func (s *SQLite) upsertRun(ctx context.Context, r *atc.Run, replace bool) error 
 	return err
 }
 
-func (s *SQLite) GetRun(ctx context.Context, id string) (*atc.Run, error) {
+func (s *SQLite) GetRun(ctx context.Context, id string) (*perchline.Run, error) {
 	row := s.db.QueryRowContext(ctx, "SELECT * FROM runs WHERE id=?", id)
 	r, err := scanRun(row)
 	if err == sql.ErrNoRows {
@@ -376,11 +376,11 @@ func (s *SQLite) SetContainerID(ctx context.Context, runID, id string) error {
 	return err
 }
 
-func (s *SQLite) UpdateRun(ctx context.Context, r *atc.Run) error {
+func (s *SQLite) UpdateRun(ctx context.Context, r *perchline.Run) error {
 	return s.upsertRun(ctx, r, true)
 }
 
-func (s *SQLite) ListRuns(ctx context.Context, q atc.RunQuery) ([]*atc.Run, error) {
+func (s *SQLite) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchline.Run, error) {
 	query := "SELECT runs.* FROM runs JOIN agents ON agents.id=runs.agent_id"
 	var args []any
 	var where []string
@@ -413,7 +413,7 @@ func (s *SQLite) ListRuns(ctx context.Context, q atc.RunQuery) ([]*atc.Run, erro
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*atc.Run
+	var out []*perchline.Run
 	for rows.Next() {
 		r, err := scanRun(rows)
 		if err != nil {
@@ -424,7 +424,7 @@ func (s *SQLite) ListRuns(ctx context.Context, q atc.RunQuery) ([]*atc.Run, erro
 	return out, rows.Err()
 }
 
-func scanRun(r rowScanner) (*atc.Run, error) {
+func scanRun(r rowScanner) (*perchline.Run, error) {
 	var (
 		n, agentID, trigger, status, output, errStr sql.NullString
 		input                                       string
@@ -438,7 +438,7 @@ func scanRun(r rowScanner) (*atc.Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &atc.Run{
+	return &perchline.Run{
 		ID: n.String, AgentID: agentID.String, Trigger: trigger.String, Input: input,
 		Status: status.String, Output: output.String, Error: errStr.String,
 		TokensIn: tin, TokensOut: tout, CostUSD: cost, DurationMs: int64(dur.Int64),
@@ -448,7 +448,7 @@ func scanRun(r rowScanner) (*atc.Run, error) {
 
 // --- events ---
 
-func (s *SQLite) AppendEvent(ctx context.Context, e *atc.RunEvent) error {
+func (s *SQLite) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 	// Compute next seq under a transaction to stay correct under concurrency.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -468,7 +468,7 @@ func (s *SQLite) AppendEvent(ctx context.Context, e *atc.RunEvent) error {
 	return tx.Commit()
 }
 
-func (s *SQLite) ListEvents(ctx context.Context, runID string, afterSeq int) ([]*atc.RunEvent, error) {
+func (s *SQLite) ListEvents(ctx context.Context, runID string, afterSeq int) ([]*perchline.RunEvent, error) {
 	rows, err := s.db.QueryContext(ctx,
 		"SELECT id, run_id, seq, type, data FROM run_events WHERE run_id=? AND seq > ? ORDER BY seq ASC",
 		runID, afterSeq)
@@ -476,7 +476,7 @@ func (s *SQLite) ListEvents(ctx context.Context, runID string, afterSeq int) ([]
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*atc.RunEvent
+	var out []*perchline.RunEvent
 	for rows.Next() {
 		var idI, seqI int
 		var runID2, typ, data string
@@ -484,7 +484,7 @@ func (s *SQLite) ListEvents(ctx context.Context, runID string, afterSeq int) ([]
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, &atc.RunEvent{ID: idI, RunID: runID2, Seq: seqI, Type: typ, Data: data})
+		out = append(out, &perchline.RunEvent{ID: idI, RunID: runID2, Seq: seqI, Type: typ, Data: data})
 	}
 	return out, rows.Err()
 }
@@ -499,7 +499,7 @@ func mustJSON(v any) string {
 	return string(b)
 }
 
-func scheduleJSON(s *atc.Schedule) sql.NullString {
+func scheduleJSON(s *perchline.Schedule) sql.NullString {
 	if s == nil {
 		return sql.NullString{Valid: false}
 	}
@@ -529,15 +529,15 @@ func migrateInlineProviders(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	var legacy map[string]map[string]atc.CustomProvider
-	legacy = map[string]map[string]atc.CustomProvider{}
+	var legacy map[string]map[string]perchline.CustomProvider
+	legacy = map[string]map[string]perchline.CustomProvider{}
 	for rows.Next() {
 		var id, raw string
 		if err := rows.Scan(&id, &raw); err != nil {
 			rows.Close()
 			return err
 		}
-		var p map[string]atc.CustomProvider
+		var p map[string]perchline.CustomProvider
 		if err := jsonUnmarshalStrict(raw, &p); err != nil {
 			rows.Close()
 			return fmt.Errorf("legacy providers for agent %s: %w", id, err)
@@ -554,7 +554,7 @@ func migrateInlineProviders(db *sql.DB) error {
 	// edited registry entry beats a legacy inline copy).
 	for _, entries := range legacy {
 		for name, p := range entries {
-			p.Models = append([]atc.CustomModel(nil), p.Models...)
+			p.Models = append([]perchline.CustomModel(nil), p.Models...)
 			var exists bool
 			err := db.QueryRow("SELECT 1 FROM custom_providers WHERE name=?", name).Scan(&exists)
 			if err == nil && exists {
@@ -676,4 +676,4 @@ func joinWhere(parts []string) string {
 	return out
 }
 
-var _ atc.Store = (*SQLite)(nil)
+var _ perchline.Store = (*SQLite)(nil)

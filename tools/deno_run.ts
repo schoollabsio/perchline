@@ -1,17 +1,17 @@
-// deno_run.ts — ATC's single pi extension (a Node/jiti module for pi's
+// deno_run.ts — Perchline's single pi extension (a Node/jiti module for pi's
 // extension system, not a Deno module).
 //
 // Registers a `run_code` tool the agent can call. The agent writes
-// general-purpose TypeScript/JavaScript; ATC spawns Deno with the agent's
-// declared `--allow-*` permissions (injected via env vars ATC sets when it
+// general-purpose TypeScript/JavaScript; Perchline spawns Deno with the agent's
+// declared `--allow-*` permissions (injected via env vars Perchline sets when it
 // spawns pi). The same file works for every agent; the permission set is
 // injected, not baked in.
 //
 // Reads:
-//   ATC_DENO_FLAGS    — Deno flags, e.g. "--allow-net=host:443 --allow-read=/path"
-//   ATC_IMPORTS       — comma list of name=file:///... import entries
-//   ATC_DENO_BINARY   — deno binary path (default "deno")
-//   ATC_DENO_TIMEOUT_MS — per-script timeout (default 60000)
+//   PERCHLINE_DENO_FLAGS    — Deno flags, e.g. "--allow-net=host:443 --allow-read=/path"
+//   PERCHLINE_IMPORTS       — comma list of name=file:///... import entries
+//   PERCHLINE_DENO_BINARY   — deno binary path (default "deno")
+//   PERCHLINE_DENO_TIMEOUT_MS — per-script timeout (default 60000)
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -43,7 +43,7 @@ export default function (pi: ExtensionAPI) {
     description: `Execute TypeScript/JavaScript code in a sandboxed Deno runtime.
 
 Allowed network: ${
-      parseList(process.env.ATC_DENO_FLAGS)
+      parseList(process.env.PERCHLINE_DENO_FLAGS)
         .filter((f) => f.startsWith("--allow-net"))
         .join(",") || "(none)"
     }.
@@ -58,15 +58,15 @@ adapt your code to the granted permissions.`,
     async execute(_toolCallId, params: { code: string }, signal, onUpdate) {
       onUpdate?.({ content: [{ type: "text", text: "Running code…" }] });
 
-      const dir = mkdtempSync(join(tmpdir(), "atc-code-"));
+      const dir = mkdtempSync(join(tmpdir(), "perchline-code-"));
       const scriptPath = join(dir, "agent.ts");
       writeFileSync(scriptPath, params.code, "utf8");
 
-      const denoBinary = process.env.ATC_DENO_BINARY || "deno";
-      const flags = parseList(process.env.ATC_DENO_FLAGS);
-      const imports = importFlag(parseList(process.env.ATC_IMPORTS));
+      const denoBinary = process.env.PERCHLINE_DENO_BINARY || "deno";
+      const flags = parseList(process.env.PERCHLINE_DENO_FLAGS);
+      const imports = importFlag(parseList(process.env.PERCHLINE_IMPORTS));
       const timeout = parseInt(
-        process.env.ATC_DENO_TIMEOUT_MS || "60000",
+        process.env.PERCHLINE_DENO_TIMEOUT_MS || "60000",
         10,
       );
 

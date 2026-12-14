@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
 #
-# ATC sandbox base image.
+# Perchline sandbox base image.
 #
 # Builds the container runner (cmd/sandbox) and layers in the agent toolchain:
 # pi (LLM sidecar), deno (sandboxed code execution), bash, git, gh, and common
-# compilers. The image runs as a non-root user and is executed by ATC with
+# compilers. The image runs as a non-root user and is executed by Perchline with
 # hardened Docker flags (--cap-drop=ALL --read-only
-# --security-opt=no-new-privileges) set in atc/dockerRunArgs. See
+# --security-opt=no-new-privileges) set in perchline/dockerRunArgs. See
 # execution-environment-design.md.
 #
 # The pi install below is provider-specific; see the design note for the
@@ -18,7 +18,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-# The runner is the ATC executor reused as the container entrypoint: it reads a
+# The runner is the Perchline executor reused as the container entrypoint: it reads a
 # RunSpec on stdin and streams JSONL events to stdout.
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/sandbox ./cmd/sandbox
 
@@ -42,8 +42,8 @@ RUN apt-get update \
 ENV DENO_INSTALL=/usr/local
 RUN curl -fsSL https://deno.land/install.sh | sh -s -- --yes
 
-# pi (LLM sidecar). Installed from npm; the ATC sandbox drives this binary as an
-# rpc sidecar. Pin to the version ATC was validated against (Node >= 22.19).
+# pi (LLM sidecar). Installed from npm; the Perchline sandbox drives this binary as an
+# rpc sidecar. Pin to the version Perchline was validated against (Node >= 22.19).
 RUN npm install -g @earendil-works/pi-coding-agent@0.84.2
 
 # GitHub CLI (gh). Pinned; the agent uses it to open PRs / read issues.
@@ -61,21 +61,21 @@ RUN set -eux; \
     rm -f /tmp/gh.tar.gz
 
 # Non-root, unprivileged user for least privilege. The uid/gid (10001) must
-# match the --tmpfs ownership ATC sets for /atc (see atc/container.go).
+# match the --tmpfs ownership Perchline sets for /perchline (see perchline/container.go).
 RUN groupadd -g 10001 sandbox \
     && useradd -u 10001 -g 10001 -m -s /bin/bash sandbox \
-    && mkdir -p /atc/agents \
-    && chown -R sandbox:sandbox /atc
+    && mkdir -p /perchline/agents \
+    && chown -R sandbox:sandbox /perchline
 
-ENV HOME=/atc \
+ENV HOME=/perchline \
     PATH=$PATH:/usr/local/bin \
-    ATC_SANDBOX_PI=pi \
-    ATC_SANDBOX_DENO=deno \
-    ATC_SANDBOX_DATA_DIR=/atc
+    PERCHLINE_SANDBOX_PI=pi \
+    PERCHLINE_SANDBOX_DENO=deno \
+    PERCHLINE_SANDBOX_DATA_DIR=/perchline
 
 COPY --from=build /out/sandbox /usr/local/bin/sandbox
 
 USER sandbox
-WORKDIR /atc
+WORKDIR /perchline
 
 ENTRYPOINT ["/usr/local/bin/sandbox"]

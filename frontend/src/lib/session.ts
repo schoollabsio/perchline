@@ -1,6 +1,6 @@
 // Render stored pi events into a readable session-trace structure.
 //
-// Event data is the raw pi event JSON (see atc/executor.go):
+// Event data is the raw pi event JSON (see perchline/executor.go):
 //   text          -> message_update {assistantMessageEvent: {type: text_delta, delta, contentIndex}}
 //   tool_call     -> message_update {assistantMessageEvent: {type: toolcall_end, toolCall: {id, name, arguments}}}
 //   tool_result   -> tool_execution_end {toolName, result: {content: [{text}]}, isError}

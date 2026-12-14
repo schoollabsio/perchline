@@ -1,23 +1,23 @@
-// delegate.ts — ATC's agent→agent handoff extension. Registered only for
+// delegate.ts — Perchline's agent→agent handoff extension. Registered only for
 // agents that declare delegate_targets.
 //
-// Registers a `delegate` tool the agent can call. The tool POSTs to ATC's
+// Registers a `delegate` tool the agent can call. The tool POSTs to Perchline's
 // /v1/agents/{id}/delegate route, which records the run with trigger
 // "delegate" (an agent → agent invoke). The whitelist is enforced in the
 // tool itself, before any request is sent.
 //
 // Reads:
-//   ATC_BASE_URL          — ATC server base URL (e.g. http://127.0.0.1:8080)
-//   ATC_DELEGATE_TARGETS  — comma list of allowed target agent ids
+//   PERCHLINE_BASE_URL          — Perchline server base URL (e.g. http://127.0.0.1:8080)
+//   PERCHLINE_DELEGATE_TARGETS  — comma list of allowed target agent ids
 //
-// The extension is plain Node, embedded by ATC (see tools/embed.go) so it
+// The extension is plain Node, embedded by Perchline (see tools/embed.go) so it
 // ships inside the binary — the same mechanism as deno_run.ts.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 function allowedTargets(): string[] {
-  const raw = process.env.ATC_DELEGATE_TARGETS ?? "";
+  const raw = process.env.PERCHLINE_DELEGATE_TARGETS ?? "";
   return raw
     .split(",")
     .map((s) => s.trim())
@@ -28,8 +28,8 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "delegate",
     label: "Delegate",
-    promptSnippet: "Hand a task to another ATC agent",
-    description: `Hand a task to another ATC agent (agent → agent invoke). Allowed targets for this run: ${allowedTargets().join(", ") || "(none)"}. Write the input as a self-contained task for the target. The target runs independently; you get back its run id — its own run record shows its outcome.`,
+    promptSnippet: "Hand a task to another Perchline agent",
+    description: `Hand a task to another Perchline agent (agent → agent invoke). Allowed targets for this run: ${allowedTargets().join(", ") || "(none)"}. Write the input as a self-contained task for the target. The target runs independently; you get back its run id — its own run record shows its outcome.`,
     parameters: Type.Object({
       agent_id: Type.String({
         description: "Target agent id (must be in the allowed-targets list)",
@@ -53,9 +53,9 @@ export default function (pi: ExtensionAPI) {
       if (input === "") {
         throw new Error("input is required — write a self-contained task for the target agent");
       }
-      const base = (process.env.ATC_BASE_URL ?? "").replace(/\/+$/, "");
+      const base = (process.env.PERCHLINE_BASE_URL ?? "").replace(/\/+$/, "");
       if (base === "") {
-        throw new Error("ATC_BASE_URL is not set — the delegate route is unreachable");
+        throw new Error("PERCHLINE_BASE_URL is not set — the delegate route is unreachable");
       }
       const res = await fetch(`${base}/v1/agents/${encodeURIComponent(target)}/delegate`, {
         method: "POST",

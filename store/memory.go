@@ -1,6 +1,6 @@
-// Package store persists ATC agents, runs, and events. It ships two
-// implementations: an in-memory store (for `atc run` and tests) and a
-// SQLite store (for the long-lived server). Both implement atc.Store.
+// Package store persists Perchline agents, runs, and events. It ships two
+// implementations: an in-memory store (for `perchline run` and tests) and a
+// SQLite store (for the long-lived server). Both implement perchline.Store.
 package store
 
 import (
@@ -10,18 +10,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/schoollabsio/atc/atc"
+	"github.com/schoollabsio/perchline/perchline"
 )
 
-// Memory is an in-memory atc.Store implementation. Secrets are held
+// Memory is an in-memory perchline.Store implementation. Secrets are held
 // plaintext in the map — the memory store is a test/CLI double, not a
 // durable backing store.
 type Memory struct {
 	mu        sync.RWMutex
-	agents    map[string]*atc.Agent
-	providers map[string]atc.CustomProvider
-	runs      map[string]*atc.Run
-	events    map[string][]*atc.RunEvent
+	agents    map[string]*perchline.Agent
+	providers map[string]perchline.CustomProvider
+	runs      map[string]*perchline.Run
+	events    map[string][]*perchline.RunEvent
 	nextSeq   map[string]int
 	runOrder  []string
 	secrets   map[string]memorySecret
@@ -37,42 +37,42 @@ type memorySecret struct {
 // NewMemory returns an empty in-memory store.
 func NewMemory() *Memory {
 	return &Memory{
-		agents:    make(map[string]*atc.Agent),
-		providers: make(map[string]atc.CustomProvider),
-		runs:      make(map[string]*atc.Run),
-		events:    make(map[string][]*atc.RunEvent),
+		agents:    make(map[string]*perchline.Agent),
+		providers: make(map[string]perchline.CustomProvider),
+		runs:      make(map[string]*perchline.Run),
+		events:    make(map[string][]*perchline.RunEvent),
 		nextSeq:   make(map[string]int),
 		secrets:   make(map[string]memorySecret),
 	}
 }
 
-func (m *Memory) CreateAgent(ctx context.Context, a *atc.Agent) error {
+func (m *Memory) CreateAgent(ctx context.Context, a *perchline.Agent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.agents[a.ID]; ok {
-		return atc.ErrAgentConflict
+		return perchline.ErrAgentConflict
 	}
 	clone := *a
 	m.agents[a.ID] = &clone
 	return nil
 }
 
-func (m *Memory) GetAgent(ctx context.Context, id string) (*atc.Agent, error) {
+func (m *Memory) GetAgent(ctx context.Context, id string) (*perchline.Agent, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	a, ok := m.agents[id]
 	if !ok {
-		return nil, atc.ErrAgentNotFound
+		return nil, perchline.ErrAgentNotFound
 	}
 	clone := *a
 	return &clone, nil
 }
 
-func (m *Memory) UpdateAgent(ctx context.Context, a *atc.Agent) error {
+func (m *Memory) UpdateAgent(ctx context.Context, a *perchline.Agent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.agents[a.ID]; !ok {
-		return atc.ErrAgentNotFound
+		return perchline.ErrAgentNotFound
 	}
 	clone := *a
 	clone.UpdatedAt = time.Now().UTC()
@@ -85,10 +85,10 @@ func (m *Memory) DeleteAgent(ctx context.Context, id string) error {
 	defer m.mu.Unlock()
 	a, ok := m.agents[id]
 	if !ok {
-		return atc.ErrAgentNotFound
+		return perchline.ErrAgentNotFound
 	}
 	if a.DeletedAt != nil {
-		return atc.ErrAgentNotFound
+		return perchline.ErrAgentNotFound
 	}
 	// Soft delete: keep the record (and its runs) but mark it deleted.
 	now := time.Now().UTC()
@@ -97,10 +97,10 @@ func (m *Memory) DeleteAgent(ctx context.Context, id string) error {
 	return nil
 }
 
-func (m *Memory) ListAgents(ctx context.Context, opts atc.ListOpts) ([]*atc.Agent, error) {
+func (m *Memory) ListAgents(ctx context.Context, opts perchline.ListOpts) ([]*perchline.Agent, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := make([]*atc.Agent, 0, len(m.agents))
+	out := make([]*perchline.Agent, 0, len(m.agents))
 	for _, a := range m.agents {
 		if a.DeletedAt != nil {
 			continue
@@ -121,46 +121,46 @@ func (m *Memory) ListAgents(ctx context.Context, opts atc.ListOpts) ([]*atc.Agen
 	return out, nil
 }
 
-func (m *Memory) ListProviders(ctx context.Context) (map[string]atc.CustomProvider, error) {
+func (m *Memory) ListProviders(ctx context.Context) (map[string]perchline.CustomProvider, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := make(map[string]atc.CustomProvider, len(m.providers))
+	out := make(map[string]perchline.CustomProvider, len(m.providers))
 	for name, p := range m.providers {
-		p.Models = append([]atc.CustomModel(nil), p.Models...)
+		p.Models = append([]perchline.CustomModel(nil), p.Models...)
 		out[name] = p
 	}
 	return out, nil
 }
 
-func (m *Memory) GetProvider(ctx context.Context, name string) (*atc.CustomProvider, error) {
+func (m *Memory) GetProvider(ctx context.Context, name string) (*perchline.CustomProvider, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	p, ok := m.providers[name]
 	if !ok {
-		return nil, atc.ErrProviderNotFound
+		return nil, perchline.ErrProviderNotFound
 	}
-	p.Models = append([]atc.CustomModel(nil), p.Models...)
+	p.Models = append([]perchline.CustomModel(nil), p.Models...)
 	return &p, nil
 }
 
-func (m *Memory) CreateProvider(ctx context.Context, name string, p atc.CustomProvider) error {
+func (m *Memory) CreateProvider(ctx context.Context, name string, p perchline.CustomProvider) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.providers[name]; ok {
-		return atc.ErrProviderConflict
+		return perchline.ErrProviderConflict
 	}
-	p.Models = append([]atc.CustomModel(nil), p.Models...)
+	p.Models = append([]perchline.CustomModel(nil), p.Models...)
 	m.providers[name] = p
 	return nil
 }
 
-func (m *Memory) UpdateProvider(ctx context.Context, name string, p atc.CustomProvider) error {
+func (m *Memory) UpdateProvider(ctx context.Context, name string, p perchline.CustomProvider) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.providers[name]; !ok {
-		return atc.ErrProviderNotFound
+		return perchline.ErrProviderNotFound
 	}
-	p.Models = append([]atc.CustomModel(nil), p.Models...)
+	p.Models = append([]perchline.CustomModel(nil), p.Models...)
 	m.providers[name] = p
 	return nil
 }
@@ -169,13 +169,13 @@ func (m *Memory) DeleteProvider(ctx context.Context, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.providers[name]; !ok {
-		return atc.ErrProviderNotFound
+		return perchline.ErrProviderNotFound
 	}
 	delete(m.providers, name)
 	return nil
 }
 
-func (m *Memory) InsertRun(ctx context.Context, r *atc.Run) error {
+func (m *Memory) InsertRun(ctx context.Context, r *perchline.Run) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	clone := *r
@@ -185,7 +185,7 @@ func (m *Memory) InsertRun(ctx context.Context, r *atc.Run) error {
 	return nil
 }
 
-func (m *Memory) GetRun(ctx context.Context, id string) (*atc.Run, error) {
+func (m *Memory) GetRun(ctx context.Context, id string) (*perchline.Run, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	r, ok := m.runs[id]
@@ -196,7 +196,7 @@ func (m *Memory) GetRun(ctx context.Context, id string) (*atc.Run, error) {
 	return &clone, nil
 }
 
-func (m *Memory) UpdateRun(ctx context.Context, r *atc.Run) error {
+func (m *Memory) UpdateRun(ctx context.Context, r *perchline.Run) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	stored, ok := m.runs[r.ID]
@@ -226,10 +226,10 @@ func (m *Memory) SetContainerID(ctx context.Context, runID, id string) error {
 	return nil
 }
 
-func (m *Memory) ListRuns(ctx context.Context, q atc.RunQuery) ([]*atc.Run, error) {
+func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchline.Run, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	var out []*atc.Run
+	var out []*perchline.Run
 	for _, id := range m.runOrder {
 		r := m.runs[id]
 		// Runs of a soft-deleted or missing agent are invisible.
@@ -262,7 +262,7 @@ func (m *Memory) ListRuns(ctx context.Context, q atc.RunQuery) ([]*atc.Run, erro
 	return out, nil
 }
 
-func (m *Memory) AppendEvent(ctx context.Context, e *atc.RunEvent) error {
+func (m *Memory) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.nextSeq[e.RunID]++
@@ -272,10 +272,10 @@ func (m *Memory) AppendEvent(ctx context.Context, e *atc.RunEvent) error {
 	return nil
 }
 
-func (m *Memory) ListEvents(ctx context.Context, runID string, afterSeq int) ([]*atc.RunEvent, error) {
+func (m *Memory) ListEvents(ctx context.Context, runID string, afterSeq int) ([]*perchline.RunEvent, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	var out []*atc.RunEvent
+	var out []*perchline.RunEvent
 	for _, e := range m.events[runID] {
 		if e.Seq > afterSeq {
 			clone := *e
@@ -298,4 +298,4 @@ func afterOrEqual(t *time.Time, s string) bool {
 	return true
 }
 
-var _ atc.Store = (*Memory)(nil)
+var _ perchline.Store = (*Memory)(nil)

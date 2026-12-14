@@ -1,4 +1,4 @@
-// Package tools holds ATC's pi extensions. The extension source is
+// Package tools holds Perchline's pi extensions. The extension source is
 // embedded here so the core can ship it without a runtime filesystem
 // dependency.
 package tools
