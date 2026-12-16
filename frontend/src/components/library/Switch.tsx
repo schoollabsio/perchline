@@ -1,0 +1,26 @@
+interface SwitchProps {
+  checked: boolean
+  onChange: (next: boolean) => void
+  disabled?: boolean
+  label?: string
+}
+
+export function Switch({ checked, onChange, disabled, label }: SwitchProps) {
+  return (
+    <span className="lib-switch-row">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label ?? 'Toggle'}
+        className="lib-switch"
+        aria-disabled={disabled || undefined}
+        disabled={disabled}
+        onClick={() => !disabled && onChange(!checked)}
+      >
+        <span className="lib-knob" />
+      </button>
+      {label ? <span className="lib-switch-label">{label}</span> : null}
+    </span>
+  )
+}

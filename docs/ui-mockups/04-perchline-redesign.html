@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Perchline — UI redesign mockup v5</title>
+<style>
+  :root{
+    --base:#242E36; --base-2:#2E3941; --panel:#3F4D56; --panel-2:#44535e; --panel-3:#4a5a66;
+    --line:#55636e; --line-2:#62707b;
+    --text:#c3ccd2; --bright:#BDE9E3; --dim:#6B848A; --muted:#5F636C;
+    --accent:#B2EDDF; --accent-soft:#BDE9E3; --accent-2:#6CA9A8; --warm:#E8C07A; --err:#FF7A7A;
+    --r-lg:10px; --r-md:9px; --r-sm:6px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:repeating-linear-gradient(45deg, var(--base) 0 2px, var(--base-2) 2px 4px);background-attachment:fixed;color:var(--text);font-family:"Inter",-apple-system,"Helvetica Neue",system-ui,sans-serif;font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+  .app{min-height:100vh;display:flex;flex-direction:column}
+  .topbar{height:64px;background:var(--base-2);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:18px;padding:0 22px;position:sticky;top:0;z-index:10}
+  .brand{display:flex;align-items:center;gap:11px;text-decoration:none;color:var(--bright)}
+  .brand-mark{width:34px;height:34px;border-radius:10px;background:var(--accent);color:#17332e;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px}
+  .brand-name{font-size:15px;font-weight:700;letter-spacing:.01em}
+  .brand-name small{display:block;font-size:9px;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:var(--dim)}
+  .tabs{display:flex;gap:4px;height:100%;align-items:center}
+  .tab{padding:8px 14px;border-radius:999px;font-size:13px;font-weight:600;color:var(--dim);cursor:pointer;border:0;background:transparent}
+  .tab.active{background:var(--panel-2);color:var(--bright)}
+  .tab:hover:not(.active){color:var(--text);background:var(--panel)}
+  .spacer{flex:1}
+  .pill-live{display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:999px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);color:var(--accent);font-size:9.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+  .pill-live .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);animation:blink 1.3s infinite}
+  @keyframes blink{50%{opacity:.35}}
+  .btn-invoke{background:var(--accent);color:#17332e;border:0;border-radius:999px;height:38px;padding:0 18px;font-size:12px;font-weight:700;letter-spacing:.05em;cursor:pointer}
+  .btn-invoke:hover{filter:brightness(1.08)}
+  .main{padding:22px 26px 34px;display:flex;flex-direction:column;gap:20px;max-width:1280px;width:100%;margin:0 auto;min-width:0}
+  h1{font-size:22px;font-weight:700;color:var(--bright);letter-spacing:-.01em}
+  h1 span{color:var(--dim);font-size:13px;font-weight:400;margin-left:8px}
+  .hero{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:20px 22px;display:grid;grid-template-columns:56px 1fr auto;gap:16px;align-items:center}
+  .hero-disc{width:56px;height:56px;border-radius:14px;background:var(--accent-2);color:#11211c;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800}
+  .kicker{font-size:28px;font-weight:700;color:var(--accent);letter-spacing:.18em;text-transform:uppercase;margin-bottom:10px}
+  .hero-title{font-size:12.5px;font-weight:600;color:var(--bright);letter-spacing:0;margin-bottom:7px}
+  .hero-meta{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--dim)}
+  .hero-meta b{color:var(--text);font-weight:600}
+  .hero-right{display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+  .spill{display:inline-flex;align-items:center;gap:7px;padding:6px 13px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+  .spill.run{background:#3d5a55;color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent-2)}
+  .spill.ok{background:var(--panel-3);color:var(--bright)}
+  .spill .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:blink 1.1s infinite}
+  .hero-actions{display:flex;gap:8px}
+  .btn-ghost{background:transparent;border:1px solid var(--line-2);color:var(--text);border-radius:10px;padding:8px 14px;font-size:12px;font-weight:600;cursor:pointer;text-decoration:none}
+  .btn-ghost:hover{border-color:var(--accent);color:var(--bright)}
+  .btn-stop{background:transparent;border:1px solid rgba(255,122,122,.45);color:var(--err);border-radius:10px;padding:8px 14px;font-size:12px;font-weight:600;cursor:pointer}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden}
+  .card-head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+  .card-head .t{font-size:13px;font-weight:700;color:var(--bright)}
+  .card-head .ct{margin-left:auto;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+  .thumb{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex:0 0 auto}
+  .t1{font-size:12px;font-weight:600;color:var(--bright);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .r-meta{margin-left:auto;text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+  .pill{padding:3px 9px;border-radius:999px;font-size:8.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+  .pill.run{background:#3d5a55;color:var(--accent)}
+  .pill.ok{background:var(--panel-3);color:var(--text)}
+  .pill.err{background:rgba(255,122,122,.16);color:var(--err)}
+  .pill.pending{background:transparent;color:var(--dim);box-shadow:inset 0 0 0 1px var(--line)}
+  .when{font-size:10.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+  .timeline{display:flex;flex-direction:column;position:relative}
+  .rail{position:absolute;left:95px;top:0;bottom:0;width:2px;background:var(--line);z-index:0}
+  .tl-row{display:grid;grid-template-columns:58px 1fr;gap:10px;align-items:center;padding:7px 12px;text-decoration:none;color:inherit;position:relative;z-index:1}
+  .tl-row:hover{background:var(--panel-2)}
+  .tl-row.selected{background:var(--base-2);border-radius:2px}
+  .tl-time{font-family:"JetBrains Mono","SF Mono",monospace;font-size:12px;font-weight:700;color:var(--bright);font-variant-numeric:tabular-nums}
+  .tl-row.future .tl-time{color:var(--accent-2)}
+  .tl-body{display:flex;align-items:center;gap:10px;min-width:0}
+  .tl-ago{font-size:10.5px;color:var(--dim);white-space:nowrap;margin-left:auto}
+  .now{display:flex;align-items:center;gap:12px;padding:4px 18px 6px;position:relative;z-index:1}
+  .now .rule{flex:1;height:1px;background:var(--line)}
+  .now .pill{font-size:9.5px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);background:var(--base-2);border-radius:999px;padding:6px 13px;white-space:nowrap}
+  .banner-desc{margin-top:9px;font-size:11.5px;line-height:1.55;color:var(--dim);max-width:560px}
+  .agent-perms{display:flex;gap:10px;flex-wrap:wrap;padding:13px 18px}
+  .perm-chip{font-size:10px;font-weight:600;color:var(--accent-2);background:#2c443f;border:1px solid var(--line);padding:4px 10px;border-radius:8px}
+  .agent-chip{display:inline-flex;align-items:center;gap:8px;font-size:11px;font-weight:600;color:var(--bright);background:var(--panel-2);border:1px solid var(--line);padding:5px 12px 5px 6px;border-radius:999px}
+  .chip-avatar{width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700}
+  .agent-id-line{font-family:"JetBrains Mono","SF Mono",monospace;font-size:11px;color:var(--dim);margin-top:5px}
+  .agent-card .id-line{font-family:"JetBrains Mono","SF Mono",monospace;font-size:10px;color:var(--dim);margin-top:3px}
+  .agent-prompt{padding:14px 18px;font-family:"JetBrains Mono","SF Mono",monospace;font-size:11.5px;line-height:1.7;color:var(--text);background:var(--panel);white-space:pre-wrap}
+  .agent-layout{display:grid;grid-template-columns:220px 1fr}
+  .agent-facts-col{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
+  .agent-facts-col .fact{background:transparent;padding:14px 18px}
+  .agent-main{background:var(--panel);display:flex;flex-direction:column}
+  .agent-detail-card .perm-chip{background:var(--panel-2);color:var(--text);border:1px solid var(--line);font-weight:500}
+  .agent-detail-card .detail-trace-head .t{font-size:9px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+  .agent-detail-card .detail-trace-head{padding:14px 18px 0}
+  .agent-detail-card .detail-trace-head{background:var(--panel);border-bottom:none}
+  .agent-last{display:flex;align-items:center;gap:12px;padding:12px 18px;font-size:11.5px;color:var(--text)}
+  .agent-perms,.agent-last{background:var(--panel)}
+  .agent-last .mono{font-family:"JetBrains Mono","SF Mono",monospace;color:var(--bright)}
+  .agent-last .when{margin-left:auto;font-size:10.5px;color:var(--dim)}
+  .switch-row{display:flex;align-items:center;gap:9px}
+  .switch-label{font-size:9.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+  .switch{width:42px;height:24px;border-radius:999px;border:0;cursor:pointer;background:var(--base-2);box-shadow:inset 0 0 0 1px var(--line-2);position:relative;flex:0 0 auto;transition:background .2s ease,box-shadow .2s ease;padding:0}
+  .switch .knob{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#8a99a3;transition:left .2s ease,background .2s ease}
+  .switch.on{background:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .switch.on .knob{left:21px;background:#17332e}
+  .agents-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .agent-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-md);padding:16px}
+  .agent-card .head{display:flex;align-items:center;gap:11px;margin-bottom:12px}
+  .avatar{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;flex:0 0 auto}
+  .agent-card .stat{display:flex;justify-content:space-between;font-size:11px;border-top:1px solid var(--line);padding-top:8px;margin-top:8px;color:var(--dim)}
+  .agent-card .stat b{color:var(--bright);font-weight:600}
+  .sect-title{display:flex;align-items:center;gap:12px}
+  .sect-title h2{font-size:13px;font-weight:700;color:var(--bright);letter-spacing:.04em;text-transform:uppercase}
+  .sect-title .line{flex:1;height:1px;background:var(--line)}
+  .sect-title .ct{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+  .back-link{display:inline-flex;align-items:center;gap:6px;color:var(--dim);font-size:11.5px;font-weight:600;cursor:pointer;text-decoration:none}
+  .back-link:hover{color:var(--bright)}
+  .detail-head{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden}
+  .detail-banner{background:var(--base-2);border-bottom:1px solid var(--line);padding:18px 22px;display:grid;grid-template-columns:72px 1fr auto;gap:18px;align-items:center}
+  .detail-disc{width:72px;height:72px;border-radius:50%;background:var(--accent-2);color:#11211c;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:800}
+  .detail-kicker{font-size:9.5px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin-bottom:5px}
+  .detail-title{font-size:20px;font-weight:700;color:var(--bright);letter-spacing:-.01em;margin-bottom:6px}
+  .detail-meta{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--dim)}
+  .detail-meta b{color:var(--text);font-weight:600}
+  .facts{display:grid;grid-template-columns:repeat(6,1fr);gap:1px;background:var(--line);border-bottom:1px solid var(--line)}
+  .fact{background:var(--panel);padding:13px 16px}
+  .fact .k{font-size:9px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+  .fact .v{font-size:13px;font-weight:600;color:var(--bright)}
+  .fact .v.mono{font-family:"JetBrains Mono","SF Mono",monospace;font-size:11px}
+  .fact .v.accent{color:var(--accent)}
+  .detail-trace-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden}
+  .detail-trace-head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+  .detail-trace-head .t{font-size:13px;font-weight:700;color:var(--bright)}
+  .detail-trace-head .ct{margin-left:auto;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+  .trace-list{position:relative;padding:10px 14px 12px}
+  .trace-list::before{content:"";position:absolute;top:14px;bottom:14px;left:80px;width:2px;background:var(--line)}
+  .trace-row{display:grid;grid-template-columns:58px 18px 1fr;position:relative;z-index:1;padding:8px 0}
+  .tdot{width:9px;height:9px;border-radius:50%;display:block}
+  .time-left{font-family:"JetBrains Mono","SF Mono",monospace;font-size:10.5px;font-weight:600;color:var(--dim);font-variant-numeric:tabular-nums;text-align:right;padding-top:4px}
+  .rail-dot{position:relative;display:flex;justify-content:center;padding-top:4px}
+  .text{background:var(--accent)} .tool{background:var(--accent-2)} .sys{background:var(--muted)} .done{background:var(--accent)}
+  .trace-body{min-width:0}
+  .trace-head{display:flex;align-items:center;gap:7px}
+  .trace-role{font-size:8.5px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;color:var(--dim)}
+  .trace-msg{font-size:12px;color:var(--text);margin-top:3px;line-height:1.55}
+  .trace-msg b{color:var(--bright)}
+  .trace-msg pre{font-family:"JetBrains Mono","SF Mono",monospace;font-size:10.5px;line-height:1.6;background:var(--base-2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:6px;color:var(--text);white-space:pre-wrap;word-break:break-word}
+  .tag{font-size:8.5px;font-weight:700;letter-spacing:.1em;color:var(--accent-2);background:#2c443f;padding:2px 8px;border-radius:6px;text-transform:uppercase}
+  .detail-actions{display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+  .sect-title.between{margin-top:24px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <a class="brand" href="#"><span class="brand-mark">P</span><span class="brand-name">Perchline<small>Control Surface</small></span></a>
+    <nav class="tabs"><button class="tab active">Inspector</button><button class="tab">Agents</button><button class="tab">Providers</button><button class="tab">Secrets</button></nav>
+    <div class="spacer"></div>
+    <span class="pill-live"><span class="dot"></span>container · live</span>
+    <button class="btn-invoke">+ Invoke</button>
+  </header>
+
+  <main class="main">
+    <div class="card">
+      <div class="card-head"><span class="t">Timeline</span><span class="ct">3 upcoming · 5 recent</span></div>
+      <div class="timeline">
+      <div class="rail"></div>
+        <a class="tl-row future" href="#detail">
+          <span class="tl-time">14:15</span>
+          <div class="tl-body"><div class="thumb" style="background:#6CA9A8;color:#11211c">D</div><div style="flex:1;min-width:0"><div class="t1">Summarize the last 12 days of infra incident notes</div></div><span class="tl-ago">in 4h 50m</span></div>
+        </a>
+        <a class="tl-row future" href="#detail">
+          <span class="tl-time">12:00</span>
+          <div class="tl-body"><div class="thumb" style="background:#8b5cf6;color:#fff">R</div><div style="flex:1;min-width:0"><div class="t1">Weekly digest for the team</div></div><span class="tl-ago">in 2h 45m</span></div>
+        </a>
+        <a class="tl-row future" href="#detail">
+          <span class="tl-time">10:30</span>
+          <div class="tl-body"><div class="thumb" style="background:#E8C07A;color:#3a2a06">C</div><div style="flex:1;min-width:0"><div class="t1">Nightly test-run check</div></div><span class="tl-ago">in 1h 12m</span></div>
+        </a>
+        <div class="now"><span class="rule"></span><span class="pill">now · 09:02</span><span class="rule"></span></div>
+        <a class="tl-row selected" href="#detail">
+          <span class="tl-time">09:00</span>
+          <div class="tl-body"><div class="thumb" style="background:#6CA9A8;color:#11211c">D</div><div style="flex:1;min-width:0"><div class="t1">Summarize the last 12 days of infra incident notes</div></div><div class="r-meta"><span class="pill run">running</span><span class="when">02:41</span></div></div>
+        </a>
+        <a class="tl-row" href="#detail">
+          <span class="tl-time">08:58</span>
+          <div class="tl-body"><div class="thumb" style="background:#E8C07A;color:#3a2a06">C</div><div style="flex:1;min-width:0"><div class="t1">Triage unread GitHub issues</div></div><div class="r-meta"><span class="pill ok">ok</span><span class="when">0:58</span></div></div>
+        </a>
+        <a class="tl-row" href="#detail">
+          <span class="tl-time">08:02</span>
+          <div class="tl-body"><div class="thumb" style="background:#8b5cf6;color:#fff">R</div><div style="flex:1;min-width:0"><div class="t1">Weekly digest for the team</div></div><div class="r-meta"><span class="pill err">error</span><span class="when">1:12</span></div></div>
+        </a>
+        <a class="tl-row" href="#detail">
+          <span class="tl-time">06:04</span>
+          <div class="tl-body"><div class="thumb" style="background:#6CA9A8;color:#11211c">D</div><div style="flex:1;min-width:0"><div class="t1">Draft follow-ups for open PRs</div></div><div class="r-meta"><span class="pill ok">ok</span><span class="when">3:04</span></div></div>
+        </a>
+        <a class="tl-row" href="#detail">
+          <span class="tl-time">05:30</span>
+          <div class="tl-body"><div class="thumb" style="background:#E8C07A;color:#3a2a06">C</div><div style="flex:1;min-width:0"><div class="t1">Daily scan of repo PRs</div></div><div class="r-meta"><span class="pill ok">ok</span><span class="when">2:17</span></div></div>
+        </a>
+      </div>
+    </div>
+
+    <div class="sect-title"><h2>Agents</h2><div class="line"></div><span class="ct">3</span></div>
+    <div class="agents-grid">
+      <div class="agent-card"><div class="head"><div class="avatar" style="background:#6CA9A8;color:#11211c">D</div><div><div class="t1">Delegate Planner</div><div class="id-line">delegate-planner</div></div></div><div class="stat"><span>Cron</span><b>every day at 09:00</b></div><div class="stat"><span>Model</span><b>sonnet-4</b></div><div class="stat"><span>delegates</span><b>triage-bot, digest-writer</b></div><div class="stat"><span>Last Run</span><b>2026-12-11 09:00</b></div><div class="stat"><span>Next</span><b>2026-12-12 09:00</b></div></div>
+      <div class="agent-card"><div class="head"><div class="avatar" style="background:#E8C07A;color:#3a2a06">C</div><div><div class="t1">Triage Bot</div><div class="id-line">triage-bot</div></div></div><div class="stat"><span>None</span><b>—</b></div><div class="stat"><span>Model</span><b>haiku-3</b></div><div class="stat"><span>delegates</span><b>—</b></div><div class="stat"><span>Last Run</span><b>2026-12-11 08:58</b></div></div>
+      <div class="agent-card"><div class="head"><div class="avatar" style="background:#5F636C;color:#fff">R</div><div><div class="t1">Digest Writer</div><div class="id-line">digest-writer</div></div></div><div class="stat"><span>Interval</span><b>6h 00m 00s</b></div><div class="stat"><span>Model</span><b>sonnet-4</b></div><div class="stat"><span>delegates</span><b>—</b></div><div class="stat"><span>Last Run</span><b>2026-12-11 03:00</b></div><div class="stat"><span>Next</span><b>2026-12-11 09:00</b></div></div>
+    </div>
+
+    <!-- ============ run detail page ============ -->
+    <div class="sect-title between"><h2>Run detail — /runs/9f21…7e</h2><div class="line"></div></div>
+    <a class="back-link" href="#">← Back to inspector</a>
+
+    <section class="detail-head" id="detail">
+      <div class="detail-banner">
+        <div class="detail-disc">D</div>
+        <div>
+          <div class="detail-title">Summarize the last 12 days of infra incident notes</div>
+          <div class="detail-meta"><span><b>Delegate Planner</b> · scheduled 09:00</span><span><b>model</b> claude-sonnet-4</span><span><b>provider</b> anthropic</span><span><b>started</b> 09:00:00 · 02:41</span></div>
+        </div>
+        <div class="detail-actions">
+          <div class="spill run"><span class="dot"></span>running</div>
+          <div class="hero-actions"><a class="btn-ghost" href="#">⬇ Download session</a><button class="btn-stop">Stop</button></div>
+        </div>
+      </div>
+      <div class="facts">
+        <div class="fact"><div class="k">Status</div><div class="v accent">Running</div></div>
+        <div class="fact"><div class="k">Trigger</div><div class="v">Scheduled</div></div>
+        <div class="fact"><div class="k">Events</div><div class="v mono">14</div></div>
+        <div class="fact"><div class="k">Duration</div><div class="v mono">02:41</div></div>
+        <div class="fact"><div class="k">Cost</div><div class="v mono">$0.0234</div></div>
+        <div class="fact"><div class="k">Health</div><div class="v">Healthy</div></div>
+      </div>
+    </section>
+
+    <div class="detail-trace-card">
+      <div class="detail-trace-head"><span class="t">Full session</span><span class="ct">14 events · 09:00:01 → 09:02:41</span></div>
+      <div class="trace-list">
+        <div class="trace-row"><span class="time-left">09:00:01</span><span class="rail-dot"><span class="tdot sys"></span></span><div class="trace-body"><div class="trace-head"><span class="trace-role">Prompt</span></div><div class="trace-msg">summarize 12 days of incident notes. Group by severity, list sev-1s first.</div></div></div>
+        <div class="trace-row"><span class="time-left">09:00:04</span><span class="rail-dot"><span class="tdot tool"></span></span><div class="trace-body"><div class="trace-head"><span class="trace-role">Tool</span><span class="tag">grep</span></div><div class="trace-msg">Searching <b>incidents/*.md</b> for severity tags</div><div class="trace-msg"><pre>14 files matched
+severity: sev-1 — 2026-11-30 · 2026-12-06 · 2026-12-10
+severity: sev-2 — 7 files
+severity: sev-3 — 4 files</pre></div></div></div>
+        <div class="trace-row"><span class="time-left">09:00:12</span><span class="rail-dot"><span class="tdot text"></span></span><div class="trace-body"><div class="trace-head"><span class="trace-role">Assistant</span></div><div class="trace-msg">Grouping by severity — <b>3 sev-1</b>, 7 sev-2, 4 sev-3. Sorting sev-1s first:</div></div></div>
+        <div class="trace-row"><span class="time-left">09:00:31</span><span class="rail-dot"><span class="tdot tool"></span></span><div class="trace-body"><div class="trace-head"><span class="trace-role">Tool</span><span class="tag">write</span></div><div class="trace-msg">Writing <b>digest.md</b> with 3 sections</div></div></div>
+        <div class="trace-row"><span class="time-left">09:02:41</span><span class="rail-dot"><span class="tdot done"></span></span><div class="trace-body"><div class="trace-head"><span class="trace-role">Agent settled</span></div><div class="trace-msg">Done — 3 sections written, <b>14 events</b>, took 02:41</div></div></div>
+      </div>
+    </div>
+
+    <!-- ============ agent detail page ============ -->
+    <div class="sect-title between"><h2>Agent detail — /agents/delegate-planner</h2><div class="line"></div></div>
+    <a class="back-link" href="#">← Back to agents</a>
+
+    <section class="detail-head agent-detail-card">
+      <div class="detail-banner">
+        <div class="detail-disc" style="background:#6CA9A8;color:#11211c;font-size:26px">D</div>
+        <div>
+          <div class="detail-title">Delegate Planner</div>
+          <div class="agent-id-line">delegate-planner</div>
+          <p class="banner-desc">Summarizes the last 12 days of infra incident notes into a single digest, delegates the write step to triage-bot.</p>
+        </div>
+        <div class="detail-actions">
+          <div class="switch-row"><span class="switch-label">Enabled</span><button class="switch on" role="switch" aria-checked="true" aria-label="Enable agent"><span class="knob"></span></button></div>
+          <div class="hero-actions"><button class="btn-stop">Delete</button></div>
+        </div>
+      </div>
+      <div class="agent-layout"><aside class="agent-facts-col">
+        <div class="fact"><div class="k">Model</div><div class="v mono">claude-sonnet-4</div></div>
+        <div class="fact"><div class="k">Provider</div><div class="v">anthropic</div></div>
+        <div class="fact"><div class="k">Runtime</div><div class="v mono">30s</div></div>
+        <div class="fact"><div class="k">Rounds</div><div class="v mono">5</div></div>
+        <div class="fact"><div class="k">Schedule</div><div class="v mono">0 9 * * *</div></div>
+        <div class="fact"><div class="k">Next</div><div class="v mono">12-12 09:00</div></div>
+      </aside><div class="agent-main">
+        <div class="detail-trace-head"><span class="t">Prompt</span></div>
+        <div class="agent-prompt">You are the delegate-planner. Summarize the last 12 days of infra incident notes. Group by severity, list sev-1s first.</div>
+
+        <div class="detail-trace-head"><span class="t">Delegates</span></div>
+        <div class="agent-perms">
+          <span class="agent-chip"><span class="chip-avatar" style="background:#E8C07A;color:#3a2a06">C</span>triage-bot</span>
+          <span class="agent-chip"><span class="chip-avatar" style="background:#5F636C;color:#fff">R</span>digest-writer</span>
+        </div>
+
+        <div class="detail-trace-head"><span class="t">Permissions</span></div>
+        <div class="agent-perms">
+          <span class="perm-chip mono">net: api.anthropic.com</span>
+          <span class="perm-chip mono">read: incidents/*.md</span>
+          <span class="perm-chip mono">env: GITHUB_TOKEN</span>
+        </div>
+      </div></div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

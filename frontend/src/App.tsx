@@ -36,7 +36,9 @@ export default function App() {
 
   return (
     <div className="shell">
-      <Topbar onMessage={route === 'inspector' ? () => setSendOpen(true) : undefined} />
+      {route !== 'library' && (
+        <Topbar onMessage={route === 'inspector' ? () => setSendOpen(true) : undefined} />
+      )}
       <SendMessageDialog
         open={sendOpen}
         onClose={() => setSendOpen(false)}
