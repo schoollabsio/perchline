@@ -172,6 +172,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 export const api = {
   health: () => get<Health>('/v1/health'),
   agents: () => get<AgentView[]>('/v1/agents'),
+  agent: (id: string) => get<AgentView>(`/v1/agents/${encodeURIComponent(id)}`),
   runs: (limit = 8) => get<Run[]>(`/v1/runs?limit=${limit}`),
   run: (id: string) => get<Run>(`/v1/runs/${encodeURIComponent(id)}`),
   events: (id: string) => get<RunEvent[]>(`/v1/runs/${encodeURIComponent(id)}/events`),

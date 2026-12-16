@@ -36,3 +36,11 @@ export function truncate(s: string, n = 90): string {
   const t = (s ?? '').trim().replace(/\s+/g, ' ')
   return t.length <= n ? t : `${t.slice(0, n - 1)}…`
 }
+
+/** Local HH:MM for an ISO timestamp (blank if missing). */
+export function hhmmOf(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit' })
+}
