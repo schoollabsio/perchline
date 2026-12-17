@@ -21,6 +21,7 @@ func cmdServe(args []string) error {
 	ef := &execFlags{}
 	ef.add(fs)
 	port := fs.String("port", envOr("PERCHLINE_PORT", "8080"), "listen port")
+	bind := fs.String("bind", envOr("PERCHLINE_BIND", ":"), "interface to bind to: ':'/empty = all interfaces (default), e.g. '127.0.0.1' = loopback only")
 	maxConc := fs.Int("max-conc", intOrEnv("PERCHLINE_MAX_CONC", 4), "worker pool size")
 	logLevel := fs.String("log-level", envOr("PERCHLINE_LOG_LEVEL", "info"), "log level")
 	dev := fs.Bool("dev", envOr("PERCHLINE_DEV", "false") == "true", "dev mode: enable the component library at /components")
@@ -50,7 +51,7 @@ func cmdServe(args []string) error {
 	srv, err := perchline.New(perchline.Options{
 		DataDir:      *cf.dataDir,
 		ConfigPath:   cfgPath,
-		Listen:       ":" + *port,
+		Listen:       listenAddr(*bind, *port),
 		MaxConc:      *maxConc,
 		PiBinary:     *cf.piBin,
 		DenoBinary:   *cf.denoBin,
@@ -96,7 +97,7 @@ func cmdServe(args []string) error {
 	}
 
 	// Start the HTTP API. Serve runs in the background until shutdown.
-	addr := ":" + *port
+	addr := listenAddr(*bind, *port)
 	httpSrv := &http.Server{
 		Addr:    addr,
 		Handler: srv.Handler(),
@@ -143,6 +144,16 @@ func resolveConfigPath(cf *commonFlags) string {
 		return candidate
 	}
 	return ""
+}
+
+// listenAddr builds the listen address from a bind host and a port. An empty
+// bind is equivalent to ":" (all interfaces). A plain host or ":" is joined
+// with the port; callers must not pass a pre-joined "host:port" address.
+func listenAddr(bind, port string) string {
+	if bind == "" || bind == ":" {
+		return ":" + port
+	}
+	return bind + ":" + port
 }
 
 func intOrEnv(key string, def int) int {

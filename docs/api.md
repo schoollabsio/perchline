@@ -613,6 +613,7 @@ pending ──▶ running* ──▶ ok
 | flag | env | default | meaning |
 |------|-----|---------|---------|
 | `--port` | `PERCHLINE_PORT` | `8080` | listen port |
+| `--bind` | `PERCHLINE_BIND` | `:` | interface to bind to. `:` / empty = all interfaces (default); e.g. `127.0.0.1` = loopback only |
 | `--data-dir` | `PERCHLINE_DATA_DIR` | `~/.perchline` | SQLite DB + agent workspaces + logs |
 | `--config` | `PERCHLINE_CONFIG` | `<data-dir>/agents.yaml` | YAML config: init source only (see below). When the flag is unset, Perchline defaults to the data dir's canonical `agents.yaml` when one is present |
 | `--max-conc` | `PERCHLINE_MAX_CONC` | `4` | worker pool size |
