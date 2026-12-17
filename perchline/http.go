@@ -62,6 +62,11 @@ func (s *Server) Handler() http.Handler {
 	r.Post("/v1/runs/{id}/stop", s.handleStopRun)
 	r.Get("/v1/runs", s.handleListRuns)
 
+	// AI chat panel: history, streaming message, reset, and proposal approve.
+	r.Get("/v1/chat", s.handleGetChat)
+	r.Post("/v1/chat/message", s.handleSendChat)
+	r.Post("/v1/chat/reset", s.handleResetChat)
+	r.Post("/v1/chat/approve", s.handleApproveProposal)
 	// The embedded SPA: serves /, assets, and /components (dev mode only).
 	s.registerUI(r)
 
@@ -223,67 +228,15 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	a := in.Agent
-	if a.ID == "" {
-		err := errors.New("agent id is required")
-		writeErr(w, http.StatusBadRequest, err, "")
-		return
-	}
-	// Validate the schedule up front so a bad arm is rejected at write time
-	// instead of being silently dropped by the scheduler. An empty schedule
-	// (neither cron nor interval) normalizes to nil — "no schedule".
-	if a.Schedule != nil {
-		if err := ValidateSchedule(a.Schedule); err != nil {
+	created, err := s.createAgent(req.Context(), &a)
+	if err != nil {
+		var ve *ValidationError
+		if errors.As(err, &ve) {
 			writeErr(w, http.StatusBadRequest, err, a.ID)
 			return
 		}
-		if a.Schedule.IsEmpty() {
-			a.Schedule = nil
-		}
-	}
-	// A custom-provider agent must reference a valid entry in the shared
-	// registry (for its explicit or inferred provider). Reject the write otherwise.
-	registry, err := s.registryFor(req.Context())
-	if err != nil {
 		s.writeAPIError(w, err, a.ID)
 		return
-	}
-	if problems := ProviderProblems(registry, a.Provider, a.Model); len(problems) > 0 {
-		writeErr(w, http.StatusBadRequest, errors.New(strings.Join(problems, "; ")), a.ID)
-		return
-	}
-	a.Source = SourceAPI
-	if err := s.validateDelegateTargets(req.Context(), a.ID, a.DelegateTargets); err != nil {
-		writeErr(w, http.StatusBadRequest, err, a.ID)
-		return
-	}
-	now := time.Now().UTC()
-
-	created := false
-	existing, err := s.store.GetAgent(req.Context(), a.ID)
-	if err != nil && !errors.Is(err, ErrAgentNotFound) {
-		s.writeAPIError(w, err, a.ID)
-		return
-	}
-	if existing != nil && existing.Deleted() {
-		// Soft-deleted: the agent is invisible and must not be resurrected via create.
-		s.writeAPIError(w, ErrAgentNotFound, a.ID)
-		return
-	}
-	if existing == nil {
-		a.CreatedAt = now
-		a.UpdatedAt = now
-		if err := s.store.CreateAgent(req.Context(), &a); err != nil {
-			s.writeAPIError(w, err, a.ID)
-			return
-		}
-		created = true
-	} else {
-		a.CreatedAt = existing.CreatedAt
-		a.UpdatedAt = now
-		if err := s.store.UpdateAgent(req.Context(), &a); err != nil {
-			s.writeAPIError(w, err, a.ID)
-			return
-		}
 	}
 	s.rearmSchedules(req.Context())
 	s.syncYAMLSnapshot(req.Context())
@@ -355,17 +308,6 @@ func (s *Server) handleListAgents(w http.ResponseWriter, req *http.Request) {
 // 404 if the agent does not exist.
 func (s *Server) handleUpdateAgent(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
-
-	existing, err := s.store.GetAgent(req.Context(), id)
-	if err != nil {
-		s.writeAPIError(w, err, id)
-		return
-	}
-	if existing.Deleted() {
-		s.writeAPIError(w, ErrAgentNotFound, id)
-		return
-	}
-
 	rawBody, err := io.ReadAll(req.Body)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err, id)
@@ -376,101 +318,19 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusBadRequest, err, id)
 		return
 	}
-	// Distinguish a missing schedule key (preserve the stored schedule) from an
-	// explicit null (clear it) with a probe: absent → preserve, null → clear,
-	// object → validate and apply.
-	var probe map[string]any
-	_ = json.Unmarshal(rawBody, &probe)
-	schedulePresent := false
-	scheduleIsNull := false
-	if v, ok := probe["schedule"]; ok {
-		schedulePresent = true
-		scheduleIsNull = v == nil
-	}
-
-	a := *existing
-	if in.Name != nil {
-		a.Name = *in.Name
-	}
-	if in.Description != nil {
-		a.Description = *in.Description
-	}
-	if in.Prompt != nil {
-		a.Prompt = *in.Prompt
-	}
-	if in.Model != nil {
-		a.Model = *in.Model
-	}
-	if in.Provider != nil {
-		a.Provider = *in.Provider
-	}
-	if in.MaxRuntime != nil {
-		a.MaxRuntime = *in.MaxRuntime
-	}
-	if in.MaxRounds != nil {
-		a.MaxRounds = *in.MaxRounds
-	}
-	if in.Enabled != nil {
-		a.Enabled = *in.Enabled
-	}
-	if in.ModelOpts != nil {
-		a.ModelOpts = *in.ModelOpts
-	}
-	if in.Permissions != nil {
-		a.Permissions = *in.Permissions
-	}
-	if in.Imports != nil {
-		a.Imports = *in.Imports
-	}
-	if schedulePresent {
-		if scheduleIsNull {
-			a.Schedule = nil
-		} else {
-			if in.Schedule == nil { // object failed decode — defensive
-				in.Schedule = &Schedule{}
-			}
-			if err := ValidateSchedule(in.Schedule); err != nil {
-				writeErr(w, http.StatusBadRequest, err, id)
-				return
-			}
-			if in.Schedule.IsEmpty() {
-				a.Schedule = nil // empty object clears the schedule
-			} else {
-				a.Schedule = in.Schedule
-			}
-		}
-	}
-	if in.DelegateTargets != nil {
-		a.DelegateTargets = *in.DelegateTargets
-	}
-	if in.WebhookSecret != nil {
-		a.WebhookSecret = *in.WebhookSecret
-	}
-	registry, err := s.registryFor(req.Context())
+	a, err := s.updateAgent(req.Context(), id, in, rawBody)
 	if err != nil {
-		s.writeAPIError(w, err, id)
-		return
-	}
-	if problems := ProviderProblems(registry, a.Provider, a.Model); len(problems) > 0 {
-		writeErr(w, http.StatusBadRequest, errors.New(strings.Join(problems, "; ")), id)
-		return
-	}
-	if err := s.validateDelegateTargets(req.Context(), id, a.DelegateTargets); err != nil {
-		writeErr(w, http.StatusBadRequest, err, id)
-		return
-	}
-	a.ID = id
-	a.Source = SourceAPI
-	a.CreatedAt = existing.CreatedAt
-	a.UpdatedAt = time.Now().UTC()
-
-	if err := s.store.UpdateAgent(req.Context(), &a); err != nil {
+		var ve *ValidationError
+		if errors.As(err, &ve) {
+			writeErr(w, http.StatusBadRequest, err, id)
+			return
+		}
 		s.writeAPIError(w, err, id)
 		return
 	}
 	s.rearmSchedules(req.Context())
 	s.syncYAMLSnapshot(req.Context())
-	writeJSON(w, http.StatusOK, agentResponse(&a))
+	writeJSON(w, http.StatusOK, agentResponse(a))
 }
 
 // --- providers ---
@@ -575,10 +435,6 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if err := validProviderName(in.Name); err != nil {
-		writeErr(w, http.StatusBadRequest, err, in.Name)
-		return
-	}
 	p := CustomProvider{
 		BaseURL:    in.BaseURL,
 		API:        in.API,
@@ -586,17 +442,16 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) 
 		APIKeyEnv:  in.APIKeyEnv,
 		Models:     in.Models,
 	}
-	// Validate the entry itself (no agent context — no model check).
-	if problems := ProviderEntryProblems(in.Name, p, ""); len(problems) > 0 {
-		writeErr(w, http.StatusBadRequest, errors.New(strings.Join(problems, "; ")), in.Name)
-		return
-	}
-	ctx := req.Context()
-	if err := s.store.CreateProvider(ctx, in.Name, p); err != nil {
+	if err := s.createProvider(req.Context(), in.Name, p); err != nil {
+		var ve *ValidationError
+		if errors.As(err, &ve) {
+			writeErr(w, http.StatusBadRequest, err, in.Name)
+			return
+		}
 		s.writeAPIError(w, err, in.Name)
 		return
 	}
-	agents, err := s.store.ListAgents(ctx, ListOpts{})
+	agents, err := s.store.ListAgents(req.Context(), ListOpts{})
 	if err != nil {
 		s.writeAPIError(w, err, in.Name)
 		return
@@ -604,7 +459,6 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) 
 	s.syncYAMLSnapshot(req.Context())
 	writeJSON(w, http.StatusCreated, providerViewFor(in.Name, p, agents))
 }
-
 func (s *Server) handleGetProvider(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
 	ctx := req.Context()
@@ -634,37 +488,18 @@ type providerUpdate struct {
 func (s *Server) handleUpdateProvider(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
 	ctx := req.Context()
-	existing, err := s.store.GetProvider(ctx, name)
-	if err != nil {
-		s.writeAPIError(w, err, name)
-		return
-	}
 	var in providerUpdate
 	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err, name)
 		return
 	}
-	merged := *existing
-	if in.BaseURL != nil {
-		merged.BaseURL = *in.BaseURL
-	}
-	if in.API != nil {
-		merged.API = *in.API
-	}
-	if in.AuthHeader != nil {
-		merged.AuthHeader = *in.AuthHeader
-	}
-	if in.APIKeyEnv != nil {
-		merged.APIKeyEnv = *in.APIKeyEnv
-	}
-	if in.Models != nil {
-		merged.Models = *in.Models
-	}
-	if problems := ProviderEntryProblems(name, merged, ""); len(problems) > 0 {
-		writeErr(w, http.StatusBadRequest, errors.New(strings.Join(problems, "; ")), name)
-		return
-	}
-	if err := s.store.UpdateProvider(ctx, name, merged); err != nil {
+	merged, err := s.updateProvider(ctx, name, in)
+	if err != nil {
+		var ve *ValidationError
+		if errors.As(err, &ve) {
+			writeErr(w, http.StatusBadRequest, err, name)
+			return
+		}
 		s.writeAPIError(w, err, name)
 		return
 	}
@@ -673,53 +508,34 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, name)
 		return
 	}
-	s.syncYAMLSnapshot(req.Context())
-	writeJSON(w, http.StatusOK, providerViewFor(name, merged, agents))
+	s.syncYAMLSnapshot(ctx)
+	writeJSON(w, http.StatusOK, providerViewFor(name, *merged, agents))
 }
-
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
 	ctx := req.Context()
-	if _, err := s.store.GetProvider(ctx, name); err != nil {
-		s.writeAPIError(w, err, name)
-		return
-	}
-	// Block the delete while any agent references the provider — the agent
-	// would silently break. Return the referencing agents so the UI can tell
-	// the user exactly what to fix.
-	agents, err := s.store.ListAgents(ctx, ListOpts{})
+	err := s.deleteProvider(ctx, name)
 	if err != nil {
-		s.writeAPIError(w, err, name)
-		return
-	}
-	var referencing []string
-	for _, a := range agents {
-		if resolveProviderForAgent(a.Provider, a.Model) == name {
-			referencing = append(referencing, a.ID)
+		var inUse *ProviderInUseError
+		if errors.As(err, &inUse) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(apiErrorBody{Error: &APIError{
+				Type:    "provider_in_use",
+				Message: err.Error(),
+				AgentID: name,
+			}})
+			return
 		}
-	}
-	if len(referencing) > 0 {
-		sort.Strings(referencing)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusConflict)
-		_ = json.NewEncoder(w).Encode(apiErrorBody{Error: &APIError{
-			Type:    "provider_in_use",
-			Message: fmt.Sprintf("provider %q is referenced by %d agent(s): %s", name, len(referencing), strings.Join(referencing, ", ")),
-			AgentID: name,
-		}})
-		return
-	}
-	if err := s.store.DeleteProvider(ctx, name); err != nil {
 		s.writeAPIError(w, err, name)
 		return
 	}
 	s.syncYAMLSnapshot(ctx)
 	w.WriteHeader(http.StatusNoContent)
 }
-
 func (s *Server) handleDeleteAgent(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
-	if err := s.store.DeleteAgent(req.Context(), id); err != nil {
+	if err := s.deleteAgent(req.Context(), id); err != nil {
 		s.writeAPIError(w, err, id)
 		return
 	}
@@ -727,7 +543,6 @@ func (s *Server) handleDeleteAgent(w http.ResponseWriter, req *http.Request) {
 	s.syncYAMLSnapshot(req.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
-
 func (s *Server) handleGetAgent(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	a, err := s.store.GetAgent(req.Context(), id)

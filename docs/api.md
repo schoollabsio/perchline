@@ -379,6 +379,46 @@ data: {"id":1,"run_id":"...","seq":1,"type":"text","data":"..."}
 
 Clients listen on the **`event:` name** (the `RunEvent.type`). The stream closes cleanly when the run reaches a terminal status or on `complete`/`error`.
 
+### `GET /v1/chat` — read the chat history
+
+Returns the persisted single chat history: `{messages, summary, provider, model, proposals}`.
+`summary` holds the compacted summary of older turns once compaction kicks in (see below). `proposals` lists the staged mutation proposals (see below); absent/empty array is normal.
+
+### `POST /v1/chat/message` — send a message (SSE)
+
+Body: `{provider, model, content, page}`. Streams Server-Sent Events over `text/event-stream`:
+
+- `event: start` — `{provider, model}`
+- `event: tool` — `{id, name, description, result?}` — a read-only or propose-* tool executed
+- `event: proposal` — `{id, kind, target, description, body, created_at, status, error?}` — a mutation was staged, not applied
+- `event: compacted` — `{summary, messages_before, messages_after}` — older turns were folded into `history.summary`; the verbatim tail is kept
+- `event: message` — `{content, tool_calls, tool_results}` — the assistant's final reply for the turn
+- `event: done` — `{provider, model}`
+- `event: error` — `{message}`
+
+`content` is required. `page` is optional `{route, path, entity}` page context injected into the system prompt. Only **openai-compatible** `/chat/completions` providers are wired for the chat loop today (see §Known limits). Secret values are never read by the assistant — only presence metadata.
+
+### `POST /v1/chat/reset` — clear the history
+
+Wipes `chat.json` (messages and proposals) and returns the empty history.
+
+### `POST /v1/chat/approve` — apply or reject a staged proposal
+
+Body: `{proposal_id, action: "apply" | "reject"}`. The proposal must be `pending` — re-approving an already-terminal proposal is idempotent (returns the current state without re-applying). Apply executes the mutation through the same validation and side-effects as the equivalent `/v1` HTTP route (agent create/update/delete, provider create/update/delete); a failure leaves the proposal in `failed` status with the error message. Reject marks the proposal `rejected`. Returns the proposal (plus `result` on a successful apply). Unknown proposals return 404.
+
+### Proposal (staged mutation)
+
+| field | type | notes |
+|-------|------|-------|
+| `id` | string | `prop_` + 8 hex chars |
+| `kind` | string | `agent_create` / `agent_update` / `agent_delete` / `provider_create` / `provider_update` / `provider_delete` |
+| `target` | string | agent/provider id the proposal targets |
+| `description` | string | short human summary |
+| `body` | object | the full change payload (never a secret value) |
+| `created_at` | string | RFC 3339 |
+| `status` | string | `pending` / `applied` / `rejected` / `failed` |
+| `error` | string | set on `failed` apply |
+
 ---
 
 ## Data models

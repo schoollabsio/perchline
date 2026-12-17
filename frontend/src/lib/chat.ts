@@ -1,0 +1,135 @@
+// Typed client for Perchline's AI chat panel (/v1/chat).
+
+export interface ChatToolCall {
+  id: string
+  name: string
+  arguments: any
+}
+
+export interface ChatToolResult {
+  call_id: string
+  description: string
+  result: any
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+  tool_calls?: ChatToolCall[]
+  tool_results?: ChatToolResult[]
+  created_at: string
+}
+
+export interface ChatHistory {
+  messages: ChatMessage[]
+  summary?: string
+  provider?: string
+  model?: string
+  proposals?: Proposal[]
+}
+
+export async function loadChat(): Promise<ChatHistory> {
+  const res = await fetch('/v1/chat', { headers: { Accept: 'application/json' } })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const h = (await res.json()) as ChatHistory
+  return { ...h, messages: h.messages ?? [], proposals: h.proposals ?? [] }
+}
+
+export async function resetChat(): Promise<ChatHistory> {
+  const res = await fetch('/v1/chat/reset', { method: 'POST', headers: { Accept: 'application/json' } })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const h = (await res.json()) as ChatHistory
+  return { ...h, messages: h.messages ?? [], proposals: h.proposals ?? [] }
+}
+
+export type ChatEvent =
+  | { type: 'start'; provider: string; model: string }
+  | { type: 'tool'; id: string; name: string; description: string; result?: any }
+  | { type: 'message'; content: string; tool_calls: number; tool_results: number }
+  | { type: 'done'; provider: string; model: string }
+  | { type: 'error'; message: string }
+  | { type: 'proposal'; proposal: Proposal }
+  | { type: 'compacted'; summary: string }
+
+async function parseSSE(res: Response, onEvent: (ev: ChatEvent) => void) {
+  const reader = res.body?.getReader()
+  if (!reader) return
+  const decoder = new TextDecoder()
+  let buf = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    const parts = buf.split('\n\n')
+    buf = parts.pop() ?? ''
+    for (const part of parts) {
+      let event = ''
+      let data = ''
+      for (const line of part.split('\n')) {
+        if (line.startsWith('event: ')) event = line.slice(7)
+        else if (line.startsWith('data: ')) data += line.slice(6)
+      }
+      if (!event || !data) continue
+      let parsed: any = null
+      try { parsed = JSON.parse(data) } catch { continue }
+      if (event === 'start') onEvent({ type: 'start', provider: parsed.provider, model: parsed.model })
+      else if (event === 'tool') onEvent({ type: 'tool', id: parsed.id, name: parsed.name, description: parsed.description, result: parsed.result })
+      else if (event === 'message') onEvent({ type: 'message', content: parsed.content, tool_calls: parsed.tool_calls, tool_results: parsed.tool_results })
+      else if (event === 'done') onEvent({ type: 'done', provider: parsed.provider, model: parsed.model })
+      else if (event === 'error') onEvent({ type: 'error', message: parsed.message })
+      else if (event === 'proposal') onEvent({ type: 'proposal', proposal: parsed as Proposal })
+      else if (event === 'compacted') onEvent({ type: 'compacted', summary: parsed.summary })
+    }
+  }
+}
+
+export async function sendChat(opts: {
+  provider: string
+  model: string
+  content: string
+  page: any
+  signal?: AbortSignal
+  onEvent: (ev: ChatEvent) => void
+}): Promise<void> {
+  const res = await fetch('/v1/chat/message', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({
+      provider: opts.provider,
+      model: opts.model,
+      content: opts.content,
+      page: opts.page,
+    }),
+    signal: opts.signal,
+  })
+  if (!res.ok) {
+    let message = `HTTP ${res.status}`
+    try {
+      const b = await res.json()
+      if (b?.error?.message) message = b.error.message
+    } catch { /* keep status */ }
+    throw new Error(message)
+  }
+  await parseSSE(res, opts.onEvent)
+}
+
+export interface Proposal {
+  id: string
+  kind: 'agent_create' | 'agent_update' | 'agent_delete' | 'provider_create' | 'provider_update' | 'provider_delete'
+  target: string
+  description: string
+  body: any
+  created_at: string
+  status: 'pending' | 'applied' | 'rejected' | 'failed'
+  error?: string
+}
+
+export async function approveProposal(proposalId: string, action: 'apply' | 'reject'): Promise<{ proposal: Proposal; result?: any; error?: string }> {
+  const res = await fetch('/v1/chat/approve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ proposal_id: proposalId, action }),
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return await res.json()
+}

@@ -3,7 +3,7 @@ import { api } from '../lib/api'
 import { navigate, usePathname } from '../lib/router'
 
 /** Top shell bar: brand · single tab · execution-mode pill. */
-export function Topbar({ onMessage }: { onMessage?: () => void }) {
+export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?: () => void }) {
   const path = usePathname()
   const [exec, setExec] = useState<string | null>(null)
 
@@ -61,6 +61,14 @@ export function Topbar({ onMessage }: { onMessage?: () => void }) {
       </nav>
       <span className="spacer-r" />
       <span className="env-pill">{exec ?? '—'}</span>
+      {onChat ? (
+        <button type="button" className="btn-chat" onClick={onChat} title="AI assistant" aria-label="AI assistant">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+          Assistant
+        </button>
+      ) : null}
       {onMessage ? (
         <button type="button" className="btn-msg" onClick={onMessage}>
           + Invoke

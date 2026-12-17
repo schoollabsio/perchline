@@ -31,9 +31,15 @@ func entryRegistry(p perchline.CustomProvider) map[string]perchline.CustomProvid
 	return map[string]perchline.CustomProvider{"radiance": p}
 }
 
-func withBaseURL(p perchline.CustomProvider, url string) perchline.CustomProvider { p.BaseURL = url; return p }
-func withAPI(p perchline.CustomProvider, api string) perchline.CustomProvider     { p.API = api; return p }
-func withKeyEnv(p perchline.CustomProvider, env string) perchline.CustomProvider  { p.APIKeyEnv = env; return p }
+func withBaseURL(p perchline.CustomProvider, url string) perchline.CustomProvider {
+	p.BaseURL = url
+	return p
+}
+func withAPI(p perchline.CustomProvider, api string) perchline.CustomProvider { p.API = api; return p }
+func withKeyEnv(p perchline.CustomProvider, env string) perchline.CustomProvider {
+	p.APIKeyEnv = env
+	return p
+}
 func withModels(p perchline.CustomProvider, models []perchline.CustomModel) perchline.CustomProvider {
 	p.Models = models
 	return p

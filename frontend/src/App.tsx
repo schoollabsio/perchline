@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Topbar } from './components/Topbar'
+import { ChatDrawer } from './components/ChatDrawer'
 import { SendMessageDialog } from './components/SendMessageDialog'
 import { Agents } from './pages/Agents'
 import { AgentDetail } from './pages/AgentDetail'
@@ -28,6 +29,7 @@ import { usePathname, navigate } from './lib/router'
 export default function App() {
   const path = usePathname()
   const [sendOpen, setSendOpen] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
 
   const runMatch = path.match(/^\/runs\/([^/]+)/)
   const agentMatch = path.match(/^\/agents\/([^/]+)/)
@@ -55,10 +57,11 @@ export default function App() {
                 : 'notfound'
 
   return (
-    <div className="shell">
+    <div className={chatOpen ? 'shell has-chat' : 'shell'}>
       {route !== 'library' && (
-        <Topbar onMessage={route === 'inspector' ? () => setSendOpen(true) : undefined} />
+        <Topbar onMessage={route === 'inspector' ? () => setSendOpen(true) : undefined} onChat={() => setChatOpen(true)} />
       )}
+      <ChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} />
       <SendMessageDialog
         open={sendOpen}
         onClose={() => setSendOpen(false)}
