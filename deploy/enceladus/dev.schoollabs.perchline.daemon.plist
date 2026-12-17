@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  dev.schoollabs.perchline.daemon -- the perchline control tower on enceladus,
+  in the launchd `system` domain.
+
+  Same scope and rationale as the platform daemon: enceladus is headless, FileVault
+  means a human at a keyboard after a cold boot, and a LaunchAgent (Aqua session)
+  would never come up without a login. This daemon starts with nobody logged in.
+
+  Runs as UserName=jschool, NOT root. Everything it touches -- the SQLite
+  database, logs, the binaries -- belongs to jschool.
+
+  The label deliberately differs from any hypothetical agent so the two are
+  distinguishable in `launchctl` output; they must never both run.
+
+  Installed to /Library/LaunchDaemons mode 0644 root:wheel by the operator (the
+  one step in the install needing root -- same shape as the platform plist).
+
+  No NetworkState / WaitingForNetwork key: perchline binds loopback only and
+  serves happily with every interface down, so gating the start on network
+  would turn a Tailscale or router outage into an app outage.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.schoollabs.perchline.daemon</string>
+
+  <!-- Runs the shim, not the binary directly: the shim sources the secrets file
+       (chmod 600, jschool-owned -- never in this plist) and execs the real
+       binary so signals reach the Go process. The launchd PATH has no Homebrew;
+       pi is not installed on this host today, so the PATH below is the same as
+       the platform plist's. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/jschool/apps/perchline/run.sh</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/jschool/apps/perchline</string>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!-- Always restart, including after a clean exit: the service is meant to be
+       permanently up. -->
+  <key>KeepAlive</key>
+  <true/>
+
+  <!-- launchd's own floor is 10s; a service that dies on start (e.g. 8794 already
+       bound) must not spin at maximum speed. -->
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+
+  <!-- Drop to the service user rather than root. -->
+  <key>UserName</key>
+  <string>jschool</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
+    <!-- Not inherited: a system-domain job running as UserName gets /var/root
+         unless HOME is stated. -->
+    <key>HOME</key>
+    <string>/Users/jschool</string>
+  </dict>
+
+  <!-- launchd's own stdout/stderr: panics, Go runtime faults, and anything the
+       process writes before its logger opens. -->
+  <key>StandardOutPath</key>
+  <string>/Users/jschool/Library/Logs/schoollabs-perchline.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/jschool/Library/Logs/schoollabs-perchline.err.log</string>
+
+  <!-- 022: the SQLite file and logs land group/world-readable-off by default. -->
+  <key>Umask</key>
+  <integer>18</integer>
+
+  <key>LimitLoadToSessionType</key>
+  <string>System</string>
+</dict>
+</plist>

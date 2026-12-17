@@ -1,0 +1,32 @@
+# perchline.enceladus.yaml -- production config for enceladus.
+#
+# Seeds Perchline's store at boot when it is empty: the provider registry (the
+# two titan-backed OpenAI-compatible providers below). No agents are seeded --
+# agent runs need a `pi` binary on this host (pi is not installed here today),
+# and the store is authoritative after boot anyway: agents are created through
+# the UI (or the API), not by editing this file.
+#
+# Secrets are NEVER in this file: the provider keys are env-var NAMES resolved
+# by Perchline from its own process environment. The LaunchDaemon shim injects
+# the values from secrets/perchline.env (chmod 600, never committed, never
+# logged). Editing agents/providers goes through the UI.
+providers:
+    llamacpp:
+        base_url: http://titan/v1
+        api: openai-completions
+        auth_header: true
+        api_key_env: LLAMA_API_KEY
+        models:
+            - id: ornith-1.5-35b-q4
+              name: Ornith 1.5 35B
+              context_window: 131072
+    radiance:
+        base_url: http://titan/radiance/v1
+        api: openai-completions
+        auth_header: true
+        api_key_env: RADIANCE_API_KEY
+        models:
+            - id: inkling-2-mini
+              name: Inkling 2 Mini
+              context_window: 131072
+agents: []
