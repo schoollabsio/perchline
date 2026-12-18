@@ -42,10 +42,13 @@ func dockerRunArgs(spec RunSpec, cfg ContainerConfig) []string {
 		"--read-only",
 		"--security-opt=no-new-privileges:true",
 		// Writable scratch under the read-only rootfs: the per-run workspace
+		// Writable scratch under the read-only rootfs: the per-run workspace
 		// (/perchline) and a world-writable /tmp. Both are tmpfs, so they are fresh
-		// per run (ephemeral containers).
-		"--tmpfs", "/perchline:mode=1777",
-		"--tmpfs", "/tmp:mode=1777",
+		// per run (ephemeral containers). `exec` is enabled on both (mode=1777,exec) so
+		// agents can build and run code in the workspace and in /tmp; `nosuid` and
+		// `nodev` remain, and the rootfs stays read-only + cap-drop=ALL.
+		"--tmpfs", "/perchline:mode=1777,exec",
+		"--tmpfs", "/tmp:mode=1777,exec",
 	}
 	if cfg.Memory != "" {
 		args = append(args, "--memory="+cfg.Memory)

@@ -144,7 +144,7 @@ flowchart TB
     end
     subgraph cfg["ContainerConfig"]
         IMG["image: perchline-base:latest"]
-        HF["hardened: --cap-drop=ALL --read-only --tmpfs /perchline,/tmp --security-opt=no-new-privileges --network=bridge"]
+        HF["hardened: --cap-drop=ALL --read-only --tmpfs /perchline (mode=1777,exec),/tmp (mode=1777,exec) --security-opt=no-new-privileges --network=bridge"]
         LE["leastPrivilegeEnv: provider key + declared env only"]
     end
     subgraph container["docker create → docker start (ephemeral)"]
@@ -185,7 +185,7 @@ for runs carrying a container ID whose status is already terminal, kills the
 container, and clears the stored ID. `Stop()` cancels the reaper's context.
 
 > **Gotcha (easy to regress):** `dockerRunArgs` must emit each flag and its value
-> as **separate** slice entries (`"--tmpfs", "/perchline:mode=1777"`, `"-e", "K=V"`).
+> as **separate** slice entries (`"--tmpfs", "/perchline:mode=1777,exec"`, `"-e", "K=V"`).
 > Joining them into one space-containing string makes `exec` pass a single argv
 > token that docker rejects, so `--tmpfs` mounts and `-e` env vars are silently
 > dropped. See `perchline/container.go`.

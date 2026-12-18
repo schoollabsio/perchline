@@ -25,7 +25,7 @@ func TestDockerRunArgs(t *testing.T) {
 	for _, want := range []string{
 		"run", "--rm", "-i",
 		"--cap-drop=ALL", "--read-only", "--security-opt=no-new-privileges:true",
-		"--tmpfs /perchline:mode=1777", "--tmpfs /tmp:mode=1777",
+		"--tmpfs /perchline:mode=1777,exec", "--tmpfs /tmp:mode=1777,exec",
 		"--memory=512m", "--cpus=1.0", "--network=perchline-net",
 		"-e PERCHLINE_SANDBOX_DATA_DIR=/perchline", "-e PERCHLINE_SANDBOX_PI=pi", "-e PERCHLINE_SANDBOX_DENO=deno",
 		"-e ANTHROPIC_API_KEY=sk-test",

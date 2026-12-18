@@ -74,7 +74,7 @@ go test -race ./...
   values override environment-seeded values). No API route returns a secret value —
   only presence metadata (`SecretMeta`). Never log, print, or commit secret values.
 - **docker argv must be split.** In `dockerRunArgs` (`perchline/container.go`), each flag and
-  its value are **separate** slice entries (`"--tmpfs", "/perchline:mode=1777"`, `"-e", "K=V"`).
+  its value are **separate** slice entries (`"--tmpfs", "/perchline:mode=1777,exec"`, `"-e", "K=V"`).
   Joining them into one space-containing string makes `exec` pass a single argv token
   that docker rejects — `--tmpfs` and `-e` are then silently dropped. (This bit us.)
 - **Missed runs are not backfilled.** Disabled / unknown agent or a full queue at fire
