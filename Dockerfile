@@ -60,6 +60,21 @@ RUN set -eux; \
     tar -xzf /tmp/gh.tar.gz -C /usr/local/bin --strip-components=2 "gh_2.106.1_linux_${gh_arch}/bin/gh"; \
     rm -f /tmp/gh.tar.gz
 
+# Go toolchain. Pinned to the same 1.26 line as the build stage (golang:1.26), so
+# an in-image `go build` uses the same language version the runner was built with.
+# Resolve the arch so the image builds on both amd64 and arm64.
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    case "$arch" in \
+      x86_64) go_arch="amd64" ;; \
+      aarch64|arm64) go_arch="arm64" ;; \
+      *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://go.dev/dl/go1.26.6.linux-${go_arch}.tar.gz" -o /tmp/go.tar.gz; \
+    tar -C /usr/local -xzf /tmp/go.tar.gz; \
+    rm -f /tmp/go.tar.gz; \
+    /usr/local/go/bin/go version
+
 # Non-root, unprivileged user for least privilege. The uid/gid (10001) must
 # match the --tmpfs ownership Perchline sets for /perchline (see perchline/container.go).
 RUN groupadd -g 10001 sandbox \
@@ -68,7 +83,7 @@ RUN groupadd -g 10001 sandbox \
     && chown -R sandbox:sandbox /perchline
 
 ENV HOME=/perchline \
-    PATH=$PATH:/usr/local/bin \
+    PATH=$PATH:/usr/local/bin:/usr/local/go/bin \
     PERCHLINE_SANDBOX_PI=pi \
     PERCHLINE_SANDBOX_DENO=deno \
     PERCHLINE_SANDBOX_DATA_DIR=/perchline

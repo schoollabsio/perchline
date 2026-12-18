@@ -5,6 +5,12 @@
 *.test
 coverage.out
 
+# --- Local build artifacts ---
+# bin/ holds native build binaries (perchline + per-commit copies); do not commit.
+/bin/
+# assets/ holds untracked image artifacts (not referenced by the repo).
+/assets/
+
 # --- Perchline runtime data ---
 # SQLite databases and their sidecar files, plus any local data dir.
 *.db
