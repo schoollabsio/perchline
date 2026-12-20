@@ -15,9 +15,16 @@ if [ -f /Users/jschool/apps/perchline/secrets/perchline.env ]; then
 fi
 set +a
 
+# Colima's docker daemon. The brew docker CLI defaults to /var/run/docker.sock,
+# which does not exist on this host; the daemon listens on the colima socket.
+export DOCKER_HOST=unix:///Users/jschool/.colima/default/docker.sock
+
 exec /Users/jschool/apps/perchline/perchline serve \
     --bind 127.0.0.1 \
     --port 8794 \
+    --max-conc 8 \
     --data-dir /Users/jschool/apps/perchline/data \
     --config /Users/jschool/apps/perchline/perchline.enceladus.yaml \
-    --execution in-process
+    --execution container \
+    --image perchline-base:latest \
+    --docker-binary /opt/homebrew/bin/docker
