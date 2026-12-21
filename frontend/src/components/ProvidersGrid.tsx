@@ -1,5 +1,7 @@
 import type { Provider } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { Avatar } from './library/Avatar'
+import { Card } from './library/Card'
 
 export function ProvidersGrid({
   providers,
@@ -14,16 +16,13 @@ export function ProvidersGrid({
         const [bg, fg] = avatarPalette(p.name)
         const inUse = p.in_use_by?.length ?? 0
         return (
-          <button
+          <Card
             key={p.name}
-            type="button"
-            className="ag-card"
+            className="ag-grid-card"
             onClick={() => onOpen?.(p.name)}
           >
             <div className="ag-card-head">
-              <span className="ag-avatar" style={{ background: bg, color: fg }}>
-                {avatarLetter(p.name)}
-              </span>
+              <Avatar letter={avatarLetter(p.name)} color={bg} fg={fg} size="lg" />
               <span className="ag-card-titlewrap">
                 <span className="ag-name">{p.name}</span>
                 <span className="ag-idline">{p.api}</span>
@@ -50,7 +49,7 @@ export function ProvidersGrid({
                 </span>
               </div>
             </div>
-          </button>
+          </Card>
         )
       })}
     </div>

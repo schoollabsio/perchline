@@ -54,6 +54,7 @@ type RunQuery struct {
 	Status         string // empty = any
 	Limit          int    // 0 = default (100)
 	Since          string // RFC3339 date or date-only, optional
+	Before         string // RFC3339 date or date-only, optional — only runs started before this
 	HasContainerID bool   // only runs with a container ID set
 }
 

@@ -1,36 +1,34 @@
-/* ---- Perchline component library (dev-only /components) ---- */
-/* Self-contained tokens + surfaces for the library page. Scoped to .components-page.
- *
- * Fonts are scoped to this page — editing three lines keeps every other page untouched:
- *   --lib-font-sans (display) / --lib-font-body (body) / --lib-font-mono (data)
- * Drop a Google Fonts <link> into index.html to try new faces.
- * The rest of the app is untouched.
+/* ---- Perchline component library ---- */
+/* Tokens live on :root and alias the app's design tokens (styles/index.css @theme),
+ * so library primitives render identically in the dev gallery AND across the app.
+ * Font roles: --lib-font-sans = display face, --lib-font-body = body, --lib-font-mono = data.
  */
-
-.components-page {
-  --lib-font-sans: "Domine", Georgia, serif;
+:root {
+  --lib-font-sans: var(--font-display);
+  --lib-font-body: var(--font-sans);
   --lib-font-mono: var(--font-mono);
-  --lib-font-body: "Inter", system-ui, sans-serif;
-  --lib-bg: #242E36;
-  --lib-bg-2: #2E3941;
-  --lib-panel: #3F4D56;
-  --lib-panel-2: #44535E;
-  --lib-panel-3: #4A5A66;
-  --lib-line: #55636E;
-  --lib-line-2: #62707B;
-  --lib-text: #C3CCD2;
-  --lib-dim: #B3BFC9;
-  --lib-muted: #B3BFC9;
-  --lib-bright: #BDE9E3;
-  --lib-accent: #B2EDDF;
-  --lib-accent-dim: rgba(178, 237, 223, 0.16);
-  --lib-accent-2: #6CA9A8;
-  --lib-warm: #E8C07A;
-  --lib-err: #FF7A7A;
+  --lib-bg: var(--color-bg);
+  --lib-bg-2: var(--color-bg-2);
+  --lib-panel: var(--color-panel);
+  --lib-panel-2: var(--color-panel-2);
+  --lib-panel-3: var(--color-panel-3);
+  --lib-line: var(--color-line);
+  --lib-line-2: var(--color-line-2);
+  --lib-text: var(--color-text);
+  --lib-dim: var(--color-dim);
+  --lib-muted: var(--color-muted);
+  --lib-bright: var(--color-bright);
+  --lib-accent: var(--color-accent);
+  --lib-accent-dim: var(--color-accent-dim);
+  --lib-accent-2: var(--color-accent-2);
+  --lib-warm: var(--color-warm);
+  --lib-err: var(--color-err);
   --lib-r-lg: 10px;
   --lib-r-md: 9px;
   --lib-r-sm: 6px;
+}
 
+.components-page {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -126,10 +124,16 @@
 @media (max-width: 940px) { .lib-grid { grid-template-columns: 1fr; } }
 
 /* ---- card surface ---- */
-.lib-card { background: var(--lib-panel); border: 1px solid var(--lib-line); border-radius: var(--lib-r-lg); overflow: hidden; }
-.lib-card-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--lib-line); font-family: var(--lib-font-sans); font-size: 18px; font-weight: 500; color: var(--lib-bright); }
-.lib-card-body { padding: 14px 16px; }
+.lib-card-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.lib-card { background: var(--lib-panel); border-radius: var(--lib-r-lg); overflow: hidden; }
+.lib-card-head { display: flex; align-items: center; gap: 10px; padding: 0 4px; font-family: var(--lib-font-sans); font-size: 18px; font-weight: 500; color: var(--lib-bright); }
+.lib-card-body { padding: 12px 14px; }
 .lib-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--lib-line); font-family: var(--lib-font-mono); font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--lib-dim); }
+.lib-card-wrap--clickable { padding: 0; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.lib-card-wrap--clickable:focus, .lib-card-wrap--clickable:focus-visible { outline: none; }
+.lib-card-wrap--clickable .lib-card { transition: background 150ms ease, box-shadow 150ms ease; }
+.lib-card-wrap--clickable:hover .lib-card { background: var(--lib-panel-2); }
+.lib-card-wrap--clickable:focus-visible .lib-card { background: var(--lib-panel-2); box-shadow: 0 0 0 3px rgba(178, 237, 223, 0.18); }
 
 /* ---- tokens ---- */
 .lib-tokens { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 10px; }
@@ -159,6 +163,7 @@
 /* ---- pills ---- */
 .lib-pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px; border-radius: 999px; border: 1px solid transparent; font-family: var(--lib-font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; }
 .lib-pill--run { background: var(--lib-accent-dim); color: var(--lib-accent); border-color: rgba(178, 237, 223, 0.35); }
+.lib-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .lib-pill--run .lib-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--lib-accent); animation: lib-pulse 1.2s ease-in-out infinite; }
 .lib-pill--ok { background: rgba(108, 169, 168, 0.16); color: var(--lib-accent-2); border-color: rgba(108, 169, 168, 0.35); }
 .lib-pill--err { background: rgba(255, 122, 122, 0.12); color: var(--lib-err); border-color: rgba(255, 122, 122, 0.35); }

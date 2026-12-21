@@ -688,6 +688,7 @@ func (s *Server) handleListAgentRuns(w http.ResponseWriter, req *http.Request) {
 	query := req.URL.Query()
 	q.Status = query.Get("status")
 	q.Since = query.Get("since")
+	q.Before = query.Get("before")
 	if v := query.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			q.Limit = n
@@ -705,14 +706,15 @@ func (s *Server) handleListAgentRuns(w http.ResponseWriter, req *http.Request) {
 }
 
 // handleListRuns returns the newest runs across all agents (spec §4). It
-// accepts the same filters as GET /v1/agents/:id/runs: limit, since, status,
-// and agent (which narrows to one agent's runs).
+// accepts the same filters as GET /v1/agents/:id/runs: since, before, limit,
+// status, and agent (which narrows to one agent's runs).
 func (s *Server) handleListRuns(w http.ResponseWriter, req *http.Request) {
 	q := RunQuery{}
 	query := req.URL.Query()
 	q.AgentID = query.Get("agent")
 	q.Status = query.Get("status")
 	q.Since = query.Get("since")
+	q.Before = query.Get("before")
 	if v := query.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			q.Limit = n

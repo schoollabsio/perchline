@@ -4,6 +4,7 @@ import { Badge, statusToBadge } from '../components/Badge'
 import { TriggerPill } from '../components/TriggerPill'
 import { buildSessionRows, promptRow, type SessionRow } from '../lib/session'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { Avatar } from '../components/library/Avatar'
 import { costOf, durationOf, shortId, timeOf } from '../lib/format'
 import { navigate } from '../lib/router'
 
@@ -211,9 +212,7 @@ export function RunDetail({ runId }: { runId: string }) {
 
       <section className="detail-head">
         <div className="detail-banner">
-          <span className="detail-disc" style={{ background: bg, color: fg }}>
-            {avatarLetter(agent?.name ?? run.agent_id)}
-          </span>
+          <Avatar letter={avatarLetter(agent?.name ?? run.agent_id)} color={bg} fg={fg} size="lg" />
           <div className="detail-main">
             <div className="detail-kicker">{active ? 'running' : run.status}</div>
             <div className="detail-title">{agent?.name ?? run.agent_id}</div>

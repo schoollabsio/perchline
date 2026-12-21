@@ -400,6 +400,10 @@ func (s *SQLite) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 		where = append(where, "started_at >= ?")
 		args = append(args, q.Since)
 	}
+	if q.Before != "" {
+		where = append(where, "started_at < ?")
+		args = append(args, q.Before)
+	}
 	if len(where) > 0 {
 		query += " WHERE " + joinWhere(where)
 	}

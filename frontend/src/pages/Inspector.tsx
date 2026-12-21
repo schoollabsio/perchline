@@ -1,48 +1,114 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type AgentView, type Run } from '../lib/api'
 import { Badge, statusToBadge } from '../components/Badge'
 import { Panel } from '../components/Panel'
-import { AgentsGrid } from '../components/AgentsGrid'
 import { navigate } from '../lib/router'
-import { durationOf, hhmmOf, shortId } from '../lib/format'
+import { durationOf, dayTimeOf, shortId } from '../lib/format'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { Avatar } from '../components/library/Avatar'
+
+const PAGE_SIZE = 25
+
+/** Newest first; runs without a started_at sink to the bottom. */
+function sortRuns(a: Run, b: Run): number {
+  const at = a.started_at ? Date.parse(a.started_at) : NaN
+  const bt = b.started_at ? Date.parse(b.started_at) : NaN
+  if (Number.isNaN(at) && Number.isNaN(bt)) return 0
+  if (Number.isNaN(at)) return 1
+  if (Number.isNaN(bt)) return -1
+  return bt - at
+}
+
+/** Merge a freshly fetched page into the list, newest first, deduped by id. */
+function mergeRuns(prev: Run[], page: Run[]): Run[] {
+  if (page.length === 0) return prev
+  const seen = new Set(prev.map((r) => r.id))
+  return [...page.filter((r) => !seen.has(r.id)), ...prev].sort(sortRuns)
+}
 
 /**
- * Inspector — the control tower surface: a Timeline of recent runs on top,
- * then the Agents grid below. Clicking a run navigates to its detail page.
+ * Inspector — the control tower surface: a Timeline of recent runs, newest first.
+ * The list lazy-loads older pages as you scroll (sentinel at the bottom), and
+ * refreshes in place every few seconds — new runs appear at the top without
+ * disturbing the scroll position. Clicking a run navigates to its detail page.
  */
 export function Inspector() {
   const [agents, setAgents] = useState<AgentView[] | null>(null)
-  const [runs, setRuns] = useState<Run[] | null>(null)
+  const [runs, setRuns] = useState<Run[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [loadingInitial, setLoadingInitial] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [exhausted, setExhausted] = useState(false)
+  const sentinelRef = useRef<HTMLDivElement>(null)
 
+  // Fetch the newest page and merge it in. Used for the initial load and the
+  // periodic refresh — both are id-deduped merges, so overlap is harmless.
   const load = useCallback(async () => {
     try {
-      const [a, r] = await Promise.all([api.agents(), api.runs(10)])
+      const [a, page] = await Promise.all([api.agents(), api.runs({ limit: PAGE_SIZE })])
       setAgents(a)
-      setRuns(r)
+      setRuns((prev) => mergeRuns(prev, page))
       setError(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoadingInitial(false)
     }
   }, [])
 
   useEffect(() => {
-    load()
+    void load()
     const t = setInterval(load, 4000)
     return () => clearInterval(t)
   }, [load])
 
+  // Fetch the next older page. The cutoff is the oldest loaded run's started_at;
+  // a run without one (pending) can't be paged past — treat it as the end.
+  const loadMore = useCallback(async () => {
+    if (loadingMore || exhausted) return
+    const oldest = runs[runs.length - 1]
+    if (!oldest || !oldest.started_at) {
+      setExhausted(true)
+      return
+    }
+    setLoadingMore(true)
+    try {
+      const page = await api.runs({ limit: PAGE_SIZE, before: oldest.started_at })
+      setRuns((prev) => mergeRuns(prev, page))
+      if (page.length < PAGE_SIZE) setExhausted(true)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [runs, loadingMore, exhausted])
+
+  useEffect(() => {
+    const el = sentinelRef.current
+    if (!el) return
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) void loadMore()
+      },
+      { rootMargin: '200px' },
+    )
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [loadMore])
+
   const agentById = new Map(agents?.map((a) => [a.id, a]) ?? [])
+
+  const right =
+    runs.length === 0 ? '…' : loadingMore ? 'loading…' : exhausted ? `${runs.length} · all runs` : `${runs.length} loaded`
 
   return (
     <main className="content">
-      <Panel title="Timeline" right={runs ? `${runs.length} recent` : '…'}>
+      <Panel title="Timeline" right={right}>
         {error && <div className="empty">{error}</div>}
-        {runs === null && <div className="empty">loading runs…</div>}
-        {runs?.length === 0 && <div className="empty">no runs yet</div>}
+        {loadingInitial && runs.length === 0 && <div className="empty">loading runs…</div>}
+        {!loadingInitial && runs.length === 0 && !error && <div className="empty">no runs yet</div>}
         <div className="tl-rail">
-          {runs?.map((r) => {
+          {runs.map((r) => {
             const agent = agentById.get(r.agent_id)
             const b = statusToBadge(r.status)
             const [bg, fg] = avatarPalette(r.agent_id)
@@ -54,11 +120,9 @@ export function Inspector() {
                 title={`${shortId(r.id)} · ${r.status} — open the run`}
                 onClick={() => navigate(`/runs/${encodeURIComponent(r.id)}`)}
               >
-                <span className="tl-time">{hhmmOf(r.started_at)}</span>
+                <span className="tl-time">{dayTimeOf(r.started_at)}</span>
                 <span className="tl-body">
-                  <span className="tl-thumb" style={{ background: bg, color: fg }}>
-                    {avatarLetter(agent?.name ?? r.agent_id)}
-                  </span>
+                  <Avatar letter={avatarLetter(agent?.name ?? r.agent_id)} color={bg} fg={fg} size="md" />
                   <span className="tl-t1">{agent?.name ?? r.agent_id}</span>
                   <span className="tl-rmeta">
                     <Badge kind={b.kind}>{b.label}</Badge>
@@ -69,19 +133,14 @@ export function Inspector() {
             )
           })}
         </div>
+
+        {runs.length > 0 && !exhausted && (
+          <div ref={sentinelRef} className="tl-sentinel" aria-hidden="true">
+            {loadingMore && <span className="tl-loading">loading older runs…</span>}
+          </div>
+        )}
+        {runs.length > 0 && exhausted && <div className="tl-end">no older runs</div>}
       </Panel>
-
-      <div className="sect-title">
-        <h2>Agents</h2>
-        <div className="line" />
-        <span className="ct">{agents ? agents.length : '…'}</span>
-      </div>
-
-      {agents === null && <div className="empty">loading agents…</div>}
-      {agents?.length === 0 && <div className="empty">no agents configured</div>}
-      {agents && agents.length > 0 && (
-        <AgentsGrid agents={agents} onOpen={(id) => navigate(`/agents/${encodeURIComponent(id)}`)} />
-      )}
     </main>
   )
 }

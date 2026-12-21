@@ -249,6 +249,9 @@ func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 		if q.Since != "" && !afterOrEqual(r.StartedAt, q.Since) {
 			continue
 		}
+		if q.Before != "" && !beforeDate(r.StartedAt, q.Before) {
+			continue
+		}
 		clone := *r
 		out = append(out, &clone)
 	}
@@ -293,6 +296,19 @@ func afterOrEqual(t *time.Time, s string) bool {
 	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
 		if p, err := time.Parse(layout, s); err == nil {
 			return !t.Before(p)
+		}
+	}
+	return true
+}
+
+func beforeDate(t *time.Time, s string) bool {
+	if t == nil {
+		return false
+	}
+	// Accept RFC3339 or date-only (YYYY-MM-DD).
+	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
+		if p, err := time.Parse(layout, s); err == nil {
+			return t.Before(p)
 		}
 	}
 	return true

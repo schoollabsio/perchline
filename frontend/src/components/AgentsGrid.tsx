@@ -1,6 +1,8 @@
 import { StatusDot, statusToDot } from './StatusDot'
 import type { AgentView } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { Avatar } from './library/Avatar'
+import { Card } from './library/Card'
 import { scheduleLabel } from '../lib/agents'
 import { shortId, timeOf } from '../lib/format'
 
@@ -20,16 +22,13 @@ export function AgentsGrid({
         const running = (a.running ?? 0) > 0
         const dot = running ? 'run' : statusToDot(a.last_run?.status ?? null)
         return (
-          <button
+          <Card
             key={a.id}
-            type="button"
-            className="ag-card"
+            className="ag-grid-card"
             onClick={() => onOpen?.(a.id)}
           >
             <div className="ag-card-head">
-              <span className="ag-avatar" style={{ background: bg, color: fg }}>
-                {avatarLetter(name)}
-              </span>
+              <Avatar letter={avatarLetter(name)} color={bg} fg={fg} size="lg" />
               <span className="ag-card-titlewrap">
                 <span className="ag-name">{name}</span>
                 <span className="ag-idline">{a.id}</span>
@@ -63,7 +62,7 @@ export function AgentsGrid({
                 <span className="ag-stat-v">—</span>
               </div>
             </div>
-          </button>
+          </Card>
         )
       })}
     </div>

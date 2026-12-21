@@ -173,7 +173,15 @@ export const api = {
   health: () => get<Health>('/v1/health'),
   agents: () => get<AgentView[]>('/v1/agents'),
   agent: (id: string) => get<AgentView>(`/v1/agents/${encodeURIComponent(id)}`),
-  runs: (limit = 8) => get<Run[]>(`/v1/runs?limit=${limit}`),
+  // Paginate the runs list: newest first. `before` is an RFC 3339 (or date-only)
+  // cutoff — only runs started strictly before it are returned.
+  runs: (opts: { limit?: number; before?: string } = {}) => {
+    const params = new URLSearchParams()
+    if (opts.limit !== undefined) params.set('limit', String(opts.limit))
+    if (opts.before) params.set('before', opts.before)
+    const qs = params.toString()
+    return get<Run[]>(`/v1/runs${qs ? `?${qs}` : ''}`)
+  },
   run: (id: string) => get<Run>(`/v1/runs/${encodeURIComponent(id)}`),
   events: (id: string) => get<RunEvent[]>(`/v1/runs/${encodeURIComponent(id)}/events`),
   // Invoke an agent from the UI (trigger "http"); returns the reserved run id.

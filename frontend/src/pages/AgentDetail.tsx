@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type AgentView, type Provider } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { Avatar } from '../components/library/Avatar'
 import { scheduleLabel } from '../lib/agents'
 import { navigate } from '../lib/router'
 import { statusToDot } from '../components/StatusDot'
 import { StatusDot } from '../components/StatusDot'
 import { AgentForm } from '../components/AgentForm'
+import { Switch } from '../components/library/Switch'
 
 function renderPermissions(agent: AgentView) {
   const p = agent.permissions
@@ -105,9 +107,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
       {agent && (
         <div className="detail-head agent-detail-card">
           <div className="detail-banner">
-            <div className="detail-disc" style={{ background: discBg, color: discFg, fontSize: 26 }}>
-              {avatarLetter(name)}
-            </div>
+            <Avatar letter={avatarLetter(name)} color={discBg} fg={discFg} size="lg" />
             <div className="detail-main">
               <div className="detail-kicker">Agent</div>
               <h1 className="detail-title" style={{ marginBottom: 2 }}>{name}</h1>
@@ -118,16 +118,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
               {!editing && (
                 <div className="switch-row">
                   <span className="switch-label">Enabled</span>
-                  <button
-                    type="button"
-                    className={`switch${agent.enabled ? ' on' : ''}`}
-                    role="switch"
-                    aria-checked={!!agent.enabled}
-                    aria-label="Enable agent"
-                    onClick={toggleEnable}
-                  >
-                    <span className="knob" />
-                  </button>
+                  <Switch checked={!!agent.enabled} onChange={toggleEnable} label="Enable agent" hideLabel />
                 </div>
               )}
               <div className="hero-actions">
@@ -211,9 +202,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
                       const label = target?.name ?? id
                       return (
                         <span key={id} className="agent-chip">
-                          <span className="chip-avatar" style={{ background: tpBg, color: tpFg }}>
-                            {avatarLetter(label)}
-                          </span>
+                          <Avatar letter={avatarLetter(label)} color={tpBg} fg={tpFg} size="sm" />
                           {label}
                         </span>
                       )

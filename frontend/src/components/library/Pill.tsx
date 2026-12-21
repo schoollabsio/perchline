@@ -1,17 +1,17 @@
 import type { ReactNode } from 'react'
 
-type Kind = 'run' | 'ok' | 'err' | 'pending' | 'warm' | 'muted'
+export type PillKind = 'run' | 'ok' | 'err' | 'pending' | 'warm' | 'muted'
 
 interface PillProps {
-  kind?: Kind
+  kind?: PillKind
   dot?: boolean
   children: ReactNode
 }
 
-export function Pill({ kind = 'muted', dot = false, children }: PillProps) {
+export function Pill({ kind = 'muted', dot = kind === 'run', children }: PillProps) {
   return (
     <span className={`lib-pill lib-pill--${kind}`}>
-      {kind === 'run' || dot ? <span className="lib-pill-dot" /> : null}
+      {dot ? <span className="lib-pill-dot" /> : null}
       {children}
     </span>
   )

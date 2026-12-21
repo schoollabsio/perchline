@@ -302,7 +302,8 @@ missing agents return an empty list.
 | param | type | effect |
 |-------|------|--------|
 | `status` | string | filter by run status |
-| `since`  | date   | RFC 3339 or date-only cutoff |
+| `since`  | date   | RFC 3339 or date-only cutoff — keep runs started at or after this |
+| `before` | date   | RFC 3339 or date-only cutoff — keep runs started strictly before this (use for lazy paging) |
 | `limit`  | int    | max rows (default 100) |
 
 ```json
@@ -319,7 +320,8 @@ missing) agents are excluded. Same filters as `GET /v1/agents/{id}/runs`, plus `
 |-------|------|--------|
 | `agent`  | string | filter by agent id |
 | `status` | string | filter by run status |
-| `since`  | date   | RFC 3339 or date-only cutoff |
+| `since`  | date   | RFC 3339 or date-only cutoff — keep runs started at or after this |
+| `before` | date   | RFC 3339 or date-only cutoff — keep runs started strictly before this (use for lazy paging) |
 | `limit`  | int    | max rows (default 100) |
 
 ```json

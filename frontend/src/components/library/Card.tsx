@@ -6,16 +6,28 @@ interface CardProps {
   children: ReactNode
   className?: string
   bodyPad?: boolean
+  onClick?: () => void
 }
 
-export function Card({ head, foot, children, className = '', bodyPad = true }: CardProps) {
-  return (
-    <section className={`lib-card ${className}`.trim()}>
+export function Card({ head, foot, children, className = '', bodyPad = true, onClick }: CardProps) {
+  const cls = ['lib-card-wrap', onClick ? 'lib-card-wrap--clickable' : '', className].filter(Boolean).join(' ')
+  const inner = (
+    <>
       {head ? <div className="lib-card-head">{head}</div> : null}
-      <div className="lib-card-body" style={bodyPad ? undefined : { padding: 0 }}>
-        {children}
+      <div className="lib-card">
+        <div className="lib-card-body" style={bodyPad ? undefined : { padding: 0 }}>
+          {children}
+        </div>
+        {foot ? <div className="lib-card-foot">{foot}</div> : null}
       </div>
-      {foot ? <div className="lib-card-foot">{foot}</div> : null}
-    </section>
+    </>
   )
+  if (onClick) {
+    return (
+      <button type="button" className={cls} onClick={onClick}>
+        {inner}
+      </button>
+    )
+  }
+  return <section className={cls}>{inner}</section>
 }

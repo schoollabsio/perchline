@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type AgentView, type Secret } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
 import { SecretForm } from '../components/SecretForm'
+import { Badge, type BadgeKind } from '../components/Badge'
 
 function formatUpdated(iso: string): string {
   if (!iso || iso.startsWith('0001-01-01')) return 'never'
@@ -59,7 +61,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
   }
 
   const status = secret ? (secret.has_manual ? 'manual' : secret.has_env ? 'env' : 'unset') : 'unset'
-  const badgeClass = status === 'manual' ? 'b-idle' : status === 'env' ? 'b-run' : 'b-off'
+  const badgeKind: BadgeKind = status === 'manual' ? 'idle' : status === 'env' ? 'run' : 'off'
   const badgeText = status === 'manual' ? 'manual override' : status === 'env' ? 'from env' : 'not set'
   const [discBg, discFg] = avatarPalette(secretName)
 
@@ -80,9 +82,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
       {secret && (
         <div className="detail-head agent-detail-card">
           <div className="detail-banner">
-            <div className="detail-disc" style={{ background: discBg, color: discFg, fontSize: 26 }}>
-              {avatarLetter(secret.name)}
-            </div>
+            <Avatar letter={avatarLetter(secret.name)} color={discBg} fg={discFg} size="lg" />
             <div className="detail-main">
               <div className="detail-kicker">Secret</div>
               <h1 className="detail-title mono" style={{ marginBottom: 2, fontFamily: 'var(--font-mono)', fontSize: 18, letterSpacing: '0.02em' }}>
@@ -109,7 +109,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                   </>
                 )}
               </div>
-              <span className={`badge ${badgeClass}`}>{badgeText}</span>
+              <Badge kind={badgeKind}>{badgeText}</Badge>
             </div>
           </div>
 

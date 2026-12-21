@@ -44,3 +44,13 @@ export function hhmmOf(iso: string | null | undefined): string {
   if (isNaN(d.getTime())) return ''
   return d.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit' })
 }
+
+/** Short weekday + local HH:MM, e.g. "Mon 14:32" (blank if missing). */
+export function dayTimeOf(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  const day = d.toLocaleDateString('en-GB', { weekday: 'short' })
+  const time = d.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit' })
+  return `${day} ${time}`
+}

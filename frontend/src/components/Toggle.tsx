@@ -1,5 +1,8 @@
 import { useState } from 'react'
+import { Switch } from './library/Switch'
 
+// Uncontrolled switch. Thin wrapper over the library Switch; `label` is the
+// accessible name only (no visible text).
 export function Toggle({
   defaultChecked = false,
   label = 'toggle',
@@ -8,16 +11,5 @@ export function Toggle({
   label?: string
 }) {
   const [checked, setChecked] = useState(defaultChecked)
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      className="toggle"
-      onClick={() => setChecked((v) => !v)}
-    >
-      <span className="knob" />
-    </button>
-  )
+  return <Switch checked={checked} onChange={setChecked} label={label} hideLabel />
 }

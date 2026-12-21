@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
+import { Card } from './library/Card'
 
-// Section panel with a mono header line.
+// Section panel: caption header above a card surface. Delegates to the
+// library Card so every card in the app shares one primitive.
 export function Panel({
   title,
   right,
@@ -13,13 +15,16 @@ export function Panel({
   className?: string
 }) {
   return (
-    <section className={`panel ${className}`}>
-      <header className="ph">
-        <span>{title}</span>
-        <span className="spacer-r" />
-        {right ? <span className="ph-right">{right}</span> : null}
-      </header>
+    <Card
+      className={className}
+      head={
+        <>
+          <span>{title}</span>
+          {right ? <span className="ph-right">{right}</span> : null}
+        </>
+      }
+    >
       {children}
-    </section>
+    </Card>
   )
 }

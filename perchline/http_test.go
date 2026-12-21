@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -292,6 +293,59 @@ func TestAPIListRuns(t *testing.T) {
 	}
 	if len(runs4) != 1 || runs4[0].ID != "run-mid" {
 		t.Fatalf("status filter runs = %+v, want [run-mid]", runs4)
+	}
+}
+
+// TestAPIListRunsBefore verifies the `before` cutoff filter on GET /v1/runs: only
+// runs started strictly before the cutoff are returned (used for lazy paging).
+func TestAPIListRunsBefore(t *testing.T) {
+	st := store.NewMemory()
+	ts := newAPIServer(t, st, "")
+	ctx := context.Background()
+
+	if err := st.CreateAgent(ctx, &perchline.Agent{ID: "agent-a", Name: "A", Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	old := now.Add(-time.Hour)
+	mid := now.Add(-time.Hour / 2)
+	newer := now.Add(-time.Minute)
+	for _, r := range []*perchline.Run{
+		{ID: "run-old", AgentID: "agent-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &old},
+		{ID: "run-mid", AgentID: "agent-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &mid},
+		{ID: "run-new", AgentID: "agent-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &newer},
+	} {
+		if err := st.InsertRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Only runs started strictly before the cutoff are returned.
+	cutoff := now.Add(-45 * time.Minute)
+	status, body := doJSON(t, ts, http.MethodGet, "/v1/runs?before="+url.QueryEscape(cutoff.Format(time.RFC3339)), nil)
+	if status != http.StatusOK {
+		t.Fatalf("before status = %d (%s)", status, body)
+	}
+	var runs []*perchline.Run
+	if err := json.Unmarshal(body, &runs); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].ID != "run-old" {
+		t.Fatalf("before runs = %+v, want [run-old]", runs)
+	}
+
+	// A cutoff at the very start excludes everything.
+	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs?before="+url.QueryEscape(now.Add(-2*time.Hour).Format(time.RFC3339)), nil)
+	if status != http.StatusOK {
+		t.Fatalf("before status = %d (%s)", status, body)
+	}
+	runs = nil
+	if err := json.Unmarshal(body, &runs); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("before runs = %+v, want none", runs)
 	}
 }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Secret, type AgentView } from '../lib/api'
-import { SecretsGrid } from '../components/SecretsGrid'
+import { SecretsList } from '../components/SecretsList'
 import { SecretForm } from '../components/SecretForm'
 import { navigate } from '../lib/router'
 
@@ -75,7 +75,7 @@ export function Secrets() {
           </section>
         )}
         {secrets && secrets.length > 0 && (
-          <SecretsGrid secrets={secrets} referencedBy={referencedBy} onOpen={(name) => navigate(`/secrets/${encodeURIComponent(name)}`)} />
+          <SecretsList secrets={secrets} referencedBy={referencedBy} onOpen={(name) => navigate(`/secrets/${encodeURIComponent(name)}`)} onChanged={load} />
         )}
       </div>
     </main>

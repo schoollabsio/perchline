@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Provider } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
 import { ProviderForm } from '../components/ProviderForm'
 
@@ -67,9 +68,7 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
       {provider && (
         <div className="detail-head agent-detail-card">
           <div className="detail-banner">
-            <div className="detail-disc" style={{ background: discBg, color: discFg, fontSize: 26 }}>
-              {avatarLetter(name)}
-            </div>
+            <Avatar letter={avatarLetter(name)} color={discBg} fg={discFg} size="lg" />
             <div className="detail-main">
               <div className="detail-kicker">Provider</div>
               <h1 className="detail-title" style={{ marginBottom: 2 }}>{name}</h1>
@@ -147,9 +146,7 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
                 <div className="agent-perms">
                   {provider.models.map((m) => (
                     <span key={m.id} className="agent-chip" title={m.name ?? m.id}>
-                      <span className="chip-avatar" style={{ background: discBg, color: discFg }}>
-                        {avatarLetter(m.name ?? m.id)}
-                      </span>
+                      <Avatar letter={avatarLetter(m.name ?? m.id)} color={discBg} fg={discFg} size="sm" />
                       {m.id}
                       {m.context_window != null && <span className="perm-chip mono" style={{ padding: '2px 7px' }}>{formatContext(m.context_window)}</span>}
                       {m.max_tokens != null && <span className="perm-chip mono" style={{ padding: '2px 7px' }}>max {Math.round(m.max_tokens / 1024)}k</span>}
