@@ -347,8 +347,8 @@ Returns the recorded event stream for a run. Requires the run to exist.
 
 ```json
 [
-  {"id":1,"run_id":"<uuid>","seq":1,"type":"text","data":"{...pi raw event...}"},
-  {"id":2,"run_id":"<uuid>","seq":2,"type":"tool_call","data":"{...}"}
+  {"id":1,"run_id":"<uuid>","seq":1,"type":"text","data":"{...pi raw event...}","created_at":"2026-01-01T00:00:00Z"},
+  {"id":2,"run_id":"<uuid>","seq":2,"type":"tool_call","data":"{...}","created_at":"2026-01-01T00:00:01Z"}
 ]
 ```
 
@@ -375,7 +375,7 @@ Wire format (one event per record):
 
 ```
 event: text
-data: {"id":1,"run_id":"...","seq":1,"type":"text","data":"..."}
+data: {"id":1,"run_id":"...","seq":1,"type":"text","data":"...","created_at":"2026-01-01T00:00:00Z"}
 
 ```
 
@@ -576,6 +576,7 @@ One entry in a run's event stream. `data` is a **JSON string** holding pi's raw 
 | `seq` | int | monotonic **per run**; used for SSE catch-up / dedup |
 | `type` | string | one of the event types below |
 | `data` | string | raw pi event JSON |
+| `created_at` | string | RFC 3339 UTC, stamped when the event was recorded; **omitted for events recorded before this field existed** (older rows stay NULL) |
 
 ---
 

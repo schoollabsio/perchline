@@ -123,6 +123,11 @@ func TestSQLiteRunAndEvents(t *testing.T) {
 	if len(events) != 2 || events[0].Seq != 1 || events[1].Seq != 2 {
 		t.Fatalf("events = %+v", events)
 	}
+	for _, e := range events {
+		if e.CreatedAt == nil {
+			t.Fatalf("event %d missing created_at", e.Seq)
+		}
+	}
 }
 
 // TestSQLiteAgentProviderRoundTrip verifies the explicit provider field is

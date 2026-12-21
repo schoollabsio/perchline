@@ -345,6 +345,7 @@ erDiagram
         int seq
         string type "text|tool_call|tool_result|complete|error|missed"
         string data
+        string created_at "RFC 3339 UTC; null for events recorded before this field existed"
     }
 ```
 
@@ -418,11 +419,11 @@ Perchline ships a global AI chat drawer (`frontend/src/components/ChatDrawer.tsx
 - keeps a single persisted conversation in `<DataDir>/chat.json` (messages + staged proposals), independent of SQLite
 - drives a tool-calling loop against the configured provider (OpenAI-compatible `/chat/completions` for now) by calling `perchline/chat.go` (`handleSendChat` → `runChatTurn`)
 - exposes 14 tools: `list_agents`, `get_agent`, `list_providers`, `get_provider`, `list_secrets`, `get_health`, `list_runs`, `get_run` (read-only) plus `propose_agent_create` / `propose_agent_update` / `propose_agent_delete` / `propose_provider_create` / `propose_provider_update` / `propose_provider_delete` (stage a mutation — **never applied** without an explicit user click)
-- renders streamed replies via `POST /v1/chat/message` (SSE), tool calls as one-line descriptions (expandable for full JSON), assistant messages as markdown (marked + DOMPurify)
+- renders streamed replies via `POST /v1/chat/message` (SSE), tool calls as one-line descriptions (expandable for full JSON), assistant messages as markdown via the shared `renderMarkdown` (`frontend/src/lib/markdown.ts`: marked + DOMPurify, GFM tables included)
 - renders staged proposals as cards (description, full body on expand, Apply/Reject) that execute via `POST /v1/chat/approve` → the same validation/side-effects as the corresponding `/v1` HTTP route (`perchline/mutations.go`)
 - page context (`route`, `path`, `entity`) is injected into the system prompt; the panel is not available on `/components` (library route)
 - **compaction**: when the estimated prompt exceeds 80% of the model's context window, the older turns are summarized into `history.summary` and only the verbatim tail (~30% of the window) is kept; the summary is re-emitted as a system message on the next turn (`event: compacted`)
 
 The mutation path (`perchline/mutations.go`) is shared between the HTTP routes and the chat proposal executor — both call the same `createAgent` / `updateAgent` / `deleteAgent` / `createProvider` / `updateProvider` / `deleteProvider` helpers, so a proposal is validated and applied identically to a direct `PUT`/`POST`.
 
-Known limits: the chat loop only wires OpenAI-compatible providers today (Anthropic/Google are not wired yet); assistant markdown does not specially format tables; compaction estimates tokens (~4 chars/token) — the actual provider count may vary.
+Known limits: the chat loop only wires OpenAI-compatible providers today (Anthropic/Google are not wired yet); compaction estimates tokens (~4 chars/token) — the actual provider count may vary.

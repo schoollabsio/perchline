@@ -270,6 +270,10 @@ func (m *Memory) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 	defer m.mu.Unlock()
 	m.nextSeq[e.RunID]++
 	e.Seq = m.nextSeq[e.RunID]
+	if e.CreatedAt == nil {
+		now := time.Now().UTC()
+		e.CreatedAt = &now
+	}
 	clone := *e
 	m.events[e.RunID] = append(m.events[e.RunID], &clone)
 	return nil

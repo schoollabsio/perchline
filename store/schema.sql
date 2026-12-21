@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS run_events (
     run_id TEXT NOT NULL REFERENCES runs(id),
     seq    INTEGER NOT NULL,
     type   TEXT NOT NULL,
-    data   TEXT NOT NULL
+    data   TEXT NOT NULL,
+    created_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_run ON run_events(run_id, seq);

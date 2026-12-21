@@ -73,6 +73,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "run_events", "created_at", "TEXT"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// Migrate legacy databases: the agents table once carried providers inline.
 	// Move each entry into the shared registry and drop the column.
 	if err := migrateInlineProviders(db); err != nil {
@@ -464,8 +468,12 @@ func (s *SQLite) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 		return err
 	}
 	e.Seq = int(maxSeq.Int64 + 1)
-	_, err = tx.ExecContext(ctx, "INSERT INTO run_events(run_id, seq, type, data) VALUES(?,?,?,?)",
-		e.RunID, e.Seq, e.Type, e.Data)
+	if e.CreatedAt == nil {
+		now := time.Now().UTC()
+		e.CreatedAt = &now
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO run_events(run_id, seq, type, data, created_at) VALUES(?,?,?,?,?)",
+		e.RunID, e.Seq, e.Type, e.Data, ptrTime(e.CreatedAt))
 	if err != nil {
 		return err
 	}
@@ -474,7 +482,7 @@ func (s *SQLite) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 
 func (s *SQLite) ListEvents(ctx context.Context, runID string, afterSeq int) ([]*perchline.RunEvent, error) {
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT id, run_id, seq, type, data FROM run_events WHERE run_id=? AND seq > ? ORDER BY seq ASC",
+		"SELECT id, run_id, seq, type, data, created_at FROM run_events WHERE run_id=? AND seq > ? ORDER BY seq ASC",
 		runID, afterSeq)
 	if err != nil {
 		return nil, err
@@ -484,11 +492,12 @@ func (s *SQLite) ListEvents(ctx context.Context, runID string, afterSeq int) ([]
 	for rows.Next() {
 		var idI, seqI int
 		var runID2, typ, data string
-		err := rows.Scan(&idI, &runID2, &seqI, &typ, &data)
+		var createdAt sql.NullString
+		err := rows.Scan(&idI, &runID2, &seqI, &typ, &data, &createdAt)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, &perchline.RunEvent{ID: idI, RunID: runID2, Seq: seqI, Type: typ, Data: data})
+		out = append(out, &perchline.RunEvent{ID: idI, RunID: runID2, Seq: seqI, Type: typ, Data: data, CreatedAt: nullTime(createdAt)})
 	}
 	return out, rows.Err()
 }

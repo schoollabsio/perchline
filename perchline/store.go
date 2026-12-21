@@ -25,11 +25,12 @@ type Run struct {
 
 // RunEvent is one recorded event in a run's event stream.
 type RunEvent struct {
-	ID    int    `json:"id"`
-	RunID string `json:"run_id"`
-	Seq   int    `json:"seq"`
-	Type  string `json:"type"` // event type constant below
-	Data  string `json:"data"` // JSON
+	ID        int        `json:"id"`
+	RunID     string     `json:"run_id"`
+	Seq       int        `json:"seq"`
+	Type      string     `json:"type"` // event type constant below
+	Data      string     `json:"data"` // JSON
+	CreatedAt *time.Time `json:"created_at,omitempty"`
 }
 
 // Run event type values stored in run_events.type.
