@@ -10,11 +10,11 @@ import type { RunEvent } from './api'
 import { truncate } from './format'
 
 export type SessionRow =
-  | { kind: 'text'; seq: number; full: string }
-  | { kind: 'tool'; seq: number; name: string; args: string; result: string | null; isError: boolean }
-  | { kind: 'complete'; seq: number; detail: string }
-  | { kind: 'missed'; seq: number; detail: string }
-  | { kind: 'error'; seq: number; detail: string }
+  | { kind: 'text'; seq: number; createdAt: string | null; full: string }
+  | { kind: 'tool'; seq: number; createdAt: string | null; name: string; args: string; result: string | null; isError: boolean }
+  | { kind: 'complete'; seq: number; createdAt: string | null; detail: string }
+  | { kind: 'missed'; seq: number; createdAt: string | null; detail: string }
+  | { kind: 'error'; seq: number; createdAt: string | null; detail: string }
 
 export interface SessionContext {
   durationLabel?: string
@@ -40,12 +40,13 @@ export function buildSessionRows(events: RunEvent[], ctx: SessionContext = {}): 
   let active = false
   let buf = ''
   let bufSeq = 0
+  let bufCreatedAt: string | null = null
   let bufIndex: unknown = undefined
   let lastTool: Extract<SessionRow, { kind: 'tool' }> | null = null
 
   const flush = () => {
     const t = buf.trim()
-    if (t) rows.push({ kind: 'text', seq: bufSeq, full: t })
+    if (t) rows.push({ kind: 'text', seq: bufSeq, createdAt: bufCreatedAt, full: t })
     buf = ''
     active = false
     bufIndex = undefined
@@ -56,6 +57,7 @@ export function buildSessionRows(events: RunEvent[], ctx: SessionContext = {}): 
       if (!active) {
         active = true
         bufSeq = e.seq
+        bufCreatedAt = e.created_at ?? null
       }
       const raw = parseJson(e.data)
       const mu = raw?.assistantMessageEvent
@@ -66,6 +68,7 @@ export function buildSessionRows(events: RunEvent[], ctx: SessionContext = {}): 
         flush()
         active = true
         bufSeq = e.seq
+        bufCreatedAt = e.created_at ?? null
       }
       if (typeof idx === 'number') bufIndex = idx
       buf += delta
@@ -89,7 +92,7 @@ export function buildSessionRows(events: RunEvent[], ctx: SessionContext = {}): 
       } else {
         args = e.data ?? ''
       }
-      const row: SessionRow = { kind: 'tool', seq: e.seq, name, args, result: null, isError: false }
+      const row: SessionRow = { kind: 'tool', seq: e.seq, createdAt: e.created_at ?? null, name, args, result: null, isError: false }
       rows.push(row)
       lastTool = row as Extract<SessionRow, { kind: 'tool' }>
       continue
@@ -104,7 +107,7 @@ export function buildSessionRows(events: RunEvent[], ctx: SessionContext = {}): 
         lastTool.isError = isErr
         if (name && lastTool.name === 'tool') lastTool.name = name
       } else {
-        rows.push({ kind: 'tool', seq: e.seq, name: name || 'tool', args: '', result: text, isError: isErr })
+        rows.push({ kind: 'tool', seq: e.seq, createdAt: e.created_at ?? null, name: name || 'tool', args: '', result: text, isError: isErr })
       }
       lastTool = null
       continue
@@ -113,12 +116,12 @@ export function buildSessionRows(events: RunEvent[], ctx: SessionContext = {}): 
     if (e.type === 'complete') {
       const head = ctx.statusLabel ? ctx.statusLabel.toUpperCase() : 'DONE'
       const detail = ctx.durationLabel ? `${head} · ${ctx.durationLabel}` : head
-      rows.push({ kind: 'complete', seq: e.seq, detail })
+      rows.push({ kind: 'complete', seq: e.seq, createdAt: e.created_at ?? null, detail })
     } else if (e.type === 'missed') {
       const raw = parseJson(e.data)
-      rows.push({ kind: 'missed', seq: e.seq, detail: truncate(String(raw?.reason ?? 'missed')) })
+      rows.push({ kind: 'missed', seq: e.seq, createdAt: e.created_at ?? null, detail: truncate(String(raw?.reason ?? 'missed')) })
     } else {
-      rows.push({ kind: 'error', seq: e.seq, detail: e.data ?? '' })
+      rows.push({ kind: 'error', seq: e.seq, createdAt: e.created_at ?? null, detail: e.data ?? '' })
     }
   }
   flush()

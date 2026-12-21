@@ -45,6 +45,7 @@ export interface RunEvent {
   seq: number
   type: string
   data: string
+  created_at?: string
 }
 
 export interface Health {

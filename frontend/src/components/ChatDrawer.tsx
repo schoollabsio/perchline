@@ -1,23 +1,8 @@
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
+import { renderMarkdown } from '../lib/markdown'
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import { usePathname } from '../lib/router'
 import { loadChat, resetChat, sendChat, approveProposal, type ChatHistory, type ChatMessage, type ChatToolResult, type ChatEvent, type Proposal } from '../lib/chat'
-
-function renderMarkdown(text: string): string {
-  const raw = marked.parse(text, { async: false }) as string
-  return DOMPurify.sanitize(raw, {
-    ALLOWED_TAGS: [
-      'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-      'p', 'br', 'hr',
-      'strong', 'em', 'del', 'code', 'pre',
-      'ul', 'ol', 'li',
-      'blockquote', 'a', 'span', 'div',
-    ],
-    ALLOWED_ATTR: ['href', 'title'],
-  })
-}
 
 /** Floating right-side chat drawer. Rendered in App.tsx. */
 export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
