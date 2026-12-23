@@ -27,6 +27,15 @@ invoke flow, container contract, scheduler, package layout, and data model.
 
 > **RULE: keep `docs/api.md` up to date.** Every change to a route, field, status code, event type, or response shape must update the matching section and be noted in the commit message. Stale API docs are a bug here.
 
+## Domain glossary
+
+**`docs/glossary.md` is the domain vocabulary reference.** It pins down the
+Perchline → Line → Operator → Run → Agent ladder, the manufacturing metaphor behind
+the terms, and the rule for when a grouping earns its own level.
+
+> **RULE: keep `docs/glossary.md` in sync.** Domain terms change as the product grows —
+> update the glossary and note it in the commit message.
+
 ## Quickstart
 
 ```bash
@@ -95,6 +104,7 @@ go test -race ./...
 - pi wrapper: `piadapter/` · config: `perchline/config.go`, `perchline/agent.go`
 - Frontend: `frontend/` (React + Vite + Tailwind 4; `frontend/README.md`) · UI serving: `perchline/ui.go`
 - Persistence: `store/` (SQLite `modernc`, WAL) · Deno extension: `tools/deno_run.ts`
+- Domain vocabulary: `docs/glossary.md`
 - Container image: `Dockerfile` (`node:22` base, pi via npm, non-root `sandbox`)
 
 ## Test seams (use these; don't shell out in tests)

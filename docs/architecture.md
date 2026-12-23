@@ -284,6 +284,9 @@ Notes:
 Three persisted entities: `agents`, `runs`, `run_events`, `custom_providers`. Runs carry a monotonic
 `seq` per event so the SSE stream can catch up without duplicating or losing events.
 
+> The domain vocabulary for these entities — and why "agent" in this document maps to
+> **operator** in the domain language — lives in `docs/glossary.md`.
+
 Custom providers live in the registry (`custom_providers`): keyed by name, shared across
 agents, seeded at boot from the YAML's top-level `providers:` section (on an empty store),
 migrated from legacy inline `providers:` blocks at store open, and re-synced into the YAML
