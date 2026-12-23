@@ -14,7 +14,7 @@ import (
 // must skip the file write in that case rather than emit a broken snapshot.
 func AgentDefFrom(a *Agent) (AgentDef, error) {
 	if len(a.Imports) > 0 {
-		return AgentDef{}, fmt.Errorf("agent %q carries %d resolved import(s) — the store does not retain the imports keys, refusing to snapshot", a.ID, len(a.Imports))
+		return AgentDef{}, fmt.Errorf("operator %q carries %d resolved import(s) — the store does not retain the imports keys, refusing to snapshot", a.ID, len(a.Imports))
 	}
 	return AgentDef{
 		ID:              a.ID,

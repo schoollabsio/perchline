@@ -56,7 +56,7 @@ export function Secrets() {
         </button>
       </header>
       <div className="secrets-note">
-        Environment values are seeded once at boot and used by agents by default. A manual value overrides the environment — pick{' '}
+        Environment values are seeded once at boot and used by operators by default. A manual value overrides the environment — pick{' '}
         <strong>Override</strong> to set one, <strong>Reset</strong> to fall back. Values are never displayed or returned by the API.
       </div>
       <div className="agents-page">

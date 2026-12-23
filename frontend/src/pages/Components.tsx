@@ -124,7 +124,7 @@ export function Components() {
           <Section title="Buttons" note="primary · ghost · danger">
             <Card>
               <div className="lib-row" style={{ gap: 12 }}>
-                <Button variant="primary">+ Invoke agent</Button>
+                <Button variant="primary">+ Invoke operator</Button>
                 <Button variant="ghost">Cancel</Button>
                 <Button variant="danger">Delete</Button>
               </div>
@@ -183,7 +183,7 @@ export function Components() {
                   <Avatar letter="T" color="#E8C07A" />
                   <Avatar letter="G" color="#5F636C" />
                 </div>
-                <span className="lib-type-right">3 agents delegated</span>
+                <span className="lib-type-right">3 operators delegated</span>
               </div>
             </Card>
           </Section>
@@ -206,14 +206,14 @@ export function Components() {
           <Section title="Inputs" note="focus · mono · disabled">
             <Card>
               <div className="lib-twocol">
-                <TextInput label="Agent name" placeholder="delegate-planner" />
+                <TextInput label="Operator name" placeholder="delegate-planner" />
                 <TextInput label="Cron" mono placeholder="0 9 * * *" defaultValue="0 9 * * *" />
               </div>
               <div style={{ marginTop: 14 }}>
                 <Select label="Provider" options={['anthropic', 'openai', 'gemini', 'google', 'openrouter']} />
               </div>
               <div style={{ marginTop: 14 }}>
-                <TextArea label="System prompt" placeholder="Describe the agent's posture…" defaultValue="Summarize 12 days of incident notes. Group by severity; list sev-1s first." />
+                <TextArea label="System prompt" placeholder="Describe the operator's posture…" defaultValue="Summarize 12 days of incident notes. Group by severity; list sev-1s first." />
               </div>
               <div style={{ marginTop: 14 }}>
                 <TextInput label="Disabled" placeholder="unavailable" disabled />
@@ -260,7 +260,7 @@ export function Components() {
           {/* ---- form helpers: field + hint ---- */}
           <Section title="Fields" note="label + hint">
             <Card>
-              <Field label="Env var" hint="Only declared env is passed to the agent.">
+              <Field label="Env var" hint="Only declared env is passed to the operator.">
                 <input className="lib-input lib-input--mono" defaultValue="ANTHROPIC_API_KEY" />
               </Field>
               <div style={{ marginTop: 14 }}>

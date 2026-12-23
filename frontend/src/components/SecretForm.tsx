@@ -66,7 +66,7 @@ export function SecretForm({
         />
       </label>
       <span className="agent-form-help">The value is stored server-side and is never shown or returned — only presence.</span>
-      <span className="agent-form-help">Agents see it only if they declare it in <span className="mono">permissions.env</span> — the key env var of their provider is always passed through.</span>
+      <span className="agent-form-help">Operators see it only if they declare it in <span className="mono">permissions.env</span> — the key env var of their provider is always passed through.</span>
       {error && <div className="agent-form-error">{error}</div>}
       <div className="agent-form-footer">
         <button type="button" className="btn-ghost" onClick={onCancel} disabled={saving}>

@@ -44,13 +44,13 @@ func NewAPIError(err error, status int, agentID string) *APIError {
 	switch {
 	case errors.Is(err, ErrAgentNotFound):
 		typ = "agent_not_found"
-		msg = "agent '" + agentID + "' does not exist"
+		msg = "operator '" + agentID + "' does not exist"
 	case errors.Is(err, ErrAgentDisabled):
 		typ = "agent_disabled"
-		msg = "agent '" + agentID + "' is disabled"
+		msg = "operator '" + agentID + "' is disabled"
 	case errors.Is(err, ErrAgentConflict):
 		typ = "agent_conflict"
-		msg = "agent '" + agentID + "' already exists"
+		msg = "operator '" + agentID + "' already exists"
 	case errors.Is(err, ErrProviderNotFound):
 		typ = "provider_not_found"
 		msg = "provider '" + agentID + "' does not exist"
@@ -59,7 +59,7 @@ func NewAPIError(err error, status int, agentID string) *APIError {
 		msg = "provider '" + agentID + "' already exists"
 	case errors.Is(err, ErrProviderInUse):
 		typ = "provider_in_use"
-		msg = "provider '" + agentID + "' is referenced by one or more agents"
+		msg = "provider '" + agentID + "' is referenced by one or more operators"
 	case errors.Is(err, ErrQueueFull):
 		typ = "queue_full"
 		msg = "all workers busy"

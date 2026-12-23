@@ -94,8 +94,8 @@ export function groupRunEvents(events: RunEvent[], ctx: RenderContext = {}): Tra
 // Keeps the trace self-describing: the ask is shown before the events.
 export function renderPrompt(input: string | undefined, trigger: string): RenderedEvent {
   const prompt = (input ?? '').trim()
-  const triggerLabel = trigger === 'delegate' ? 'agent → agent' : trigger
-  const detail = prompt ? `${triggerLabel} · "${truncate(prompt)}"` : `${triggerLabel} · (agent prompt)`
+  const triggerLabel = trigger === 'delegate' ? 'operator → operator' : trigger
+  const detail = prompt ? `${triggerLabel} · "${truncate(prompt)}"` : `${triggerLabel} · (operator prompt)`
   return { tone: 'prompt', dot: 'idle', label: 'prompt', detail }
 }
 

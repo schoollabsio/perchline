@@ -182,7 +182,7 @@ export function SessionCard({ run, events }: { run: Run; events: RunEvent[] | nu
             <span className="session-time">{timeOf(run.started_at)}</span>
             <div className="session-row-body">
               <div className="chat-msg user">
-                <div className="chat-msg-body">{(run.input ?? '').trim() || '(agent prompt)'}</div>
+                <div className="chat-msg-body">{(run.input ?? '').trim() || '(operator prompt)'}</div>
               </div>
             </div>
           </div>

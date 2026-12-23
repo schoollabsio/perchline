@@ -67,7 +67,7 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		a := in.Agent
 		a.ID = strings.TrimSpace(a.ID)
 		if a.ID == "" {
-			return errors.New("agent id is required")
+			return errors.New("operator id is required")
 		}
 		if a.Schedule != nil {
 			if err := ValidateSchedule(a.Schedule); err != nil {
@@ -87,7 +87,7 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		// An existing, non-deleted agent is allowed (create-or-update), but a
 		// soft-deleted agent must not be resurrected.
 		if existing, err := s.store.GetAgent(ctx, a.ID); err == nil && existing.Deleted() {
-			return fmt.Errorf("agent %q has been deleted", a.ID)
+			return fmt.Errorf("operator %q has been deleted", a.ID)
 		}
 		return nil
 
@@ -280,17 +280,17 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 	case ProposalAgentCreate:
 		agentRaw, ok := a["agent"]
 		if !ok {
-			return "agent create requires an \"agent\" object", map[string]any{"error": "missing agent"}
+			return "operator create requires an \"agent\" object", map[string]any{"error": "missing agent"}
 		}
 		// The tool args shape is {"description": ..., "agent": {...}}; the
 		// proposal body is the agentIn payload (the agent fields inline).
 		agentBytes, _ := json.Marshal(agentRaw)
 		var agent agentIn
 		if err := json.Unmarshal(agentBytes, &agent); err != nil {
-			return "invalid agent payload: " + err.Error(), map[string]any{"error": err.Error()}
+			return "invalid operator payload: " + err.Error(), map[string]any{"error": err.Error()}
 		}
 		if strings.TrimSpace(agent.ID) == "" {
-			return "agent create requires an agent id", map[string]any{"error": "missing agent id"}
+			return "operator create requires an operator id", map[string]any{"error": "missing agent id"}
 		}
 		p.Target = agent.ID
 		p.Body = agentBytes
@@ -298,12 +298,12 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 	case ProposalAgentUpdate:
 		id, _ := a["id"].(string)
 		if strings.TrimSpace(id) == "" {
-			return "agent update requires an \"id\"", map[string]any{"error": "missing id"}
+			return "operator update requires an \"id\"", map[string]any{"error": "missing id"}
 		}
 		p.Target = id
 		fields, ok := a["fields"]
 		if !ok {
-			return "agent update requires a \"fields\" object", map[string]any{"error": "missing fields"}
+			return "operator update requires a \"fields\" object", map[string]any{"error": "missing fields"}
 		}
 		body, _ := json.Marshal(fields)
 		p.Body = body
@@ -311,7 +311,7 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 	case ProposalAgentDelete:
 		id, _ := a["id"].(string)
 		if strings.TrimSpace(id) == "" {
-			return "agent delete requires an \"id\"", map[string]any{"error": "missing id"}
+			return "operator delete requires an \"id\"", map[string]any{"error": "missing id"}
 		}
 		p.Target = id
 		p.Body = json.RawMessage("{}")
@@ -389,11 +389,11 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 func defaultProposalDescription(p Proposal) string {
 	switch p.Kind {
 	case ProposalAgentCreate:
-		return fmt.Sprintf("Create agent %s", p.Target)
+		return fmt.Sprintf("Create operator %s", p.Target)
 	case ProposalAgentUpdate:
-		return fmt.Sprintf("Update agent %s", p.Target)
+		return fmt.Sprintf("Update operator %s", p.Target)
 	case ProposalAgentDelete:
-		return fmt.Sprintf("Delete agent %s", p.Target)
+		return fmt.Sprintf("Delete operator %s", p.Target)
 	case ProposalProviderCreate:
 		return fmt.Sprintf("Create provider %s", p.Target)
 	case ProposalProviderUpdate:

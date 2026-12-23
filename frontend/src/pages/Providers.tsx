@@ -44,7 +44,7 @@ export function Providers() {
         )}
         {providers === null && <div className="agents-loading">loading providers…</div>}
         {providers?.length === 0 && !creating && (
-          <div className="agents-loading">No custom providers — agents reference built-ins (anthropic, openai, gemini, openrouter) or models whose provider is inferred.</div>
+          <div className="agents-loading">No custom providers — operators reference built-ins (anthropic, openai, gemini, openrouter) or models whose provider is inferred.</div>
         )}
         {creating && (
           <section className="agents-create-card">

@@ -36,12 +36,12 @@ export function Agents() {
   return (
     <main className="content">
       <header className="agents-head">
-        <h1>Agents</h1>
+        <h1>Operators</h1>
         <span className="agents-sub">
-          {agents ? `${agents.length} agent${agents.length === 1 ? '' : 's'} · effective config` : 'effective config'}
+          {agents ? `${agents.length} operator${agents.length === 1 ? '' : 's'} · effective config` : 'effective config'}
         </span>
         <button type="button" className="btn-primary agents-add-btn" onClick={() => setCreating(true)}>
-          + Add agent
+          + Add operator
         </button>
       </header>
       {error && (
@@ -61,8 +61,8 @@ export function Agents() {
           />
         </section>
       )}
-      {agents === null && <div className="agents-loading">loading agents…</div>}
-      {agents?.length === 0 && !creating && <div className="agents-loading">no agents configured</div>}
+      {agents === null && <div className="agents-loading">loading operators…</div>}
+      {agents?.length === 0 && !creating && <div className="agents-loading">no operators configured</div>}
       {agents && agents.length > 0 && (
         <AgentsGrid agents={agents} onOpen={(id) => navigate(`/agents/${encodeURIComponent(id)}`)} />
       )}

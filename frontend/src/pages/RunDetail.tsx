@@ -167,7 +167,7 @@ export function RunDetail({ runId }: { runId: string }) {
             <div className="v mono">{costOf(run.cost_usd)}</div>
           </div>
           <div className="fact">
-            <div className="k">Agent</div>
+            <div className="k">Operator</div>
             <div className="v">{agent?.name ?? run.agent_id}</div>
           </div>
         </div>

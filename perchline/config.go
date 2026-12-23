@@ -73,7 +73,7 @@ func LoadConfig(path string) (*Config, error) {
 		}
 	}
 	if len(legacy) > 0 {
-		return nil, fmt.Errorf("agent(s) %s carry inline providers — move them to the top-level providers: section (agents now reference providers by name)", strings.Join(legacy, ", "))
+		return nil, fmt.Errorf("operator(s) %s carry inline providers — move them to the top-level providers: section (operators now reference providers by name)", strings.Join(legacy, ", "))
 	}
 	return &c, nil
 }

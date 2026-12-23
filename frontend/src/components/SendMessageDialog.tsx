@@ -84,16 +84,16 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
         <div className="dialog-head">
           <div className="dialog-headtext">
             <div className="dialog-kicker">Send a message</div>
-            <div className="dialog-title">Invoke an agent</div>
+            <div className="dialog-title">Invoke an operator</div>
           </div>
           <button type="button" className="dialog-close" onClick={onClose} aria-label="Close dialog">
             ×
           </button>
         </div>
 
-        <label className="dialog-label" htmlFor="dialog-agent">Agent</label>
+        <label className="dialog-label" htmlFor="dialog-agent">Operator</label>
         {agents === null ? (
-          <div className="dialog-loading">loading agents…</div>
+          <div className="dialog-loading">loading operators…</div>
         ) : (
           <select
             id="dialog-agent"
@@ -116,7 +116,7 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
           ref={inputRef}
           className="dialog-input"
           rows={4}
-          placeholder="Message for the agent — it becomes the run's input."
+          placeholder="Message for the operator — it becomes the run's input."
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {

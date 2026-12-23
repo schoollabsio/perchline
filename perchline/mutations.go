@@ -35,7 +35,7 @@ func validationErrAt(err error) error {
 func (s *Server) createAgent(ctx context.Context, a *Agent) (created bool, err error) {
 	a.ID = strings.TrimSpace(a.ID)
 	if a.ID == "" {
-		return false, &ValidationError{Msg: "agent id is required"}
+		return false, &ValidationError{Msg: "operator id is required"}
 	}
 	if a.Schedule != nil {
 		if err := ValidateSchedule(a.Schedule); err != nil {
@@ -234,7 +234,7 @@ type ProviderInUseError struct {
 }
 
 func (e *ProviderInUseError) Error() string {
-	return fmt.Sprintf("provider %q is referenced by %d agent(s): %s", e.Name, len(e.Referencing), strings.Join(e.Referencing, ", "))
+	return fmt.Sprintf("provider %q is referenced by %d operator(s): %s", e.Name, len(e.Referencing), strings.Join(e.Referencing, ", "))
 }
 
 // deleteProvider removes a provider. Returns a *ProviderInUseError when

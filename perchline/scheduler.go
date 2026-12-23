@@ -193,11 +193,11 @@ func (sc *scheduler) fire(agentID, input string) {
 		return
 	}
 	if a.Deleted() {
-		logf("perchline: scheduled run for %q missed: agent soft-deleted", agentID)
+		logf("perchline: scheduled run for %q missed: operator soft-deleted", agentID)
 		return
 	}
 	if !a.Enabled {
-		logf("perchline: scheduled run for %q missed: agent disabled", agentID)
+		logf("perchline: scheduled run for %q missed: operator disabled", agentID)
 		return
 	}
 	now := time.Now().UTC()
@@ -234,7 +234,7 @@ func (sc *scheduler) fire(agentID, input string) {
 func (s *Server) rearmSchedules(ctx context.Context) {
 	agents, err := s.store.ListAgents(ctx, ListOpts{})
 	if err != nil {
-		logf("perchline: scheduler: rearm: list agents: %v", err)
+		logf("perchline: scheduler: rearm: list operators: %v", err)
 		return
 	}
 	keep := make(map[string]bool, len(agents))

@@ -72,7 +72,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   const deleteAgent = async () => {
     if (!agent) return
     const name = agent.name ?? agent.id
-    if (!window.confirm(`Delete agent "${name}"? The agent stays in the store but is hidden from the UI — its runs are hidden too.`)) return
+    if (!window.confirm(`Delete operator "${name}"? The operator stays in the store but is hidden from the UI — its runs are hidden too.`)) return
     setDeleting(true)
     try {
       await api.delete(agent.id)
@@ -83,7 +83,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     }
   }
 
-  const name = agent?.name ?? agent?.id ?? 'Agent'
+  const name = agent?.name ?? agent?.id ?? 'Operator'
   const [discBg, discFg] = avatarPalette(agent?.id ?? agentId)
   const running = (agent?.running ?? 0) > 0
   const dot = running ? 'run' : statusToDot(agent?.last_run?.status ?? null)
@@ -93,7 +93,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
   return (
     <main className="content">
       <button type="button" className="back-link" onClick={() => navigate('/agents')}>
-        ← Back to agents
+        ← Back to operators
       </button>
 
       {error && (
@@ -102,14 +102,14 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         </div>
       )}
 
-      {!agent && !error && <div className="agents-loading">loading agent…</div>}
+      {!agent && !error && <div className="agents-loading">loading operator…</div>}
 
       {agent && (
         <div className="detail-head agent-detail-card">
           <div className="detail-banner">
             <Avatar letter={avatarLetter(name)} color={discBg} fg={discFg} size="lg" />
             <div className="detail-main">
-              <div className="detail-kicker">Agent</div>
+              <div className="detail-kicker">Operator</div>
               <h1 className="detail-title" style={{ marginBottom: 2 }}>{name}</h1>
               <div className="agent-id-line">{agent.id}</div>
               {agent.description && <p className="banner-desc">{agent.description}</p>}
@@ -118,7 +118,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
               {!editing && (
                 <div className="switch-row">
                   <span className="switch-label">Enabled</span>
-                  <Switch checked={!!agent.enabled} onChange={toggleEnable} label="Enable agent" hideLabel />
+                  <Switch checked={!!agent.enabled} onChange={toggleEnable} label="Enable operator" hideLabel />
                 </div>
               )}
               <div className="hero-actions">

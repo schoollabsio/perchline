@@ -1,14 +1,14 @@
 // Trigger pill — distinguishes where a run came from:
 // external (webhook — external system) · local (http — the UI) · schedule (cron).
 const LABEL: Record<string, string> = {
-  delegate: 'agent → agent',
+  delegate: 'operator → operator',
   webhook: 'external',
   http: 'local',
   schedule: 'schedule',
 }
 
 const TITLE: Record<string, string> = {
-  delegate: 'delegate — invoked by another agent',
+  delegate: 'delegate — invoked by another operator',
   webhook: 'webhook — invoked by an external system',
   http: 'http — invoked locally',
   schedule: 'schedule — triggered by cron',

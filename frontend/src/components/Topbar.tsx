@@ -50,7 +50,7 @@ export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?:
           Inspector
         </button>
         <button type="button" className={`tab ${agentsActive ? 'active' : ''}`} onClick={() => navigate('/agents')}>
-          Agents
+          Operators
         </button>
         <button type="button" className={`tab ${providersActive ? 'active' : ''}`} onClick={() => navigate('/providers')}>
           Providers

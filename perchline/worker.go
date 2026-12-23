@@ -46,7 +46,7 @@ func (s *Server) processJob(job Job) {
 		return
 	}
 	if !a.Enabled {
-		s.exec.finish(r, StatusError, "", "agent disabled", a.Model, 0, 0, 0)
+		s.exec.finish(r, StatusError, "", "operator disabled", a.Model, 0, 0, 0)
 		return
 	}
 	if s.launcher != nil {

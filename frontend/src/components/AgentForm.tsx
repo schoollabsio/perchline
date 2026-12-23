@@ -204,7 +204,7 @@ export function AgentForm({
       {isCreate && (
         <label>
           ID
-          <input value={form.id} onChange={(e) => set('id', e.target.value)} placeholder="my-agent" className="mono" />
+          <input value={form.id} onChange={(e) => set('id', e.target.value)} placeholder="my-operator" className="mono" />
         </label>
       )}
       <div className="agent-form-row">
@@ -322,11 +322,11 @@ export function AgentForm({
         <input
           value={form.delegateTargets}
           onChange={(e) => set('delegateTargets', e.target.value)}
-          placeholder="other-agent, another-agent"
+          placeholder="other-operator, another-operator"
           className="mono"
         />
         <span className="agent-form-help">
-          Comma-separated agent ids this agent may call via the delegate tool (runs recorded as "delegate"). Each target must exist and not be deleted; an agent cannot delegate to itself.
+          Comma-separated operator ids this operator may call via the delegate tool (runs recorded as "delegate"). Each target must exist and not be deleted; an operator cannot delegate to itself.
         </span>
       </label>
       {error && <div className="agent-form-error">{error}</div>}

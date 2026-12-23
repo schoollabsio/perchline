@@ -565,7 +565,7 @@ func (s *Server) validateDelegateTargets(ctx context.Context, id string, targets
 			return errors.New("delegate_targets must not contain empty ids")
 		}
 		if target == id {
-			return fmt.Errorf("agent %q cannot delegate to itself", id)
+			return fmt.Errorf("operator %q cannot delegate to itself", id)
 		}
 		a, err := s.store.GetAgent(ctx, target)
 		if err != nil {

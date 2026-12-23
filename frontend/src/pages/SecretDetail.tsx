@@ -167,7 +167,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
               <div className="agent-main">
                 <div className="trace-card-head">
                   <span className="t">Referenced by</span>
-                  <span className="ct">{referencedBy.length > 0 ? `${referencedBy.length} agent${referencedBy.length === 1 ? '' : 's'}` : 'none'}</span>
+                  <span className="ct">{referencedBy.length > 0 ? `${referencedBy.length} operator${referencedBy.length === 1 ? '' : 's'}` : 'none'}</span>
                 </div>
                 <div className="agent-perms">
                   {referencedBy.length > 0 ? (
@@ -182,7 +182,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                   <span className="t">Notes</span>
                 </div>
                 <div className="agent-prompt" style={{ fontFamily: 'var(--font-sans)' }}>
-                  Environment values are seeded once at boot. A manual value overrides the environment — pick Override to set one, Reset to fall back. Values are never displayed or returned by the API. Agents see this secret only if they declare it in permissions.env — the key env var of their provider is always passed through.
+                  Environment values are seeded once at boot. A manual value overrides the environment — pick Override to set one, Reset to fall back. Values are never displayed or returned by the API. Operators see this secret only if they declare it in permissions.env — the key env var of their provider is always passed through.
                 </div>
               </div>
             </div>
