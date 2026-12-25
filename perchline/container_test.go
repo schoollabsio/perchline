@@ -88,16 +88,16 @@ func TestContainerDispatchViaAPI(t *testing.T) {
 		return fmt.Sprintf(
 			`{"kind":"event","event":{"run_id":%q,"type":"text","data":"x"}}
 {"kind":"event","event":{"run_id":%q,"type":"complete","data":"y"}}
-{"kind":"finish","run":{"id":%q,"agent_id":%q,"trigger":"http","input":"hello","status":"ok","output":"done","tokens_in":10,"tokens_out":20}}`,
+{"kind":"finish","run":{"id":%q,"operator_id":%q,"trigger":"http","input":"hello","status":"ok","output":"done","tokens_in":10,"tokens_out":20}}`,
 			spec.Run.ID, spec.Run.ID, spec.Run.ID, spec.Run.AgentID)
 	}}
 	ts := newContainerAPIServer(t, store.NewMemory(), launcher)
 
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents", containerAgent()); status != http.StatusCreated {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", containerAgent()); status != http.StatusCreated {
 		t.Fatalf("create agent status = %d, want 201", status)
 	}
 
-	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents/smoke/invoke", map[string]any{"input": "hello"})
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators/smoke/invoke", map[string]any{"input": "hello"})
 	if status != http.StatusAccepted {
 		t.Fatalf("invoke status = %d, want 202 (%s)", status, body)
 	}
@@ -111,7 +111,7 @@ func TestContainerDispatchViaAPI(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	var run perchline.Run
 	for {
-		status, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID, nil)
+		status, body = doJSON(t, ts, http.MethodGet, "/v2/runs/"+inv.RunID, nil)
 		if err := json.Unmarshal(body, &run); err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +129,7 @@ done:
 		t.Fatalf("status = %q, want ok", run.Status)
 	}
 
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID+"/events", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/runs/"+inv.RunID+"/events", nil)
 	if status != http.StatusOK {
 		t.Fatalf("events status = %d, want 200", status)
 	}
@@ -154,10 +154,10 @@ func TestContainerNoFinishMarksError(t *testing.T) {
 	}}
 	ts := newContainerAPIServer(t, store.NewMemory(), launcher)
 
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents", containerAgent()); status != http.StatusCreated {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", containerAgent()); status != http.StatusCreated {
 		t.Fatalf("create agent status = %d, want 201", status)
 	}
-	_, body := doJSON(t, ts, http.MethodPost, "/v1/agents/smoke/invoke", map[string]any{"input": "hello"})
+	_, body := doJSON(t, ts, http.MethodPost, "/v2/operators/smoke/invoke", map[string]any{"input": "hello"})
 	var inv struct {
 		RunID string `json:"run_id"`
 	}
@@ -168,7 +168,7 @@ func TestContainerNoFinishMarksError(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	var run perchline.Run
 	for {
-		_, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID, nil)
+		_, body = doJSON(t, ts, http.MethodGet, "/v2/runs/"+inv.RunID, nil)
 		if err := json.Unmarshal(body, &run); err != nil {
 			t.Fatal(err)
 		}
@@ -192,15 +192,15 @@ done:
 // and clear the stored ID.
 func TestContainerReaperKillsTerminalRun(t *testing.T) {
 	launcher := &fakeLauncher{emit: func(spec perchline.RunSpec) string {
-		return fmt.Sprintf(`{"kind":"finish","run":{"id":%q,"agent_id":%q,"trigger":"http","status":"ok","output":"done"}}`, spec.Run.ID, spec.Run.AgentID)
+		return fmt.Sprintf(`{"kind":"finish","run":{"id":%q,"operator_id":%q,"trigger":"http","status":"ok","output":"done"}}`, spec.Run.ID, spec.Run.AgentID)
 	}}
 	st := store.NewMemory()
 	ts := newContainerAPIServer(t, st, launcher, 25*time.Millisecond)
 
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents", containerAgent()); status != http.StatusCreated {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", containerAgent()); status != http.StatusCreated {
 		t.Fatalf("create agent status = %d, want 201", status)
 	}
-	_, body := doJSON(t, ts, http.MethodPost, "/v1/agents/smoke/invoke", map[string]any{"input": "hello"})
+	_, body := doJSON(t, ts, http.MethodPost, "/v2/operators/smoke/invoke", map[string]any{"input": "hello"})
 	var inv struct {
 		RunID string `json:"run_id"`
 	}
@@ -212,7 +212,7 @@ func TestContainerReaperKillsTerminalRun(t *testing.T) {
 	var run perchline.Run
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		_, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID, nil)
+		_, body = doJSON(t, ts, http.MethodGet, "/v2/runs/"+inv.RunID, nil)
 		if err := json.Unmarshal(body, &run); err != nil {
 			t.Fatal(err)
 		}
@@ -228,7 +228,7 @@ func TestContainerReaperKillsTerminalRun(t *testing.T) {
 	// The reaper should kill the container and clear the stored ID.
 	deadline = time.Now().Add(5 * time.Second)
 	for {
-		_, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID, nil)
+		_, body = doJSON(t, ts, http.MethodGet, "/v2/runs/"+inv.RunID, nil)
 		run = perchline.Run{}
 		if err := json.Unmarshal(body, &run); err != nil {
 			t.Fatal(err)

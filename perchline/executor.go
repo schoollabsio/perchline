@@ -298,7 +298,7 @@ func (e *executor) spawnPi(ctx context.Context, a *Agent, providers map[string]C
 	// pi reads its agent dir (where models.json lives) from PI_CODING_AGENT_DIR.
 	env = append(env, "PI_CODING_AGENT_DIR="+filepath.Join(dir, ".pi", "agent"))
 	// Delegate agents get the server base URL + whitelist so the delegate
-	// extension can call /v1/agents/{id}/delegate. In container mode these
+	// extension can call /v2/operators/{id}/delegate. In container mode these
 	// come from the container env (docker -e), so nothing to set here.
 	if len(a.DelegateTargets) > 0 && e.baseURL != "" {
 		env = append(env, "PERCHLINE_BASE_URL="+e.baseURL)

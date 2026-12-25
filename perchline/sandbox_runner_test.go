@@ -28,6 +28,26 @@ func digestRun(id string) *perchline.Run {
 	return &perchline.Run{ID: id, AgentID: "email-digest", Trigger: "test", Input: "hello", StartedAt: &started}
 }
 
+func TestRunSpecJSONUsesOperator(t *testing.T) {
+	spec, err := json.Marshal(perchline.RunSpec{Agent: digestAgent(), Run: digestRun("run-spec")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(spec, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := payload["operator"]; !ok {
+		t.Fatalf("RunSpec JSON missing operator key: %s", spec)
+	}
+	if _, ok := payload["agent"]; ok {
+		t.Fatalf("RunSpec JSON contains retired agent key: %s", spec)
+	}
+	if _, ok := payload["run"]; !ok {
+		t.Fatalf("RunSpec JSON missing run key: %s", spec)
+	}
+}
+
 func TestRunAgentStreamsEvents(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
 		t.Skip("scenario missing: " + err.Error())

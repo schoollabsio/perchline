@@ -60,12 +60,27 @@ func doJSON(t *testing.T, ts *httptest.Server, method, path string, body any) (i
 
 func TestAPIHealth(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	status, body := doJSON(t, ts, http.MethodGet, "/v1/health", nil)
+	status, body := doJSON(t, ts, http.MethodGet, "/v2/health", nil)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", status, body)
 	}
-	if !strings.Contains(string(body), `"status":"ok"`) {
+	if !strings.Contains(string(body), `"status":"ok"`) ||
+		!strings.Contains(string(body), `"api_version":"v2"`) ||
+		!strings.Contains(string(body), `"operators":0`) {
 		t.Fatalf("body = %s", body)
+	}
+	if strings.Contains(string(body), `"agents":`) || strings.Contains(string(body), `"agent_id":`) {
+		t.Fatalf("health emitted a legacy agent field: %s", body)
+	}
+}
+
+func TestAPIV1RoutesAreNotAliased(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	for _, path := range []string{"/v1/health", "/v1/agents"} {
+		status, _ := doJSON(t, ts, http.MethodGet, path, nil)
+		if status != http.StatusNotFound {
+			t.Fatalf("GET %s status = %d, want 404", path, status)
+		}
 	}
 }
 
@@ -83,7 +98,7 @@ func TestAPIAgentCRUD(t *testing.T) {
 	}
 
 	// Create.
-	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", agent)
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agent)
 	if status != http.StatusCreated {
 		t.Fatalf("create status = %d, want 201 (%s)", status, body)
 	}
@@ -96,13 +111,13 @@ func TestAPIAgentCRUD(t *testing.T) {
 	}
 
 	// Get.
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents/digest", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/operators/digest", nil)
 	if status != http.StatusOK {
 		t.Fatalf("get status = %d, want 200 (%s)", status, body)
 	}
 
 	// List.
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/operators", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d, want 200 (%s)", status, body)
 	}
@@ -116,17 +131,17 @@ func TestAPIAgentCRUD(t *testing.T) {
 
 	// Update (same id -> 200).
 	agent["name"] = "Digest v2"
-	status, body = doJSON(t, ts, http.MethodPost, "/v1/agents", agent)
+	status, body = doJSON(t, ts, http.MethodPost, "/v2/operators", agent)
 	if status != http.StatusOK {
 		t.Fatalf("update status = %d, want 200 (%s)", status, body)
 	}
 
 	// Disable via PUT, then re-enable.
-	status, _ = doJSON(t, ts, http.MethodPut, "/v1/agents/digest", map[string]any{"enabled": false})
+	status, _ = doJSON(t, ts, http.MethodPut, "/v2/operators/digest", map[string]any{"enabled": false})
 	if status != http.StatusOK {
 		t.Fatalf("disable status = %d, want 200", status)
 	}
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents/digest", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/operators/digest", nil)
 	if err := json.Unmarshal(body, &created); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +154,7 @@ func TestAPIAgentCRUD(t *testing.T) {
 	if created.Source != perchline.SourceAPI {
 		t.Fatalf("source = %s, want api after a PUT", created.Source)
 	}
-	status, _ = doJSON(t, ts, http.MethodPut, "/v1/agents/digest", map[string]any{"enabled": true})
+	status, _ = doJSON(t, ts, http.MethodPut, "/v2/operators/digest", map[string]any{"enabled": true})
 	if status != http.StatusOK {
 		t.Fatalf("enable status = %d, want 200", status)
 	}
@@ -147,9 +162,16 @@ func TestAPIAgentCRUD(t *testing.T) {
 
 func TestAPIAgentNotFound(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	status, _ := doJSON(t, ts, http.MethodGet, "/v1/agents/missing", nil)
+	status, body := doJSON(t, ts, http.MethodGet, "/v2/operators/missing", nil)
 	if status != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", status)
+	}
+	if !strings.Contains(string(body), `"type":"operator_not_found"`) ||
+		!strings.Contains(string(body), `"operator_id":"missing"`) {
+		t.Fatalf("error body = %s", body)
+	}
+	if strings.Contains(string(body), `"agent_id":`) || strings.Contains(string(body), `"agent_not_found"`) {
+		t.Fatalf("error body emitted a legacy agent field: %s", body)
 	}
 }
 
@@ -170,21 +192,21 @@ func TestAPIAgentSecretRedacted(t *testing.T) {
 		"webhook_secret": secret,
 		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", agent)
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agent)
 	if status != http.StatusCreated {
 		t.Fatalf("create status = %d, want 201 (%s)", status, body)
 	}
 	if strings.Contains(string(body), secret) {
 		t.Fatalf("create response leaked the webhook secret: %s", body)
 	}
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents/digest", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/operators/digest", nil)
 	if status != http.StatusOK {
 		t.Fatalf("get status = %d (%s)", status, body)
 	}
 	if strings.Contains(string(body), secret) {
 		t.Fatalf("get response leaked the webhook secret: %s", body)
 	}
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/operators", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d (%s)", status, body)
 	}
@@ -196,7 +218,7 @@ func TestAPIAgentSecretRedacted(t *testing.T) {
 func TestAPIRunsEmpty(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
 
-	status, body := doJSON(t, ts, http.MethodGet, "/v1/agents/nope/runs", nil)
+	status, body := doJSON(t, ts, http.MethodGet, "/v2/operators/nope/runs", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list runs status = %d, want 200 (%s)", status, body)
 	}
@@ -208,11 +230,11 @@ func TestAPIRunsEmpty(t *testing.T) {
 		t.Fatalf("runs len = %d, want 0", len(runs))
 	}
 
-	status, _ = doJSON(t, ts, http.MethodGet, "/v1/runs/nope", nil)
+	status, _ = doJSON(t, ts, http.MethodGet, "/v2/runs/nope", nil)
 	if status != http.StatusNotFound {
 		t.Fatalf("get run status = %d, want 404", status)
 	}
-	status, _ = doJSON(t, ts, http.MethodGet, "/v1/runs/nope/events", nil)
+	status, _ = doJSON(t, ts, http.MethodGet, "/v2/runs/nope/events", nil)
 	if status != http.StatusNotFound {
 		t.Fatalf("get events status = %d, want 404", status)
 	}
@@ -241,9 +263,12 @@ func TestAPIListRuns(t *testing.T) {
 	}
 
 	// All runs, newest first (memory store: reverse insertion order).
-	status, body := doJSON(t, ts, http.MethodGet, "/v1/runs", nil)
+	status, body := doJSON(t, ts, http.MethodGet, "/v2/runs", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d (%s)", status, body)
+	}
+	if !strings.Contains(string(body), `"operator_id":"agent-a"`) || strings.Contains(string(body), `"agent_id":`) {
+		t.Fatalf("run JSON = %s, want operator_id without agent_id", body)
 	}
 	var runs []*perchline.Run
 	if err := json.Unmarshal(body, &runs); err != nil {
@@ -257,7 +282,7 @@ func TestAPIListRuns(t *testing.T) {
 	}
 
 	// limit
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs?limit=2", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/runs?limit=2", nil)
 	if status != http.StatusOK {
 		t.Fatalf("limit status = %d (%s)", status, body)
 	}
@@ -270,7 +295,7 @@ func TestAPIListRuns(t *testing.T) {
 	}
 
 	// agent filter
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs?agent=agent-a", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/runs?operator=agent-a", nil)
 	if status != http.StatusOK {
 		t.Fatalf("agent filter status = %d (%s)", status, body)
 	}
@@ -283,7 +308,7 @@ func TestAPIListRuns(t *testing.T) {
 	}
 
 	// status filter
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs?status=error", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/runs?status=error", nil)
 	if status != http.StatusOK {
 		t.Fatalf("status filter status = %d (%s)", status, body)
 	}
@@ -296,7 +321,7 @@ func TestAPIListRuns(t *testing.T) {
 	}
 }
 
-// TestAPIListRunsBefore verifies the `before` cutoff filter on GET /v1/runs: only
+// TestAPIListRunsBefore verifies the `before` cutoff filter on GET /v2/runs: only
 // runs started strictly before the cutoff are returned (used for lazy paging).
 func TestAPIListRunsBefore(t *testing.T) {
 	st := store.NewMemory()
@@ -323,7 +348,7 @@ func TestAPIListRunsBefore(t *testing.T) {
 
 	// Only runs started strictly before the cutoff are returned.
 	cutoff := now.Add(-45 * time.Minute)
-	status, body := doJSON(t, ts, http.MethodGet, "/v1/runs?before="+url.QueryEscape(cutoff.Format(time.RFC3339)), nil)
+	status, body := doJSON(t, ts, http.MethodGet, "/v2/runs?before="+url.QueryEscape(cutoff.Format(time.RFC3339)), nil)
 	if status != http.StatusOK {
 		t.Fatalf("before status = %d (%s)", status, body)
 	}
@@ -336,7 +361,7 @@ func TestAPIListRunsBefore(t *testing.T) {
 	}
 
 	// A cutoff at the very start excludes everything.
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs?before="+url.QueryEscape(now.Add(-2*time.Hour).Format(time.RFC3339)), nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/runs?before="+url.QueryEscape(now.Add(-2*time.Hour).Format(time.RFC3339)), nil)
 	if status != http.StatusOK {
 		t.Fatalf("before status = %d (%s)", status, body)
 	}
@@ -352,7 +377,7 @@ func TestAPIListRunsBefore(t *testing.T) {
 func TestAPIRunBadBody(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
 	// Malformed JSON body on invoke -> 400.
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/agents/x/invoke", strings.NewReader("{not json"))
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v2/operators/x/invoke", strings.NewReader("{not json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,15 +410,15 @@ func TestAPIInvokeEndToEnd(t *testing.T) {
 		"enabled":     true,
 		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", agent)
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agent)
 	if status != http.StatusCreated {
 		t.Fatalf("create agent status = %d, want 201 (%s)", status, body)
 	}
 
 	var run perchline.Run
 
-	// Invoke via the API: POST /v1/agents/:id/invoke -> 202 {"run_id":...}.
-	status, body = doJSON(t, ts, http.MethodPost, "/v1/agents/email-digest/invoke", map[string]any{"input": "hello"})
+	// Invoke via the API: POST /v2/operators/:id/invoke -> 202 {"run_id":...}.
+	status, body = doJSON(t, ts, http.MethodPost, "/v2/operators/email-digest/invoke", map[string]any{"input": "hello"})
 	if status != http.StatusAccepted {
 		t.Fatalf("invoke status = %d, want 202 (%s)", status, body)
 	}
@@ -411,7 +436,7 @@ func TestAPIInvokeEndToEnd(t *testing.T) {
 	// Poll the run to completion.
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		status, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+run.ID, nil)
+		status, body = doJSON(t, ts, http.MethodGet, "/v2/runs/"+run.ID, nil)
 		if status != http.StatusOK {
 			t.Fatalf("get run status = %d (%s)", status, body)
 		}
@@ -436,7 +461,7 @@ done:
 	}
 
 	// Events are exposed over the API.
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+run.ID+"/events", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/runs/"+run.ID+"/events", nil)
 	if status != http.StatusOK {
 		t.Fatalf("events status = %d, want 200", status)
 	}
@@ -449,7 +474,7 @@ done:
 	}
 }
 
-// TestAgentViews tracks per-agent live status via GET /v1/agents: the running
+// TestAgentViews tracks per-agent live status via GET /v2/operators: the running
 // count and last_run reference as a run progresses from none -> running -> ok.
 func TestAgentViews(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
@@ -468,13 +493,13 @@ func TestAgentViews(t *testing.T) {
 		"enabled":     true,
 		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents", agent); status != http.StatusCreated {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", agent); status != http.StatusCreated {
 		t.Fatalf("create agent status = %d", status)
 	}
 
 	// Before any run: running=0, last_run absent.
 	var views []map[string]any
-	if status, body := doJSON(t, ts, http.MethodGet, "/v1/agents", nil); status != http.StatusOK {
+	if status, body := doJSON(t, ts, http.MethodGet, "/v2/operators", nil); status != http.StatusOK {
 		t.Fatalf("list status = %d", status)
 	} else if err := json.Unmarshal(body, &views); err != nil {
 		t.Fatal(err)
@@ -493,7 +518,7 @@ func TestAgentViews(t *testing.T) {
 	var inv struct {
 		RunID string `json:"run_id"`
 	}
-	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents/view-test/invoke", map[string]any{"input": "hello"})
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators/view-test/invoke", map[string]any{"input": "hello"})
 	if status != http.StatusAccepted {
 		t.Fatalf("invoke status = %d", status)
 	}
@@ -503,7 +528,7 @@ func TestAgentViews(t *testing.T) {
 	var r perchline.Run
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		_, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID, nil)
+		_, body = doJSON(t, ts, http.MethodGet, "/v2/runs/"+inv.RunID, nil)
 		if err := json.Unmarshal(body, &r); err != nil {
 			t.Fatal(err)
 		}
@@ -522,7 +547,7 @@ done:
 	}
 
 	// After completion: last_run references the finished run; running back to 0.
-	_, body = doJSON(t, ts, http.MethodGet, "/v1/agents", nil)
+	_, body = doJSON(t, ts, http.MethodGet, "/v2/operators", nil)
 	views = nil
 	if err := json.Unmarshal(body, &views); err != nil {
 		t.Fatal(err)
@@ -556,13 +581,13 @@ func TestAPIProviderValidation(t *testing.T) {
 		"api_key_env": "RADIANCE_API_KEY",
 		"models":      []map[string]any{{"id": "inkling-2-mini", "name": "Inkling 2 Mini", "context_window": 131072}},
 	}
-	status, body := doJSON(t, ts, http.MethodPost, "/v1/providers", providerIn)
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/providers", providerIn)
 	if status != http.StatusCreated {
 		t.Fatalf("create provider status = %d (%s)", status, body)
 	}
 
 	// Duplicate create -> 409.
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/providers", providerIn); status != http.StatusConflict {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/providers", providerIn); status != http.StatusConflict {
 		t.Fatalf("create duplicate status = %d, want 409", status)
 	}
 
@@ -573,7 +598,7 @@ func TestAPIProviderValidation(t *testing.T) {
 	}
 	bad["name"] = "broken"
 	bad["base_url"] = ""
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/providers", bad); status != http.StatusBadRequest {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/providers", bad); status != http.StatusBadRequest {
 		t.Fatalf("create bad provider status = %d, want 400", status)
 	}
 
@@ -583,7 +608,7 @@ func TestAPIProviderValidation(t *testing.T) {
 		emptyName[k] = v
 	}
 	emptyName["name"] = ""
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/providers", emptyName); status != http.StatusBadRequest {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/providers", emptyName); status != http.StatusBadRequest {
 		t.Fatalf("create empty-name status = %d, want 400", status)
 	}
 
@@ -593,7 +618,7 @@ func TestAPIProviderValidation(t *testing.T) {
 		builtin[k] = v
 	}
 	builtin["name"] = "anthropic"
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/providers", builtin); status != http.StatusBadRequest {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/providers", builtin); status != http.StatusBadRequest {
 		t.Fatalf("create built-in-name status = %d, want 400", status)
 	}
 
@@ -608,7 +633,7 @@ func TestAPIProviderValidation(t *testing.T) {
 		"max_rounds":  5,
 		"enabled":     true,
 	}
-	status, body = doJSON(t, ts, http.MethodPost, "/v1/agents", builder)
+	status, body = doJSON(t, ts, http.MethodPost, "/v2/operators", builder)
 	if status != http.StatusCreated {
 		t.Fatalf("create builder status = %d (%s)", status, body)
 	}
@@ -623,7 +648,7 @@ func TestAPIProviderValidation(t *testing.T) {
 	}
 	unknown["id"] = "unknown-agent"
 	unknown["provider"] = "nonexistent"
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents", unknown); status != http.StatusBadRequest {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", unknown); status != http.StatusBadRequest {
 		t.Fatalf("create unknown-provider status = %d, want 400", status)
 	}
 
@@ -635,12 +660,12 @@ func TestAPIProviderValidation(t *testing.T) {
 	builtinAgent["id"] = "builtin-agent"
 	builtinAgent["provider"] = "openrouter"
 	builtinAgent["model"] = "thinkingmachines/inkling-2-small:low"
-	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", builtinAgent); status != http.StatusCreated {
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", builtinAgent); status != http.StatusCreated {
 		t.Fatalf("create built-in status = %d (%s)", status, body)
 	}
 
 	// The list view reports in_use_by.
-	if status, body := doJSON(t, ts, http.MethodGet, "/v1/providers", nil); status != http.StatusOK {
+	if status, body := doJSON(t, ts, http.MethodGet, "/v2/providers", nil); status != http.StatusOK {
 		t.Fatalf("list providers status = %d (%s)", status, body)
 	} else {
 		var list struct {
@@ -661,29 +686,29 @@ func TestAPIProviderValidation(t *testing.T) {
 	}
 
 	// Deletion is blocked while an agent references the provider.
-	if status, body := doJSON(t, ts, http.MethodDelete, "/v1/providers/radiance", nil); status != http.StatusConflict {
+	if status, body := doJSON(t, ts, http.MethodDelete, "/v2/providers/radiance", nil); status != http.StatusConflict {
 		t.Fatalf("delete in-use provider status = %d, want 409 (%s)", status, body)
 	}
 
 	// Update the builder's model away from the catalog -> 400.
-	if status, _ := doJSON(t, ts, http.MethodPut, "/v1/agents/builder", map[string]any{"model": "not-in-catalog"}); status != http.StatusBadRequest {
+	if status, _ := doJSON(t, ts, http.MethodPut, "/v2/operators/builder", map[string]any{"model": "not-in-catalog"}); status != http.StatusBadRequest {
 		t.Fatalf("update model-not-in-catalog status = %d, want 400", status)
 	}
 
 	// Remove the builder's reference; then the provider can be deleted.
-	if status, _ := doJSON(t, ts, http.MethodDelete, "/v1/agents/builtin-agent", nil); status != http.StatusNoContent {
+	if status, _ := doJSON(t, ts, http.MethodDelete, "/v2/operators/builtin-agent", nil); status != http.StatusNoContent {
 		t.Fatalf("delete built-in agent status = %d", status)
 	}
 	// builder is the only reference; re-point it to a non-referenced built-in.
-	if status, _ := doJSON(t, ts, http.MethodPut, "/v1/agents/builder", map[string]any{"provider": "anthropic", "model": "openai/gpt-5"}); status != http.StatusOK {
+	if status, _ := doJSON(t, ts, http.MethodPut, "/v2/operators/builder", map[string]any{"provider": "anthropic", "model": "openai/gpt-5"}); status != http.StatusOK {
 		t.Fatalf("re-point builder status = %d", status)
 	}
 	// Re-point back via hot-patch can't be undone cleanly (agents hold one provider
 	// at a time) — use a fresh agent instead and delete it to unblock.
-	if status, _ := doJSON(t, ts, http.MethodDelete, "/v1/agents/builder", nil); status != http.StatusNoContent {
+	if status, _ := doJSON(t, ts, http.MethodDelete, "/v2/operators/builder", nil); status != http.StatusNoContent {
 		t.Fatalf("delete builder status = %d", status)
 	}
-	if status, body := doJSON(t, ts, http.MethodDelete, "/v1/providers/radiance", nil); status != http.StatusNoContent {
+	if status, body := doJSON(t, ts, http.MethodDelete, "/v2/providers/radiance", nil); status != http.StatusNoContent {
 		t.Fatalf("delete unused provider status = %d (%s)", status, body)
 	}
 }
@@ -715,7 +740,7 @@ func TestAPIProviderYAMLSync(t *testing.T) {
 	}
 
 	// Create — the registry entry lands in the snapshot.
-	if status, body := doJSON(t, ts, http.MethodPost, "/v1/providers", providerIn); status != http.StatusCreated {
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/providers", providerIn); status != http.StatusCreated {
 		t.Fatalf("create provider status = %d (%s)", status, body)
 	}
 	data, err := os.ReadFile(snapshot)
@@ -727,7 +752,7 @@ func TestAPIProviderYAMLSync(t *testing.T) {
 	}
 
 	// Update — the snapshot reflects the new base_url.
-	if status, body := doJSON(t, ts, http.MethodPut, "/v1/providers/radiance", map[string]any{"base_url": "http://titan/radiance/v2"}); status != http.StatusOK {
+	if status, body := doJSON(t, ts, http.MethodPut, "/v2/providers/radiance", map[string]any{"base_url": "http://titan/radiance/v2"}); status != http.StatusOK {
 		t.Fatalf("update provider status = %d (%s)", status, body)
 	}
 	data, err = os.ReadFile(snapshot)
@@ -739,7 +764,7 @@ func TestAPIProviderYAMLSync(t *testing.T) {
 	}
 
 	// Delete — the snapshot drops the entry.
-	if status, body := doJSON(t, ts, http.MethodDelete, "/v1/providers/radiance", nil); status != http.StatusNoContent {
+	if status, body := doJSON(t, ts, http.MethodDelete, "/v2/providers/radiance", nil); status != http.StatusNoContent {
 		t.Fatalf("delete provider status = %d (%s)", status, body)
 	}
 	data, err = os.ReadFile(snapshot)
@@ -769,7 +794,7 @@ func TestAPIAgentSoftDelete(t *testing.T) {
 		"enabled":     true,
 		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", agent); status != http.StatusCreated {
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agent); status != http.StatusCreated {
 		t.Fatalf("create status = %d (%s)", status, body)
 	}
 
@@ -780,12 +805,12 @@ func TestAPIAgentSoftDelete(t *testing.T) {
 	}
 
 	// DELETE is a soft delete: 204, the record survives, the agent goes invisible.
-	if status, body := doJSON(t, ts, http.MethodDelete, "/v1/agents/del", nil); status != http.StatusNoContent {
+	if status, body := doJSON(t, ts, http.MethodDelete, "/v2/operators/del", nil); status != http.StatusNoContent {
 		t.Fatalf("delete status = %d (%s)", status, body)
 	}
 
 	// The agent is hidden from the listing.
-	if status, body := doJSON(t, ts, http.MethodGet, "/v1/agents", nil); status != http.StatusOK {
+	if status, body := doJSON(t, ts, http.MethodGet, "/v2/operators", nil); status != http.StatusOK {
 		t.Fatalf("list status = %d (%s)", status, body)
 	} else {
 		var views []map[string]any
@@ -798,14 +823,14 @@ func TestAPIAgentSoftDelete(t *testing.T) {
 	}
 
 	// Direct GETs are 404.
-	for _, path := range []string{"/v1/agents/del", "/v1/agents/del/runs"} {
+	for _, path := range []string{"/v2/operators/del", "/v2/operators/del/runs"} {
 		if status, _ := doJSON(t, ts, http.MethodGet, path, nil); status != http.StatusNotFound {
 			t.Fatalf("GET %s status = %d, want 404", path, status)
 		}
 	}
 
-	// Runs of the deleted agent are excluded from /v1/runs...
-	if status, body := doJSON(t, ts, http.MethodGet, "/v1/runs", nil); status != http.StatusOK {
+	// Runs of the deleted agent are excluded from /v2/runs...
+	if status, body := doJSON(t, ts, http.MethodGet, "/v2/runs", nil); status != http.StatusOK {
 		t.Fatalf("runs status = %d (%s)", status, body)
 	} else {
 		var runs []*perchline.Run
@@ -817,24 +842,24 @@ func TestAPIAgentSoftDelete(t *testing.T) {
 		}
 	}
 	// ...and the run itself is invisible (404, not 200).
-	for _, path := range []string{"/v1/runs/run-del", "/v1/runs/run-del/events"} {
+	for _, path := range []string{"/v2/runs/run-del", "/v2/runs/run-del/events"} {
 		if status, _ := doJSON(t, ts, http.MethodGet, path, nil); status != http.StatusNotFound {
 			t.Fatalf("GET %s status = %d, want 404", path, status)
 		}
 	}
 
 	// Invoke is 404 (no enqueue).
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents/del/invoke", map[string]any{"input": "hi"}); status != http.StatusNotFound {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators/del/invoke", map[string]any{"input": "hi"}); status != http.StatusNotFound {
 		t.Fatalf("invoke status = %d, want 404", status)
 	}
 
 	// Create with the same id does not resurrect the agent: 404.
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v1/agents", agent); status != http.StatusNotFound {
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", agent); status != http.StatusNotFound {
 		t.Fatalf("create same id status = %d, want 404", status)
 	}
 
 	// A second delete is 404.
-	if status, _ := doJSON(t, ts, http.MethodDelete, "/v1/agents/del", nil); status != http.StatusNotFound {
+	if status, _ := doJSON(t, ts, http.MethodDelete, "/v2/operators/del", nil); status != http.StatusNotFound {
 		t.Fatalf("second delete status = %d, want 404", status)
 	}
 
@@ -968,7 +993,7 @@ func TestAPIStopRun(t *testing.T) {
 	}
 
 	// Unknown run -> 404.
-	if status, body := doJSON(t, ts, http.MethodPost, "/v1/runs/nope/stop", nil); status != http.StatusNotFound {
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/runs/nope/stop", nil); status != http.StatusNotFound {
 		t.Fatalf("unknown run status = %d, want 404", status)
 	} else {
 		var env struct {
@@ -988,7 +1013,7 @@ func TestAPIStopRun(t *testing.T) {
 	if err := st.InsertRun(ctx, &perchline.Run{ID: "run-done", AgentID: "a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now, DurationMs: 5}); err != nil {
 		t.Fatal(err)
 	}
-	if status, body := doJSON(t, ts, http.MethodPost, "/v1/runs/run-done/stop", nil); status != http.StatusConflict {
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/runs/run-done/stop", nil); status != http.StatusConflict {
 		t.Fatalf("terminal run status = %d, want 409 (%s)", status, body)
 	} else {
 		var env struct {
@@ -1008,7 +1033,7 @@ func TestAPIStopRun(t *testing.T) {
 	if err := st.InsertRun(ctx, &perchline.Run{ID: "run-pending", AgentID: "a", Trigger: "http", Status: perchline.StatusPending, StartedAt: &now}); err != nil {
 		t.Fatal(err)
 	}
-	status, body := doJSON(t, ts, http.MethodPost, "/v1/runs/run-pending/stop", nil)
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/runs/run-pending/stop", nil)
 	if status != http.StatusOK {
 		t.Fatalf("pending run status = %d, want 200 (%s)", status, body)
 	}
@@ -1046,7 +1071,7 @@ func TestAPIDelegateRun(t *testing.T) {
 		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	base["id"] = "delegate-target"
-	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", base); status != http.StatusCreated {
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", base); status != http.StatusCreated {
 		t.Fatalf("create target status = %d (%s)", status, body)
 	}
 
@@ -1061,11 +1086,11 @@ func TestAPIDelegateRun(t *testing.T) {
 		"delegate_targets": []string{"delegate-target"},
 		"permissions":      map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", caller); status != http.StatusCreated {
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", caller); status != http.StatusCreated {
 		t.Fatalf("create caller status = %d (%s)", status, body)
 	}
 
-	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents/delegate-target/delegate", map[string]any{"input": "hand me this work"})
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators/delegate-target/delegate", map[string]any{"input": "hand me this work"})
 	if status != http.StatusAccepted {
 		t.Fatalf("delegate status = %d, want 202 (%s)", status, body)
 	}
@@ -1082,7 +1107,7 @@ func TestAPIDelegateRun(t *testing.T) {
 	var run perchline.Run
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		status, body = doJSON(t, ts, http.MethodGet, "/v1/runs/"+inv.RunID, nil)
+		status, body = doJSON(t, ts, http.MethodGet, "/v2/runs/"+inv.RunID, nil)
 		if status != http.StatusOK {
 			t.Fatalf("get run status = %d (%s)", status, body)
 		}
@@ -1118,7 +1143,7 @@ func TestAPIDelegateTargetValidation(t *testing.T) {
 	}
 
 	// Self-target on create -> 400.
-	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", map[string]any{
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
 		"id": "me", "name": "Me", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "max_runtime": "30s", "enabled": true,
 		"delegate_targets": []string{"me"},
 	}); status != http.StatusBadRequest {
@@ -1126,7 +1151,7 @@ func TestAPIDelegateTargetValidation(t *testing.T) {
 	}
 
 	// Unknown target on create -> 400.
-	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", map[string]any{
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
 		"id": "x", "name": "X", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "max_runtime": "30s", "enabled": true,
 		"delegate_targets": []string{"nope"},
 	}); status != http.StatusBadRequest {
@@ -1134,7 +1159,7 @@ func TestAPIDelegateTargetValidation(t *testing.T) {
 	}
 
 	// Valid target on create -> 201.
-	if status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", map[string]any{
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
 		"id": "ok-caller", "name": "OK", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "max_runtime": "30s", "enabled": true,
 		"delegate_targets": []string{"real-target"},
 	}); status != http.StatusCreated {
@@ -1142,7 +1167,7 @@ func TestAPIDelegateTargetValidation(t *testing.T) {
 	}
 
 	// Self-target on hot-patch PUT -> 400.
-	if status, body := doJSON(t, ts, http.MethodPut, "/v1/agents/ok-caller", map[string]any{
+	if status, body := doJSON(t, ts, http.MethodPut, "/v2/operators/ok-caller", map[string]any{
 		"delegate_targets": []string{"ok-caller"},
 	}); status != http.StatusBadRequest {
 		t.Fatalf("self-target PUT status = %d, want 400 (%s)", status, body)

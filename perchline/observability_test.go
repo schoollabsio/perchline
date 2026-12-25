@@ -110,7 +110,7 @@ func TestStreamRunTerminalCatchesUp(t *testing.T) {
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/v1/runs/r1/stream")
+	resp, err := http.Get(ts.URL + "/v2/runs/r1/stream")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestStreamRunTerminal404(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Stop() })
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/v1/runs/missing/stream")
+	resp, err := http.Get(ts.URL + "/v2/runs/missing/stream")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestStreamRunLiveReceivesEvent(t *testing.T) {
 	// body. The catch-up event must arrive before then.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/runs/r1/stream", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v2/runs/r1/stream", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestStreamRunLiveReceivesEvent(t *testing.T) {
 	}
 }
 
-// TestSessionJSONLExport verifies the /v1/runs/{id}/session.jsonl endpoint:
+// TestSessionJSONLExport verifies the /v2/runs/{id}/session.jsonl endpoint:
 // the first line is the run summary, followed by one line per recorded event
 // with its data embedded as parsed JSON.
 func TestSessionJSONLExport(t *testing.T) {
@@ -234,7 +234,7 @@ func TestSessionJSONLExport(t *testing.T) {
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/v1/runs/r1/session.jsonl")
+	resp, err := http.Get(ts.URL + "/v2/runs/r1/session.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +311,7 @@ func TestSessionJSONLExport404(t *testing.T) {
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/v1/runs/missing/session.jsonl")
+	resp, err := http.Get(ts.URL + "/v2/runs/missing/session.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

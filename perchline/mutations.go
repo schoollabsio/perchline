@@ -12,7 +12,7 @@ import (
 
 // ---- extracted mutation helpers ----
 //
-// These are the same operations the /v1 HTTP routes perform, factored into
+// These are the same operations the /v2 HTTP routes perform, factored into
 // plain functions so the chat approval path (and tests) can reuse them
 // without duplicating validation or side effects.
 

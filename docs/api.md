@@ -4,7 +4,7 @@
 
 - **Base URL:** `http://<host>:<port>` — default `:8080` (`--port`, env `PERCHLINE_PORT`).
 - **Content type:** all bodies are JSON (`Content-Type: application/json`).
-- **IDs:** run ids are UUIDs; agent ids are free-form strings you choose.
+- **IDs:** run ids are UUIDs; operator ids are free-form strings you choose.
 - **Timezone:** timestamps are RFC 3339 in UTC.
 - **Errors:** every failure uses the error envelope below.
 
@@ -13,23 +13,23 @@
 ```json
 {
   "error": {
-    "type":    "agent_not_found",
-    "message": "agent 'x' does not exist",
-    "agent_id": "x"
+    "type":    "operator_not_found",
+    "message": "operator 'x' does not exist",
+    "operator_id": "x"
   }
 }
 ```
 
-`agent_id` is omitted when the error is not tied to an agent. Error `type` values are stable (see the status table). A malformed JSON body always yields `400` with a generic message.
+`operator_id` is omitted when the error is not tied to an operator. Error `type` values are stable (see the status table). A malformed JSON body always yields `400` with a generic message.
 
 | HTTP | type               | when |
 |------|--------------------|------|
 | 400  | *(raw error string)* | bad/invalid JSON body |
 | 401  | `invalid_signature`  | webhook: missing secret, or absent/failed HMAC |
-| 404  | `agent_not_found`    | agent id does not exist |
+| 404  | `operator_not_found`    | operator id does not exist |
 | 404  | `run_not_found`      | run id does not exist |
-| 409  | `agent_conflict`     | create an agent whose id already exists |
-| 409  | `agent_disabled`     | invoke a disabled agent |
+| 409  | `operator_conflict`     | create an operator whose id already exists |
+| 409  | `operator_disabled`     | invoke a disabled operator |
 | 409  | `run_terminal`       | stop a run that is already terminal |
 | 429  | `queue_full`         | all workers busy (see concurrency) |
 | 500  | *(raw error string)* | internal/store error |
@@ -45,14 +45,15 @@
 
 ## Endpoints
 
-### `GET /v1/health`
+### `GET /v2/health`
 
 Liveness + lightweight readiness. Always `200`.
 
 ```json
 {
   "status":    "ok",
-  "agents":    3,
+  "api_version": "v2",
+  "operators":   3,
   "running":   1,
   "execution": "in-process"
 }
@@ -60,7 +61,7 @@ Liveness + lightweight readiness. Always `200`.
 
 `execution` is the effective execution mode (`in-process` or `container`), echoed back by the server (normalized from the configured value) so the UI can show the execution environment honestly.
 
-### `GET /v1/stats`
+### `GET /v2/stats`
 
 Operational counters. `completed_today` and `cost_today_usd` aggregate runs since UTC midnight.
 
@@ -73,7 +74,7 @@ Operational counters. `completed_today` and `cost_today_usd` aggregate runs sinc
 }
 ```
 
-### `POST /v1/reload`
+### `POST /v2/reload`
 
 Rewrites the YAML snapshot from the store and re-arms schedules. The YAML file is
 **not** reconciled back into the store — the store is the authoritative source and the
@@ -83,71 +84,71 @@ file is derived from it. No body required.
 { "loaded": 2, "synced": true, "skipped": false }
 ```
 
-- `loaded` — agents written to the snapshot (`<data-dir>/agents.yaml`).
+- `loaded` — operators written to the snapshot (`<data-dir>/agents.yaml`).
 - `synced` — whether the snapshot file was written.
-- `skipped` — `true` when the write was refused (e.g. an agent carries resolved
+- `skipped` — `true` when the write was refused (e.g. an operator carries resolved
   imports, which cannot be faithfully written back as keys). The reload still succeeds.
 
-Soft-deleted agents are never resurrected by reload: they are excluded from the
+Soft-deleted operators are never resurrected by reload: they are excluded from the
 snapshot and stay hidden.
 
-### `POST /v1/agents` — create or update
+### `POST /v2/operators` — create or update
 
 Create-or-update (upsert by `id`). Mirrors the YAML reconcile.
 
 - **201 Created** when the id is new.
 - **200 OK** when the id already exists.
 
-Request body = an [`Agent`](#agent) object. `id` is required.
+Request body = an [`Operator`](#operator) object. `id` is required.
 
 `schedule` is validated up front when present: an invalid cron expression, an invalid or
-zero/negative interval, or both set returns **400** and the agent is not created or
+zero/negative interval, or both set returns **400** and the operator is not created or
 updated. An empty `schedule` object is normalized to no schedule.
 
-**404** if the id already exists but is soft-deleted (see [`DELETE`](#delete-v1agentsid)) —
-create does not resurrect a deleted agent.
+**404** if the id already exists but is soft-deleted (see [`DELETE`](#delete-v2operatorsid)) —
+create does not resurrect a deleted operator.
 
 ```bash
-curl -X POST http://localhost:8080/v1/agents \
+curl -X POST http://localhost:8080/v2/operators \
   -H 'content-type: application/json' \
   -d '{"id":"digest","name":"Digest","model":"anthropic/claude-sonnet-4-6",
        "max_runtime":"30s","max_rounds":5,"enabled":true,
        "permissions":{"net":[],"read":[],"write":[],"env":[]}}'
-# -> 201 { ...agent fields... }
+# -> 201 { ...operator fields... }
 ```
 
-### `GET /v1/agents` — list (with live status)
+### `GET /v2/operators` — list (with live status)
 
-Returns every agent, each **enriched** with live run status (see `AgentView`).
-Soft-deleted agents are excluded (the delete is a soft delete — see [`DELETE`](#delete-v1agentsid)).
+Returns every operator, each **enriched** with live run status (see `OperatorView`).
+Soft-deleted operators are excluded (the delete is a soft delete — see [`DELETE`](#delete-v2operatorsid)).
 Query filters:
 
 | param | values | effect |
 |-------|--------|--------|
-| `enabled` | `true`/`1` | only enabled agents |
-| `scheduled` | `true`/`1` | only agents with a `schedule` |
+| `enabled` | `true`/`1` | only enabled operators |
+| `scheduled` | `true`/`1` | only operators with a `schedule` |
 
 ```json
 [
   {
     "id": "digest",
     "name": "Digest",
-    "...": "...",              // all Agent fields (see below)
+    "...": "...",              // all Operator fields (see below)
     "running": 1,               // runs active right now
     "last_run": {"id":"<uuid>","status":"ok","started_at":"2026-...Z"}
   }
 ]
 ```
 
-`last_run` is omitted when the agent has never run. See [`AgentView`](#agentview).
+`last_run` is omitted when the operator has never run. See [`OperatorView`](#operatorview).
 
-### `GET /v1/agents/{id}` — get one
+### `GET /v2/operators/{id}` — get one
 
-Returns the [`Agent`](#agent). **404** if it does not exist or is soft-deleted.
+Returns the [`Operator`](#operator). **404** if it does not exist or is soft-deleted.
 
-### `PUT /v1/agents/{id}` — hot-patch
+### `PUT /v2/operators/{id}` — hot-patch
 
-Updates an existing agent in place (id taken from the URL). **404** if missing.
+Updates an existing operator in place (id taken from the URL). **404** if missing.
 
 The body is a **partial** patch: any field present in the JSON body overwrites the
 stored value (`enabled`, `prompt`, `model`, `name`, `description`, `provider`,
@@ -165,35 +166,35 @@ returns **400** and leaves the stored schedule untouched. An absent `schedule`
 key preserves the stored value.
 
 ```bash
-curl -X PUT http://localhost:8080/v1/agents/digest \
+curl -X PUT http://localhost:8080/v2/operators/digest \
   -H 'content-type: application/json' \
   -d '{"enabled": false}'
-# -> 200 { ...updated agent... }
+# -> 200 { ...updated operator... }
 
-curl -X PUT http://localhost:8080/v1/agents/digest \
+curl -X PUT http://localhost:8080/v2/operators/digest \
   -H 'content-type: application/json' \
   -d '{"schedule": {"interval": "1h", "input": "digest"}}'
 # -> 200 { ...schedule set... }
 
-curl -X PUT http://localhost:8080/v1/agents/digest \
+curl -X PUT http://localhost:8080/v2/operators/digest \
   -H 'content-type: application/json' \
   -d '{"schedule": null}'
 # -> 200 { ...schedule cleared... }
 ```
 
-### `DELETE /v1/agents/{id}`
+### `DELETE /v2/operators/{id}`
 
-Soft-deletes an agent: the record (and its run history) survives in the store, but the
-agent is **no longer visible via the API** — it is excluded from `GET /v1/agents` and
-`GET /v1/runs`, and `GET`/`invoke`/`runs` for its id return **404** (runs of the deleted
-agent are hidden too). The YAML snapshot excludes it as well, and reload never resurrects
+Soft-deletes an operator: the record (and its run history) survives in the store, but the
+operator is **no longer visible via the API** — it is excluded from `GET /v2/operators` and
+`GET /v2/runs`, and `GET`/`invoke`/`runs` for its id return **404** (runs of the deleted
+operator are hidden too). The YAML snapshot excludes it as well, and reload never resurrects
 it. Re-deleting returns **404**. **204 No Content** on success.
 
-### `GET /v1/providers` — list the registry
+### `GET /v2/providers` — list the registry
 
-Returns every custom provider in the shared registry, sorted by name, inside a `{"providers": [...]}` wrapper, as an array of [`Provider`](#provider-registry-view) views. Each view includes `in_use_by` — the ids of every agent whose `provider` (or inferred provider) names it (omitted when no agent references the provider).
+Returns every custom provider in the shared registry, sorted by name, inside a `{"providers": [...]}` wrapper, as an array of [`Provider`](#provider-registry-view) views. Each view includes `in_use_by` — the ids of every operator whose `provider` (or inferred provider) names it (omitted when no operator references the provider).
 
-### `POST /v1/providers` — create
+### `POST /v2/providers` — create
 
 Body: `{"name": "...", "base_url": "...", "api": "...", "auth_header": bool?, "api_key_env": "...", "models": [...]}`.
 
@@ -201,13 +202,13 @@ Body: `{"name": "...", "base_url": "...", "api": "...", "auth_header": bool?, "a
 - **400** — validation failed (see [`Provider`](#provider-registry-view) for the rules): empty/unknown name, built-in name (`anthropic`/`openai`/`gemini`/`google`/`openrouter`), missing `base_url`, non-HTTP(S) `base_url`, unknown `api`, missing `api_key_env`, empty `models`, model `id` missing, duplicate model id.
 - **409** — the name already exists. The name is the identity of the entry — change a provider by patching it (`PUT`), never by re-creating it under the same name.
 
-Names are lowercase `[a-z0-9._-]{1,64}`. A registry entry is indexed by name globally — any agent that names it in its `provider` field (or infers it from a model whose first path segment is the name) references it.
+Names are lowercase `[a-z0-9._-]{1,64}`. A registry entry is indexed by name globally — any operator that names it in its `provider` field (or infers it from a model whose first path segment is the name) references it.
 
-### `GET /v1/providers/{name}` — get one
+### `GET /v2/providers/{name}` — get one
 
 **404** if missing → [`Provider`](#provider-registry-view) view.
 
-### `PUT /v1/providers/{name}` — hot-patch
+### `PUT /v2/providers/{name}` — hot-patch
 
 Body is a partial patch: any of `base_url`, `api`, `auth_header`, `api_key_env`, `models` may be present; absent keys preserve the stored value. `models` replaces the list wholesale when present.
 
@@ -215,25 +216,25 @@ Body is a partial patch: any of `base_url`, `api`, `auth_header`, `api_key_env`,
 - **400** — a patch leaves the entry invalid (e.g. an empty `models` list).
 - **404** — the provider does not exist.
 
-### `DELETE /v1/providers/{name}` — delete
+### `DELETE /v2/providers/{name}` — delete
 
-Deletes the entry. **404** if missing. **409 `provider_in_use`** while any agent still references it — the error body carries `agent_id` set to the provider name and the `message` lists the referencing agent ids. Reassign or delete the agents first. **204 No Content** on success.
+Deletes the entry. **404** if missing. **409 `provider_in_use`** while any operator still references it — the error body carries `operator_id` set to the provider name and the `message` lists the referencing operator ids. Reassign or delete the operators first. **204 No Content** on success.
 
-### `GET /v1/secrets` — list managed secrets
+### `GET /v2/secrets` — list managed secrets
 
-Returns the effective metadata for every secret Perchline manages: every provider's `api_key_env`, every agent's declared `Permissions.Env`, the built-in key env var for agents whose provider is a built-in, the four standard built-in provider keys (always listed), and any stored-but-unreferenced name. Sorted by name, wrapped in `{"secrets": [...]}`.
+Returns the effective metadata for every secret Perchline manages: every provider's `api_key_env`, every operator's declared `Permissions.Env`, the built-in key env var for operators whose provider is a built-in, the four standard built-in provider keys (always listed), and any stored-but-unreferenced name. Sorted by name, wrapped in `{"secrets": [...]}`.
 
 Each entry is a [`SecretMeta`](#secretmeta) — **never the value**. The environment value is present (`has_env`) only when Perchline's environment carried a value for the name at boot time; the manual override is present (`has_manual`) when a manual value is set.
 
-### `PUT /v1/secrets/{name}` — set the manual override
+### `PUT /v2/secrets/{name}` — set the manual override
 
-Body: `{"value": "<secret>"}`. Sets (or overwrites) the manual override for the name. The manual value wins at resolution time — it overrides the environment-seeded value for agents.
+Body: `{"value": "<secret>"}`. Sets (or overwrites) the manual override for the name. The manual value wins at resolution time — it overrides the environment-seeded value for operators.
 
 - **200 OK** → the [`SecretMeta`](#secretmeta) for the name. **The value is never written back.**
 - **400** — invalid name (`^[A-Za-z_][A-Za-z0-9_]{0,127}$`) or missing/empty `value`.
 - **500** — store error.
 
-### `DELETE /v1/secrets/{name}` — clear the manual override
+### `DELETE /v2/secrets/{name}` — clear the manual override
 
 Clears the manual override. The environment-seeded value (if any) stays in place and takes back over. The row is deleted only when nothing else remains (no environment value). It is always idempotent — deleting an unset name still returns **200 OK** with the metadata view.
 
@@ -241,63 +242,63 @@ Clears the manual override. The environment-seeded value (if any) stays in place
 - **400** — invalid name.
 - **500** — store error.
 
-### `POST /v1/agents/{id}/invoke`
+### `POST /v2/operators/{id}/invoke`
 
 Enqueues a run and returns the reserved run id. **Asynchronous** — the run executes in the background.
 
-- Request body: `{ "input": "<string>" }` (`input` optional; empty means the agent's own prompt/system prompt is used).
+- Request body: `{ "input": "<string>" }` (`input` optional; empty means the operator's own prompt/system prompt is used).
 - **202 Accepted** → `{ "run_id": "<uuid>" }`.
-- **409 `agent_disabled`** if the agent is disabled.
+- **409 `operator_disabled`** if the operator is disabled.
 - **429 `queue_full`** if the queue is saturated.
 
 ```bash
-curl -X POST http://localhost:8080/v1/agents/digest/invoke \
+curl -X POST http://localhost:8080/v2/operators/digest/invoke \
   -H 'content-type: application/json' -d '{"input":"summarize the inbox"}'
 # -> 202 { "run_id": "44d79d2f-..." }
 ```
 
-Follow up with `GET /v1/runs/{id}` (poll) or `GET /v1/runs/{id}/stream` (SSE).
+Follow up with `GET /v2/runs/{id}` (poll) or `GET /v2/runs/{id}/stream` (SSE).
 
-### `POST /v1/agents/{id}/delegate` — agent→agent trigger
+### `POST /v2/operators/{id}/delegate` — operator→operator trigger
 
-Enqueues a run of the target agent **by another agent**. A delegating agent's `delegate` tool calls this route; the run is recorded with trigger `"delegate"`.
+Enqueues a run of the target operator **by another operator**. A delegating operator's `delegate` tool calls this route; the run is recorded with trigger `"delegate"`.
 
 - Request body: `{ "input": "<string>" }` (`input` optional).
 - **202 Accepted** → `{ "run_id": "<uuid>" }`.
-- **400** if the agent is self-targeting, the target id is unknown, or the target is soft-deleted (the tool whitelist is enforced here as the authoritative check).
-- **409 `agent_disabled`** if the agent is disabled.
+- **400** if the operator is self-targeting, the target id is unknown, or the target is soft-deleted (the tool whitelist is enforced here as the authoritative check).
+- **409 `operator_disabled`** if the operator is disabled.
 - **429 `queue_full`** if the queue is saturated.
 
 ```bash
-curl -X POST http://localhost:8080/v1/agents/digest/delegate \
+curl -X POST http://localhost:8080/v2/operators/digest/delegate \
   -H 'content-type: application/json' -d '{"input":"summarize the inbox"}'
 # -> 202 { "run_id": "44d79d2f-..." }
 ```
 
-The target agent must be listed in the caller's `delegate_targets` — that whitelist is passed to the caller's sandbox as `PERCHLINE_DELEGATE_TARGETS` and is enforced by the `delegate` tool in-process.
+The target operator must be listed in the caller's `delegate_targets` — that whitelist is passed to the caller's sandbox as `PERCHLINE_DELEGATE_TARGETS` and is enforced by the `delegate` tool in-process.
 
-### `POST /v1/webhooks/{id}` — external trigger
+### `POST /v2/webhooks/{id}` — external trigger
 
-Triggers an agent from an external system. The body is authenticated with an **HMAC-SHA256** signature.
+Triggers an operator from an external system. The body is authenticated with an **HMAC-SHA256** signature.
 
-- **Auth:** header `X-ATC-Signature: <hex>`, computed over the **raw request bytes** keyed on the agent's `webhook_secret`.
-- If the agent has **no** `webhook_secret`, or the signature is absent/invalid → **401 `invalid_signature`** (generic, so clients can't tell which agents accept webhooks).
+- **Auth:** header `X-ATC-Signature: <hex>`, computed over the **raw request bytes** keyed on the operator's `webhook_secret`.
+- If the operator has **no** `webhook_secret`, or the signature is absent/invalid → **401 `invalid_signature`** (generic, so clients can't tell which operators accept webhooks).
 - `input` is parsed from the JSON body and is optional.
 - **202 Accepted** → `{ "run_id": "<uuid>" }`.
 
 ```bash
 body=$(cat payload.json)
 sig=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $2}')
-curl -X POST http://localhost:8080/v1/webhooks/digest \
+curl -X POST http://localhost:8080/v2/webhooks/digest \
   -H 'content-type: application/json' \
   -H "X-ATC-Signature: $sig" \
   --data-binary "$body"
 ```
 
-### `GET /v1/agents/{id}/runs` — list runs
+### `GET /v2/operators/{id}/runs` — list runs
 
-Returns an agent's runs (newest first). **404** if the agent is soft-deleted;
-missing agents return an empty list.
+Returns an operator's runs (newest first). **404** if the operator is soft-deleted;
+missing operators return an empty list.
 
 | param | type | effect |
 |-------|------|--------|
@@ -307,37 +308,37 @@ missing agents return an empty list.
 | `limit`  | int    | max rows (default 100) |
 
 ```json
-[ {"id":"<uuid>","agent_id":"digest","trigger":"http","status":"ok","cost_usd":0.002,"tokens_in":240,"tokens_out":95}, ... ]
+[ {"id":"<uuid>","operator_id":"digest","trigger":"http","status":"ok","cost_usd":0.002,"tokens_in":240,"tokens_out":95}, ... ]
 ```
 
-### `GET /v1/runs` — list runs (all agents)
+### `GET /v2/runs` — list runs (all operators)
 
-Returns the newest runs across all agents. Runs belonging to soft-deleted (or
-missing) agents are excluded. Same filters as `GET /v1/agents/{id}/runs`, plus `agent`
-(narrows to one agent's runs).
+Returns the newest runs across all operators. Runs belonging to soft-deleted (or
+missing) operators are excluded. Same filters as `GET /v2/operators/{id}/runs`, plus `operator`
+(narrows to one operator's runs).
 
 | param | type | effect |
 |-------|------|--------|
-| `agent`  | string | filter by agent id |
+| `operator` | string | filter by operator id |
 | `status` | string | filter by run status |
 | `since`  | date   | RFC 3339 or date-only cutoff — keep runs started at or after this |
 | `before` | date   | RFC 3339 or date-only cutoff — keep runs started strictly before this (use for lazy paging) |
 | `limit`  | int    | max rows (default 100) |
 
 ```json
-[ {"id":"<uuid>","agent_id":"digest","trigger":"http","status":"ok","cost_usd":0.002,"tokens_in":240,"tokens_out":95}, ... ]
+[ {"id":"<uuid>","operator_id":"digest","trigger":"http","status":"ok","cost_usd":0.002,"tokens_in":240,"tokens_out":95}, ... ]
 ```
 
-### `GET /v1/runs/{id}` — get one run
+### `GET /v2/runs/{id}` — get one run
 
-Returns the [`Run`](#run). **404 `run_not_found`** if it does not exist or its agent is
+Returns the [`Run`](#run). **404 `run_not_found`** if it does not exist or its operator is
 soft-deleted or missing.
 
-### `POST /v1/runs/{id}/stop` — stop an in-flight run
+### `POST /v2/runs/{id}/stop` — stop an in-flight run
 
 Stops a pending or running run. **200** with the updated run (status `cancelled`); **404 `run_not_found`** if the run is unknown/hidden; **409 `run_terminal`** if the run is already terminal. While a run is in-flight, in-process execution kills pi; container mode kills the container (`docker kill`).
 
-### `GET /v1/runs/{id}/events` — list events
+### `GET /v2/runs/{id}/events` — list events
 
 Returns the recorded event stream for a run. Requires the run to exist.
 
@@ -352,7 +353,7 @@ Returns the recorded event stream for a run. Requires the run to exist.
 ]
 ```
 
-### `GET /v1/runs/{id}/session.jsonl` — full session export
+### `GET /v2/runs/{id}/session.jsonl` — full session export
 
 Downloads the run's full pi session as newline-delimited JSON (`application/x-ndjson`),
 served with `Content-Disposition: attachment; filename="<id>.session.jsonl"`.
@@ -361,7 +362,7 @@ The first line is a run summary (`{"type":"run","data":{...Run...}}`); every sub
 line is one recorded event (`{"seq":N,"type":"...","data":<parsed object>}`). **404
 `run_not_found`** if the run is unknown/hidden.
 
-### `GET /v1/runs/{id}/stream` — SSE
+### `GET /v2/runs/{id}/stream` — SSE
 
 Server-Sent Events. Catches up on recorded events, then streams new ones until the run ends or the client disconnects. Events are **deduped by `seq`** so nothing is lost or duplicated across the catch-up/subscribe boundary.
 
@@ -381,12 +382,12 @@ data: {"id":1,"run_id":"...","seq":1,"type":"text","data":"...","created_at":"20
 
 Clients listen on the **`event:` name** (the `RunEvent.type`). The stream closes cleanly when the run reaches a terminal status or on `complete`/`error`.
 
-### `GET /v1/chat` — read the chat history
+### `GET /v2/chat` — read the chat history
 
 Returns the persisted single chat history: `{messages, summary, provider, model, proposals}`.
 `summary` holds the compacted summary of older turns once compaction kicks in (see below). `proposals` lists the staged mutation proposals (see below); absent/empty array is normal.
 
-### `POST /v1/chat/message` — send a message (SSE)
+### `POST /v2/chat/message` — send a message (SSE)
 
 Body: `{provider, model, content, page}`. Streams Server-Sent Events over `text/event-stream`:
 
@@ -400,21 +401,21 @@ Body: `{provider, model, content, page}`. Streams Server-Sent Events over `text/
 
 `content` is required. `page` is optional `{route, path, entity}` page context injected into the system prompt. Only **openai-compatible** `/chat/completions` providers are wired for the chat loop today (see §Known limits). Secret values are never read by the assistant — only presence metadata.
 
-### `POST /v1/chat/reset` — clear the history
+### `POST /v2/chat/reset` — clear the history
 
 Wipes `chat.json` (messages and proposals) and returns the empty history.
 
-### `POST /v1/chat/approve` — apply or reject a staged proposal
+### `POST /v2/chat/approve` — apply or reject a staged proposal
 
-Body: `{proposal_id, action: "apply" | "reject"}`. The proposal must be `pending` — re-approving an already-terminal proposal is idempotent (returns the current state without re-applying). Apply executes the mutation through the same validation and side-effects as the equivalent `/v1` HTTP route (agent create/update/delete, provider create/update/delete); a failure leaves the proposal in `failed` status with the error message. Reject marks the proposal `rejected`. Returns the proposal (plus `result` on a successful apply). Unknown proposals return 404.
+Body: `{proposal_id, action: "apply" | "reject"}`. The proposal must be `pending` — re-approving an already-terminal proposal is idempotent (returns the current state without re-applying). Apply executes the mutation through the same validation and side-effects as the equivalent `/v2` HTTP route (operator create/update/delete, provider create/update/delete); a failure leaves the proposal in `failed` status with the error message. Reject marks the proposal `rejected`. Returns the proposal (plus `result` on a successful apply). Unknown proposals return 404.
 
 ### Proposal (staged mutation)
 
 | field | type | notes |
 |-------|------|-------|
 | `id` | string | `prop_` + 8 hex chars |
-| `kind` | string | `agent_create` / `agent_update` / `agent_delete` / `provider_create` / `provider_update` / `provider_delete` |
-| `target` | string | agent/provider id the proposal targets |
+| `kind` | string | `operator_create` / `operator_update` / `operator_delete` / `provider_create` / `provider_update` / `provider_delete` |
+| `target` | string | operator/provider id the proposal targets |
 | `description` | string | short human summary |
 | `body` | object | the full change payload (never a secret value) |
 | `created_at` | string | RFC 3339 |
@@ -425,31 +426,31 @@ Body: `{proposal_id, action: "apply" | "reject"}`. The proposal must be `pending
 
 ## Data models
 
-### Agent
+### Operator
 
-The full agent definition. `provider` is optional (inferred from `model` when empty); `model_opts`, `permissions`, and `imports` are always present (possibly empty). `webhook_secret` is **never returned** — it is server-only state. `provider` names a built-in (`anthropic`/`openai`/`gemini`/`google`/`openrouter`) or a custom provider in the shared registry (see below).
+The full operator definition. `provider` is optional (inferred from `model` when empty); `model_opts`, `permissions`, and `imports` are always present (possibly empty). `webhook_secret` is **never returned** — it is server-only state. `provider` names a built-in (`anthropic`/`openai`/`gemini`/`google`/`openrouter`) or a custom provider in the shared registry (see below).
 
 | field | type | notes |
 |-------|------|-------|
-| `id` | string | **(required)** unique agent id |
+| `id` | string | **(required)** unique operator id |
 | `name` | string | human name |
 | `description` | string | |
-| `prompt` | string | agent instruction (becomes pi's system prompt) |
+| `prompt` | string | operator instruction (becomes pi's system prompt) |
 | `model` | string | e.g. `anthropic/claude-sonnet-4-6` |
 | `provider` | string | explicit provider (`anthropic`/`openai`/`gemini`/`openrouter` or a custom provider name from the registry); inferred from `model` when omitted |
 | `model_opts` | object | `temperature`, `max_tokens`, `system` (see below) |
 | `permissions` | object | `net`/`read`/`write`/`env` path lists (see below) |
 | `imports` | map\<string,string> | resolved imports `{"mail": "file:///..."}` |
-| `delegate_targets` | string[] | ids of agents this agent may call via the `delegate` tool (empty or absent = no delegation) |
+| `delegate_targets` | string[] | ids of operators this operator may call via the `delegate` tool (empty or absent = no delegation) |
 | `schedule` | object\|null | `cron` \| `interval` (+ optional scheduled `input`) |
-| `webhook_secret` | string | secret for `POST /v1/webhooks/{id}` HMAC — **never returned** (redacted from all agent responses) |
+| `webhook_secret` | string | secret for `POST /v2/webhooks/{id}` HMAC — **never returned** (redacted from all operator responses) |
 | `max_runtime` | string | duration (`30s`); container lifetime / kill timeout |
 | `max_rounds` | int | max pi agent rounds |
 | `enabled` | bool | |
 | `source` | string | `"yaml"` \| `"api"` |
 | `created_at` | string | RFC 3339 UTC |
 | `updated_at` | string | RFC 3339 UTC |
-| `deleted_at` | string\|null | set when the agent has been soft-deleted (see `DELETE`); absent otherwise |
+| `deleted_at` | string\|null | set when the operator has been soft-deleted (see `DELETE`); absent otherwise |
 
 #### ModelOpts
 
@@ -480,7 +481,7 @@ An empty list means **no** permission in that category (deny-by-default).
 
 #### Built-ins vs custom providers
 
-The built-in providers (`anthropic`, `openai`, `gemini`, `google`, `openrouter`) are resolved by Perchline from its own environment (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY`). Any other name must be a **custom provider defined in the shared registry** (see the `/v1/providers` endpoints above). Perchline renders the entry into pi's per-agent `models.json` (at `<agent-dir>/.pi/agent/models.json`), with the file-based `apiKey` written as a `$ENV_VAR` reference — never the literal value.
+The built-in providers (`anthropic`, `openai`, `gemini`, `google`, `openrouter`) are resolved by Perchline from its own environment (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY`). Any other name must be a **custom provider defined in the shared registry** (see the `/v2/providers` endpoints above). Perchline renders the entry into pi's per-agent `models.json` (at `<agent-dir>/.pi/agent/models.json`), with the file-based `apiKey` written as a `$ENV_VAR` reference — never the literal value.
 
 | field | type | notes |
 |-------|------|-------|
@@ -488,7 +489,7 @@ The built-in providers (`anthropic`, `openai`, `gemini`, `google`, `openrouter`)
 | `api` | string | **(required)** pi API kind: `openai-completions` (most compatible), `openai-responses`, `anthropic-messages`, `google-generative-ai` |
 | `auth_header` | bool | `true` sends `Authorization: Bearer <key>` (the common case for OpenAI-compatible endpoints); default false |
 | `api_key_env` | string | **(required)** environment-variable **name** whose value Perchline passes to the runner as `Authorization: Bearer`. The **value is never stored in the config, the API, or the generated `models.json`** — pi resolves `$NAME` at launch time from the Perchline process environment (e.g. `RADIANCE_API_KEY` in `.env`). An empty/missing `api_key_env` fails validation |
-| `models` | array | **(required)** non-empty; each entry is `{id, name?, reasoning?, context_window?, max_tokens?}`; the agent's `model` must be one of the entries |
+| `models` | array | **(required)** non-empty; each entry is `{id, name?, reasoning?, context_window?, max_tokens?}`; the operator's `model` must be one of the entries |
 
 Provider keys are passed to the execution plane as their own environment variables (the key named by `api_key_env` is injected alongside the built-in provider key for the `provider` field). They do **not** flow through `permissions.env` — that flag is for the sandboxed Deno `run_code` tool only.
 
@@ -496,7 +497,7 @@ Custom providers never appear in `permissions`/`imports`/`webhook_secret` — th
 
 ### Provider (registry view)
 
-Returned by the `/v1/providers` endpoints. The `models` array is the full catalog; `in_use_by` lists the ids of every agent whose provider (explicit or inferred) is this provider — agents are listed even when the provider is referenced by inference (e.g. `provider: ""` + model `acme/big-model`).
+Returned by the `/v2/providers` endpoints. The `models` array is the full catalog; `in_use_by` lists the ids of every operator whose provider (explicit or inferred) is this provider — operators are listed even when the provider is referenced by inference (e.g. `provider: ""` + model `acme/big-model`).
 
 | field | type | notes |
 |-------|------|-------|
@@ -506,7 +507,7 @@ Returned by the `/v1/providers` endpoints. The `models` array is the full catalo
 | `auth_header` | bool | |
 | `api_key_env` | string | the env var **name** (never the value) |
 | `models` | array | as above |
-| `in_use_by` | string[] | agent ids referencing this provider (omitted when none) |
+| `in_use_by` | string[] | operator ids referencing this provider (omitted when none) |
 
 Provider keys are read from Perchline's **own process environment** at launch; the registry itself is never required to carry the key value.
 
@@ -523,13 +524,13 @@ One managed secret, WITHOUT the value. Values are never returned by any route �
 }
 ```
 
-- `has_env` — Perchline's environment carried a value for this name at boot; it is the default for agents.
+- `has_env` — Perchline's environment carried a value for this name at boot; it is the default for operators.
 - `has_manual` — a manually-entered value is set (overrides the environment).
 - `updated_at` — last time the row was touched. Absent values are shown as the zero time.
 
-### AgentView
+### OperatorView
 
-Returned by `GET /v1/agents`. It is the full [`Agent`](#agent) plus:
+Returned by `GET /v2/operators`. It is the full [`Operator`](#operator) plus:
 
 | field | type | notes |
 |-------|------|-------|
@@ -546,16 +547,16 @@ Returned by `GET /v1/agents`. It is the full [`Agent`](#agent) plus:
 
 ### Run
 
-One execution of an agent.
+One execution of an operator.
 
 | field | type | notes |
 |-------|------|-------|
 | `id` | string | UUID |
-| `agent_id` | string | |
+| `operator_id` | string | |
 | `trigger` | string | `"http"` \| `"webhook"` \| `"schedule"` \| `"delegate"` |
 | `input` | string | user/scheduled input (omitted if empty) |
 | `status` | string | `pending` → `running` → one of `ok`\|`error`\|`timeout`\|`max_rounds`\|`cancelled` |
-| `output` | string | final agent output (omitted if none) |
+| `output` | string | final operator output (omitted if none) |
 | `error` | string | error detail (omitted unless failed) |
 | `tokens_in` | int | input tokens reported by the provider |
 | `tokens_out` | int | output tokens reported by the provider |
@@ -605,7 +606,7 @@ pending ──▶ running* ──▶ ok
             └─▶ cancelled  (explicit stop, pending or running)
 ```
 
-`running*` = zero or more live transitions while a worker executes the run. The **terminal** status is set exactly once by `settle`/`ensureTerminal` and is never overwritten. `pending` is the initial persisted state; `running` is only a live-count marker. `cancelled` is set explicitly via `POST /v1/runs/{id}/stop` (or, later, `ensureTerminal` for an interrupted container).
+`running*` = zero or more live transitions while a worker executes the run. The **terminal** status is set exactly once by `settle`/`ensureTerminal` and is never overwritten. `pending` is the initial persisted state; `running` is only a live-count marker. `cancelled` is set explicitly via `POST /v2/runs/{id}/stop` (or, later, `ensureTerminal` for an interrupted container).
 
 ---
 
@@ -634,19 +635,19 @@ pending ──▶ running* ──▶ ok
 - **Provider keys** are read from Perchline's **own process environment** (`os.Getenv`), never from the config file. Source them first: `set -a && . ./.env && set +a`. At boot, named env values are seeded into the shared secret store (`SeedSecrets` — [`Secrets`](#secretmeta), one-way); a manual override set through the Secrets tab wins over the seeded value.
 - The DB lives at `<data-dir>/perchline.db` (modernc SQLite, WAL).
 - **YAML lifecycle.** The YAML file is the **init source**, never a live reconcile source:
-  - At boot, if the store holds no agents, Perchline seeds the store from the file
+  - At boot, if the store holds no operators, Perchline seeds the store from the file
     (`--config`/`PERCHLINE_CONFIG` wins; otherwise the data dir's canonical `agents.yaml`
     when one exists). On a non-empty store the file is ignored entirely. The file
     carries a top-level `providers:` section holding the shared custom-provider
-    registry (name → entry); agents reference registry entries by name. Inline
-    `providers:` blocks on agents are rejected on load (migrate them to the
+    registry (name → entry); operators reference registry entries by name. Inline
+    `providers:` blocks on operators are rejected on load (migrate them to the
     top-level section).
   - After every create/update/delete through the API, Perchline rewrites
     `<data-dir>/agents.yaml` from the store (atomically, `0600` — the file carries
     webhook secrets). It is a snapshot of the store, never the other way around,
     and it includes the registry.
   - The file is a fully-resolved document: every field is explicit, so no
-    `defaults`/`libraries` section is needed. Agents carrying resolved `imports`
+    `defaults`/`libraries` section is needed. Operators carrying resolved `imports`
     cannot be faithfully written back and abort the snapshot write (a warning is
     logged; the mutation still succeeds).
 - Structured logs (if `<data-dir>/logs` is writable) go to `<data-dir>/logs/*.jsonl`.
@@ -664,11 +665,11 @@ The Go binary serves the static React SPA built under `frontend/` and embedded v
 | `/components`, `/components/*` | dev-only component library — served only with `perchline serve --dev` / `PERCHLINE_DEV=1`, else `404` |
 | `/assets/*` | immutable hashed build assets (long-cache `immutable` header) |
 | anything else | SPA fallback — `index.html` (the client-side router handles the route) |
-| `/v1/*` unknown path | plain `404` (never the SPA) |
+| `/v2/*` and retired `/v1/*` unknown paths | plain `404` (never the SPA) |
 
 `frontend/dist` is committed, so a fresh checkout builds and serves the UI with a plain `go build`. Re-run `npm run build` after changing the UI.
 
-Development: `npm run dev` in `frontend/` starts the Vite dev server on `:5173` with `/v1` proxied to the Go backend on `:8080`; it inherently serves `/components` (the dev gate is a Go-side control, not a Vite one).
+Development: `npm run dev` in `frontend/` starts the Vite dev server on `:5173` with `/v2` proxied to the Go backend on `:8080`; it inherently serves `/components` (the dev gate is a Go-side control, not a Vite one).
 
 ---
 

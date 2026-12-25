@@ -9,16 +9,16 @@ container execution contract, the package layout, and the data model.
 > the relevant diagram here (and flag it in your commit). See `AGENTS.md`.
 
 All code is Go (`module github.com/schoollabsio/perchline`, go 1.26). Perchline is a **single
-binary** that manages, schedules, and executes AI agents by orchestrating `pi`
+binary** that manages, schedules, and executes AI operators by orchestrating `pi`
 (a CLI coding agent) as a sidecar, which in turn runs sandboxed **Deno** code.
 
 ---
 
 ## 1. System layout
 
-The control plane is one process (`perchline serve`). Each agent run spins up a `pi`
+The control plane is one process (`perchline serve`). Each operator run spins up a `pi`
 sidecar (in-process) **or** an ephemeral Docker container (container mode). `pi`
-talks to the LLM provider and to Deno (for `run_code`-style tools, or the `delegate` tool for agents that may call other agents).
+talks to the LLM provider and to Deno (for `run_code`-style tools, or the `delegate` tool for operators that may call other operators).
 
 ```mermaid
 flowchart LR
@@ -29,7 +29,7 @@ flowchart LR
     end
 
     subgraph perchline["Perchline process — cmd/perchline serve"]
-        API["HTTP API (chi router, /v1 paths)"]
+        API["HTTP API (chi router, /v2 paths)"]
         Q["Job queue (chan Job, cap 1024)"]
         WP["Worker pool (maxConc goroutines)"]
         SCHEDULER["scheduler (robfig/cron/v3)"]
@@ -63,7 +63,7 @@ flowchart LR
 - **Bounded concurrency = natural backpressure.** The queue is a buffered channel
   (cap 1024); the worker pool is fixed at `maxConc`. When the queue is full, new
   invokes get `ErrQueueFull` and scheduled runs are recorded as *missed* (see §4).
-- **Missed runs are never backfilled.** If an agent is disabled, unknown, or the
+- **Missed runs are never backfilled.** If an operator is disabled, unknown, or the
   queue was full at fire time, the run is recorded `missed` and no retry happens.
 - **Cost comes from pi.** `pi` reports cumulative `usage.cost.total`; Perchline records
   it as `cost_usd`. Perchline keeps no price table.
@@ -85,7 +85,7 @@ sequenceDiagram
     participant H as eventHub
     participant DB as SQLite
 
-    C->>API: POST /v1/agents/:id/invoke {input}
+    C->>API: POST /v2/operators/:id/invoke {input}
     API->>S: Invoke(id, input, "http")
     S->>DB: GetAgent + InsertRun(status=pending)
     S-->>C: 202 {"run_id": "..."}
@@ -128,7 +128,7 @@ retry/compaction). `settle` runs exactly once.
 In container mode the **same** `executor.drive` runs inside an ephemeral container.
 The control plane and the execution plane are separated by a transport contract:
 
-- **stdin:** one JSON blob — the `RunSpec` (`{agent, run}`). Holds **no secrets**.
+- **stdin:** one JSON blob — the `RunSpec` (`{operator, run}`). `operator` is the configured entity; the ephemeral pi runtime remains an agent. Holds **no secrets**.
 - **stdout:** a JSONL stream of `StreamRecord`s (`kind: "event"` | `"finish"`).
 - **stderr:** not part of the JSONL stream — `dockerLauncher` drains it line-by-line (prefixed with the run ID) to the serve log, so failures are diagnosable in the serve log instead of opaque "sidecar exited" errors.
 
@@ -172,7 +172,7 @@ flowchart TB
 
 The container is reaped when the run's `max_runtime` fires (`exec.CommandContext`
 ties the container lifetime to the per-job context) or when the run is stopped
-via `POST /v1/runs/{id}/stop` (same context cancel → `docker kill`). If the container exits without
+via `POST /v2/runs/{id}/stop` (same context cancel → `docker kill`). If the container exits without
 a `finish` record, the run is marked `timeout` (or `cancelled` if the stop context cancelled first).
 
 The launch lands as two `docker` calls: `docker create` (prints the container ID,
@@ -192,21 +192,21 @@ container, and clears the stored ID. `Stop()` cancels the reaper's context.
 
 ### Custom providers (shared registry → per-agent `models.json`)
 
-Custom providers live in a **shared registry** (`custom_providers` in SQLite, top-level `providers:` in the YAML), keyed by name — never inline on agents. Agents reference a registry entry by name in their `provider` field (or infer it from the model's first path segment: `acme/big-model` → provider `acme`). Perchline does **not** write pi's global config; it generates a per-agent `models.json` for pi inside the agent's own pi directory:
+Custom providers live in a **shared registry** (`custom_providers` in SQLite, top-level `providers:` in the YAML), keyed by name — never inline on operators. Operators reference a registry entry by name in their `provider` field (or infer it from the model's first path segment: `acme/big-model` → provider `acme`). Perchline does **not** write pi's global config; it generates a per-agent `models.json` for pi inside the operator's own pi directory:
 
-- `<agent-dir>/.pi/agent/models.json` — rendered from the agent's referenced entry (`base_url`/`api`/`auth_header`/`api_key_env`/`models` → camelCase `baseUrl`/`api`/`authHeader`/`apiKey`/`models`), with `apiKey` written as a `$ENV_VAR` reference, never the literal value.
+- `<agent-dir>/.pi/agent/models.json` — rendered from the operator's referenced entry (`base_url`/`api`/`auth_header`/`api_key_env`/`models` → camelCase `baseUrl`/`api`/`authHeader`/`apiKey`/`models`), with `apiKey` written as a `$ENV_VAR` reference, never the literal value.
 - `PI_CODING_AGENT_DIR=<agent-dir>/.pi/agent` is set on every spawn (both in-process and container mode) so pi reads **that** `models.json` instead of the shared `~/.pi/agent` one. Session dir stays `<agent-dir>/.pi`.
 - The key named by `api_key_env` flows to the runner as its own environment variable (`leastPrivilegeEnv` in container mode, `CustomProviderEnv` in in-process mode), resolved from the shared secret store (`perchline/secrets.go`, `store/secrets.go`) — never from the config, the API, or a file.
 - `resolveProviderForAgent` decides the provider to pass to pi: an explicit `provider` wins, otherwise the first path segment of the `model` (e.g. `acme/x` → `acme`), otherwise the whole string. `providersForAgent` builds a snapshot containing exactly the referenced entry so the launcher only reads the entry that applies.
-- The registry is seeded from the YAML init source when the store is empty, migrated once at store open (agents carrying inline `providers:` blocks are migrated into `custom_providers`, then the column is dropped), and re-synced into the YAML snapshot on every API mutation. Deleting a referenced provider is refused (`409 provider_in_use`).
-- Validation of custom providers (unknown provider, missing `base_url`/`api`/`api_key_env`, bad scheme, unknown `api`, empty/invalid `models`, model not in `models`) is a soft check — `perchline validate` reports problems and `POST/PUT` return 400 rather than storing an unlaunchable agent. Built-in providers are not validated.
+- The registry is seeded from the YAML init source when the store is empty, migrated once at store open (operators carrying inline `providers:` blocks are migrated into `custom_providers`, then the column is dropped), and re-synced into the YAML snapshot on every API mutation. Deleting a referenced provider is refused (`409 provider_in_use`).
+- Validation of custom providers (unknown provider, missing `base_url`/`api`/`api_key_env`, bad scheme, unknown `api`, empty/invalid `models`, model not in `models`) is a soft check — `perchline validate` reports problems and `POST/PUT` return 400 rather than storing an unlaunchable operator. Built-in providers are not validated.
 
 ---
 
 ## 4. Scheduling
 
-`scheduler` wraps `robfig/cron/v3`. On startup and after every successful agent mutation (create/update/delete and a manual `/v1/reload`) it
-re-arms one arm per scheduled agent (cron expression or interval ticker). `fire`
+`scheduler` wraps `robfig/cron/v3`. On startup and after every successful operator mutation (create/update/delete and a manual `/v2/reload`) it
+re-arms one arm per scheduled operator (cron expression or interval ticker). `fire`
 enqueues a scheduled `Job`; the missed-run policy applies here (see §1).
 Schedules are validated at write time (`perchline.ValidateSchedule` — parsed cron,
 parsed interval, the two mutually exclusive), so only armable schedules reach the
@@ -220,7 +220,7 @@ flowchart TB
     REGISTER --> TICK["interval schedule → ticker goroutine"]
     CRON --> FIRE["fire(agentID, input)"]
     TICK --> FIRE
-    FIRE --> CHECK{"agent enabled & known & queue not full?"}
+    FIRE --> CHECK{"operator enabled & known & queue not full?"}
     CHECK -- no --> MISS["record run = missed; no execution"]
     CHECK -- yes --> ENQ["InsertRun(pending) + enqueue Job"]
 ```
@@ -266,15 +266,15 @@ Notes:
 - `piadapter` deliberately knows nothing about Perchline's domain — it only manages the
   pi process and its raw event stream. The `executor` does the domain work.
 - The Deno extension (`deno_run.ts` or `delegate.ts`) is embedded via `tools` and copied into each
-  agent's `.pi/extensions/` at execution time — no runtime filesystem dependency. An agent with
+  operator's `.pi/extensions/` at execution time — no runtime filesystem dependency. An operator with
   `delegate_targets` gets `delegate.ts` instead of `deno_run.ts`; it enforces the whitelist
-  and POSTs `/v1/agents/{target}/delegate` (trigger `"delegate"`), so the caller agent never
+  and POSTs `/v2/operators/{target}/delegate` (trigger `"delegate"`), so the caller agent never
   reaches a target outside its whitelist.
 - `frontend/` builds a static React SPA (`npm run build`) into `frontend/dist/`,
   which is committed and embedded via `//go:embed` in `perchline/ui.go`. The Go binary
   serves it at `/` (SPA fallback, no-cache `index.html`), serves hashed assets
   from `/assets/*`, gates the dev-only component library at `/components` behind
-  `--dev` / `PERCHLINE_DEV`, and 404s unknown `/v1/*` paths. There is no react-router —
+  `--dev` / `PERCHLINE_DEV`, and 404s unknown `/v2/*` and retired `/v1/*` paths. There is no react-router —
   the SPA uses a tiny hand-rolled pathname router.
 
 ---
@@ -284,34 +284,34 @@ Notes:
 Three persisted entities: `agents`, `runs`, `run_events`, `custom_providers`. Runs carry a monotonic
 `seq` per event so the SSE stream can catch up without duplicating or losing events.
 
-> The domain vocabulary for these entities — and why "agent" in this document maps to
+> The domain vocabulary for these entities — and why the configured entity is called
 > **operator** in the domain language — lives in `docs/glossary.md`.
 
 Custom providers live in the registry (`custom_providers`): keyed by name, shared across
-agents, seeded at boot from the YAML's top-level `providers:` section (on an empty store),
+operators, seeded at boot from the YAML's top-level `providers:` section (on an empty store),
 migrated from legacy inline `providers:` blocks at store open, and re-synced into the YAML
 snapshot on every API mutation.
 
-Agents support a **soft delete**: `deleted_at` is set (never cleared) when the agent is
-deleted via the API. The record and its runs survive in the store, but the agent and its
-runs are excluded from the HTTP layer (`GET /v1/agents`, `GET /v1/runs`, and the
-per-agent/per-run endpoints), the scheduler, and the UI. The YAML snapshot excludes
-deleted agents as well, and reload never resurrects one (see §7). There is no
+Operators support a **soft delete**: `deleted_at` is set (never cleared) when the operator is
+deleted via the API. The record and its runs survive in the store, but the operator and its
+runs are excluded from the HTTP layer (`GET /v2/operators`, `GET /v2/runs`, and the
+per-operator/per-run endpoints), the scheduler, and the UI. The YAML snapshot excludes
+deleted operators as well, and reload never resurrects one (see §7). There is no
 restore path.
 
 ### YAML lifecycle
 
 The YAML file is the **init source**, never a live reconcile source. At boot, if the
-store holds no agents, Perchline seeds the store from the file — `--config`/`PERCHLINE_CONFIG`
+store holds no operators, Perchline seeds the store from the file — `--config`/`PERCHLINE_CONFIG`
 wins, otherwise the data dir's canonical `agents.yaml` is used when one is present.
 The file carries a top-level `providers:` section holding the shared custom-provider
-registry; agents reference entries by name. On a non-empty store the file is not
+registry; operators reference entries by name. On a non-empty store the file is not
 applied. After every successful mutation
-(POST/PUT/DELETE `/v1/agents`, and `POST /v1/reload`) Perchline rewrites
+(POST/PUT/DELETE `/v2/operators`, and `POST /v2/reload`) Perchline rewrites
 `<data-dir>/agents.yaml` from the store — atomically (`.tmp` + rename, `0600`),
 with fully-resolved values (no `defaults`/`libraries` sections needed) — including
 the registry. The file
-carries webhook secrets in plaintext and is intentionally not committed. Agents
+carries webhook secrets in plaintext and is intentionally not committed. Operators
 carrying resolved `imports` cannot be faithfully written back and abort the
 snapshot write (a warning is logged; the mutation still succeeds). The passed
 YAML itself is never modified.
@@ -333,7 +333,7 @@ erDiagram
     }
     RUN {
         string id PK
-        string agent_id FK
+        string agent_id FK "SQLite; API JSON uses operator_id"
         string trigger "http | schedule | webhook"
         string input
         string status "pending -> ok|error|timeout|max_rounds|cancelled"
@@ -354,7 +354,7 @@ erDiagram
 
 Run status is set exactly once at the end (`settle` / `ensureTerminal` never
 overwrites an already-terminal status). A run can be stopped explicitly via
-`POST /v1/runs/{id}/stop`, which cancels the run's context; the in-process path
+`POST /v2/runs/{id}/stop`, which cancels the run's context; the in-process path
 kills pi, the container path calls `docker kill`, and the run is marked
 `cancelled`.
 
@@ -366,7 +366,7 @@ kills pi, the container path calls `docker kill`, and the run is marked
 |----------------------------|-----------------------------------------------------|
 | CLI entry + `serve`        | `cmd/perchline/{main,serve,flags}.go`                     |
 | Core `Server` (wiring)     | `perchline/perchline.go`                                        |
-| HTTP API (chi, `/v1`)      | `perchline/http.go`                                       |
+| HTTP API (chi, `/v2`)      | `perchline/http.go`                                       |
 | Execution: drive pi        | `perchline/executor.go`                                   |
 | pi sidecar wrapper + rpc   | `piadapter/{adapter,lifecycle,protocol}.go`         |
 | Container launch + contract| `perchline/container.go`, `perchline/sandbox.go`                |
@@ -400,19 +400,19 @@ kills pi, the container path calls `docker kill`, and the run is marked
 ## 9. Secrets management (env-seeded, store-managed)
 
 Perchline manages a small set of environment secrets **globally by name** — the key
-env vars of every shared provider, the `Permissions.Env` vars of every agent, the
-built-in key env var for agents on built-ins, plus the four standard built-in
+env vars of every shared provider, the `Permissions.Env` vars of every operator, the
+built-in key env var for operators on built-ins, plus the four standard built-in
 keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
 `OPENROUTER_API_KEY`). The environment is read **once at boot** (`SeedSecrets`):
 names with no stored row are seeded, names with a stored row are left alone —
-stored values always win. Agents receive a secret only when they declare it
+stored values always win. Operators receive a secret only when they declare it
 (provider key + `Permissions.Env`); nothing else leaks in (least privilege,
 §3).
 
 - **Storage (SQLite).** `secrets` table — `name TEXT PRIMARY KEY` (unique), `env_cipher`, `manual_cipher`, `updated_at`. Values are AES-256-GCM ciphertext (base64); the key lives in a sibling file `<perchline.db>.key` (created 0600 on first run). Anyone with both files can read the secrets — this is protection against accidental exposure, not an isolation boundary. The in-memory store (CLI / tests) holds plaintext in a map.
 - **Resolution.** One helper reads a secret by name: the store when present (in-process executor and the container-launcher env builder), the process environment otherwise (the in-container runner, which receives secrets via `docker -e`). The manual value overrides the environment; DELETE clears the manual value, falling back to the seeded env value (or to unset).
-- **One-way API.** `GET /v1/secrets` returns metadata only (`SecretMeta`: name, has_env, has_manual, updated_at) — never a value. `PUT /v1/secrets/{name}` sets the manual override; `DELETE /v1/secrets/{name}` clears it. The YAML snapshot and the API never carry secret values.
-- **UI.** The Secrets tab (`/secrets`) lists every managed secret with its state (from env / manual override / not set) and which agents declare it — editing is one-click; values are never displayed or echoed.
+- **One-way API.** `GET /v2/secrets` returns metadata only (`SecretMeta`: name, has_env, has_manual, updated_at) — never a value. `PUT /v2/secrets/{name}` sets the manual override; `DELETE /v2/secrets/{name}` clears it. The YAML snapshot and the API never carry secret values.
+- **UI.** The Secrets tab (`/secrets`) lists every managed secret with its state (from env / manual override / not set) and which operators declare it — editing is one-click; values are never displayed or echoed.
 
 
 ## AI chat panel
@@ -421,9 +421,9 @@ Perchline ships a global AI chat drawer (`frontend/src/components/ChatDrawer.tsx
 
 - keeps a single persisted conversation in `<DataDir>/chat.json` (messages + staged proposals), independent of SQLite
 - drives a tool-calling loop against the configured provider (OpenAI-compatible `/chat/completions` for now) by calling `perchline/chat.go` (`handleSendChat` → `runChatTurn`)
-- exposes 14 tools: `list_agents`, `get_agent`, `list_providers`, `get_provider`, `list_secrets`, `get_health`, `list_runs`, `get_run` (read-only) plus `propose_agent_create` / `propose_agent_update` / `propose_agent_delete` / `propose_provider_create` / `propose_provider_update` / `propose_provider_delete` (stage a mutation — **never applied** without an explicit user click)
-- renders streamed replies via `POST /v1/chat/message` (SSE), tool calls as one-line descriptions (expandable for full JSON), assistant messages as markdown via the shared `renderMarkdown` (`frontend/src/lib/markdown.ts`: marked + DOMPurify, GFM tables included)
-- renders staged proposals as cards (description, full body on expand, Apply/Reject) that execute via `POST /v1/chat/approve` → the same validation/side-effects as the corresponding `/v1` HTTP route (`perchline/mutations.go`)
+- exposes 14 tools: `list_operators`, `get_operator`, `list_providers`, `get_provider`, `list_secrets`, `get_health`, `list_runs`, `get_run` (read-only) plus `propose_operator_create` / `propose_operator_update` / `propose_operator_delete` / `propose_provider_create` / `propose_provider_update` / `propose_provider_delete` (stage a mutation — **never applied** without an explicit user click)
+- renders streamed replies via `POST /v2/chat/message` (SSE), tool calls as one-line descriptions (expandable for full JSON), assistant messages as markdown via the shared `renderMarkdown` (`frontend/src/lib/markdown.ts`: marked + DOMPurify, GFM tables included)
+- renders staged proposals as cards (description, full body on expand, Apply/Reject) that execute via `POST /v2/chat/approve` → the same validation/side-effects as the corresponding `/v2` HTTP route (`perchline/mutations.go`)
 - page context (`route`, `path`, `entity`) is injected into the system prompt; the panel is not available on `/components` (library route)
 - **compaction**: when the estimated prompt exceeds 80% of the model's context window, the older turns are summarized into `history.summary` and only the verbatim tail (~30% of the window) is kept; the summary is re-emitted as a system message on the next turn (`event: compacted`)
 

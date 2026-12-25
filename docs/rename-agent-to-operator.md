@@ -129,20 +129,23 @@ CSS classes (`agents-head`), and route paths (`/agents`) stay for Stages 2–3.
 
 ---
 
-## Left to do
+## Remaining work
 
+### Stage 2 — machine-readable contract (completed)
 
-### Stage 2 — machine-readable contract (breaks the public API)
-
-- Error `type` values: `agent_not_found`, `agent_disabled`, `agent_conflict`
-- JSON fields: `agent_id` (in `errors.go`, `store.go`, run records)
-- Route paths: `/v1/agents` → `/v1/operators` (+ `/{id}`, `/{id}/invoke`,
-  `/{id}/delegate`)
-- Query param `?agent=` → `?operator=`
-- Tool names and payloads in `chat_mutate.go` (`agent` object, `missing agent`)
-- `sandbox.go` "run spec requires both run and agent" (RunSpec JSON keys)
-- `tools/delegate.ts` params `agent_id` / `input`
-- `docs/api.md` — uses "agent" ~100 times and never says "operator"
+- The public API is now **`v2`**: routes use `/v2`, and health reports
+  `api_version: "v2"` plus `operators`. Old `/v1` routes and `/agents` aliases
+  are not registered; retired API URLs return plain 404s.
+- Error `type` values are `operator_not_found`, `operator_disabled`, and
+  `operator_conflict`; run and error JSON use `operator_id` only.
+- Operator resources are `/v2/operators` (+ `/{id}`, `/{id}/invoke`,
+  `/{id}/delegate`), and run filtering uses `?operator=`.
+- Chat tools and proposal kinds use `list_operators`, `get_operator`, and
+  `propose_operator_*`; create proposals carry an `operator` object.
+- The sandbox `RunSpec` JSON is `{operator, run}`, and `tools/delegate.ts`
+  accepts `operator_id` / `input`.
+- `docs/api.md`, `docs/architecture.md`, frontend consumers, and contract tests
+  were updated together.
 
 ### Stage 3 — identifiers, comments, test fixtures
 
@@ -183,4 +186,5 @@ CSS classes (`agents-head`), and route paths (`/agents`) stay for Stages 2–3.
 - [x] `go test -race ./...`
 - [x] frontend typecheck / build
 - [ ] commit per stage, message notes the domain-term change
-- [ ] `docs/api.md` + `docs/glossary.md` kept in sync (repo rule)
+- [x] `docs/api.md` + `docs/glossary.md` kept in sync (repo rule)
+- [x] Stage 2 verification: `go build ./...`, `go vet ./...`, `go test ./...`, `go test -race ./...`, and frontend `npm run build`

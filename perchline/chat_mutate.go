@@ -17,13 +17,13 @@ import (
 // The assistant may stage a mutation via propose_* tools. Nothing is applied
 // until the user clicks Apply in the drawer. Proposals are stored in chat.json
 // as pending; approving executes them through the same helper functions the
-// /v1 routes use, so validation and side effects are identical.
+// /v2 routes use, so validation and side effects are identical.
 
 // Proposal kinds.
 const (
-	ProposalAgentCreate    = "agent_create"
-	ProposalAgentUpdate    = "agent_update"
-	ProposalAgentDelete    = "agent_delete"
+	ProposalAgentCreate    = "operator_create"
+	ProposalAgentUpdate    = "operator_update"
+	ProposalAgentDelete    = "operator_delete"
 	ProposalProviderCreate = "provider_create"
 	ProposalProviderUpdate = "provider_update"
 	ProposalProviderDelete = "provider_delete"
@@ -208,7 +208,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		}
 		s.rearmSchedules(ctx)
 		s.syncYAMLSnapshot(ctx)
-		return map[string]any{"created": created, "agent": agentResponse(&in.Agent)}, nil
+		return map[string]any{"created": created, "operator": agentResponse(&in.Agent)}, nil
 
 	case ProposalAgentUpdate:
 		var in agentUpdate
@@ -221,7 +221,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		}
 		s.rearmSchedules(ctx)
 		s.syncYAMLSnapshot(ctx)
-		return map[string]any{"agent": agentResponse(a)}, nil
+		return map[string]any{"operator": agentResponse(a)}, nil
 
 	case ProposalAgentDelete:
 		if err := s.deleteAgent(ctx, p.Target); err != nil {
@@ -278,11 +278,11 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 
 	switch kind {
 	case ProposalAgentCreate:
-		agentRaw, ok := a["agent"]
+		agentRaw, ok := a["operator"]
 		if !ok {
-			return "operator create requires an \"agent\" object", map[string]any{"error": "missing agent"}
+			return "operator create requires an \"operator\" object", map[string]any{"error": "missing operator"}
 		}
-		// The tool args shape is {"description": ..., "agent": {...}}; the
+		// The tool args shape is {"description": ..., "operator": {...}}; the
 		// proposal body is the agentIn payload (the agent fields inline).
 		agentBytes, _ := json.Marshal(agentRaw)
 		var agent agentIn
@@ -290,7 +290,7 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 			return "invalid operator payload: " + err.Error(), map[string]any{"error": err.Error()}
 		}
 		if strings.TrimSpace(agent.ID) == "" {
-			return "operator create requires an operator id", map[string]any{"error": "missing agent id"}
+			return "operator create requires an operator id", map[string]any{"error": "missing operator id"}
 		}
 		p.Target = agent.ID
 		p.Body = agentBytes
@@ -405,7 +405,7 @@ func defaultProposalDescription(p Proposal) string {
 }
 
 // handleApproveProposal applies (or rejects) a staged proposal.
-// POST /v1/chat/approve { proposal_id, action: "apply" | "reject" }
+// POST /v2/chat/approve { proposal_id, action: "apply" | "reject" }
 func (s *Server) handleApproveProposal(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ProposalID string `json:"proposal_id"`

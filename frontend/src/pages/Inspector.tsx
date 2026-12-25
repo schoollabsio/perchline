@@ -109,9 +109,9 @@ export function Inspector() {
         {!loadingInitial && runs.length === 0 && !error && <div className="empty">no runs yet</div>}
         <div className="tl-rail">
           {runs.map((r) => {
-            const agent = agentById.get(r.agent_id)
+            const agent = agentById.get(r.operator_id)
             const b = statusToBadge(r.status)
-            const [bg, fg] = avatarPalette(r.agent_id)
+            const [bg, fg] = avatarPalette(r.operator_id)
             return (
               <button
                 key={r.id}
@@ -122,8 +122,8 @@ export function Inspector() {
               >
                 <span className="tl-time">{dayTimeOf(r.started_at)}</span>
                 <span className="tl-body">
-                  <Avatar letter={avatarLetter(agent?.name ?? r.agent_id)} color={bg} fg={fg} size="md" />
-                  <span className="tl-t1">{agent?.name ?? r.agent_id}</span>
+                  <Avatar letter={avatarLetter(agent?.name ?? r.operator_id)} color={bg} fg={fg} size="md" />
+                  <span className="tl-t1">{agent?.name ?? r.operator_id}</span>
                   <span className="tl-rmeta">
                     <Badge kind={b.kind}>{b.label}</Badge>
                     <span className="tl-ago">{durationOf(r.duration_ms)}</span>

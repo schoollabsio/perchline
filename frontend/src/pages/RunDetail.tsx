@@ -25,7 +25,7 @@ export function RunDetail({ runId }: { runId: string }) {
   const [error, setError] = useState<string | null>(null)
   const [confirmingStop, setConfirmingStop] = useState(false)
 
-  const agent = agents?.find((a) => a.id === run?.agent_id) ?? null
+  const agent = agents?.find((a) => a.id === run?.operator_id) ?? null
 
   const load = useCallback(async () => {
     try {
@@ -71,7 +71,7 @@ export function RunDetail({ runId }: { runId: string }) {
 
   const active = isActive(run)
   const badge = statusToBadge(run?.status)
-  const [bg, fg] = avatarPalette(agent?.id ?? run?.agent_id ?? '?')
+  const [bg, fg] = avatarPalette(agent?.id ?? run?.operator_id ?? '?')
 
   if (!run) {
     return (
@@ -106,10 +106,10 @@ export function RunDetail({ runId }: { runId: string }) {
 
       <section className="detail-head">
         <div className="detail-banner">
-          <Avatar letter={avatarLetter(agent?.name ?? run.agent_id)} color={bg} fg={fg} size="lg" />
+          <Avatar letter={avatarLetter(agent?.name ?? run.operator_id)} color={bg} fg={fg} size="lg" />
           <div className="detail-main">
             <div className="detail-kicker">{active ? 'running' : run.status}</div>
-            <div className="detail-title">{agent?.name ?? run.agent_id}</div>
+            <div className="detail-title">{agent?.name ?? run.operator_id}</div>
             <div className="detail-meta">
               <span><b>model</b> {agent?.model ?? '—'}</span>
               <span><b>provider</b> {agent?.provider ?? '—'}</span>
@@ -122,7 +122,7 @@ export function RunDetail({ runId }: { runId: string }) {
             <div className="hero-actions">
               <a
                 className="btn-dl"
-                href={`/v1/runs/${encodeURIComponent(run.id)}/session.jsonl`}
+                href={`/v2/runs/${encodeURIComponent(run.id)}/session.jsonl`}
                 download={`${run.id}.session.jsonl`}
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -168,7 +168,7 @@ export function RunDetail({ runId }: { runId: string }) {
           </div>
           <div className="fact">
             <div className="k">Operator</div>
-            <div className="v">{agent?.name ?? run.agent_id}</div>
+            <div className="v">{agent?.name ?? run.operator_id}</div>
           </div>
         </div>
       </section>

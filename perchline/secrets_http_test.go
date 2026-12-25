@@ -13,7 +13,7 @@ import (
 	"github.com/schoollabsio/perchline/store"
 )
 
-// findSecret returns the metadata for one name from a GET /v1/secrets body.
+// findSecret returns the metadata for one name from a GET /v2/secrets body.
 func findSecret(t *testing.T, body []byte, name string) perchline.SecretMeta {
 	t.Helper()
 	var view struct {
@@ -43,9 +43,9 @@ func TestSecretsAPI(t *testing.T) {
 	}
 
 	// GET lists the seeded name, every standard key, and values NEVER appear.
-	status, body := doJSON(t, ts, http.MethodGet, "/v1/secrets", nil)
+	status, body := doJSON(t, ts, http.MethodGet, "/v2/secrets", nil)
 	if status != http.StatusOK {
-		t.Fatalf("GET /v1/secrets: status %d, body %s", status, string(body))
+		t.Fatalf("GET /v2/secrets: status %d, body %s", status, string(body))
 	}
 	for _, name := range []string{"MY_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"} {
 		findSecret(t, body, name)
@@ -63,7 +63,7 @@ func TestSecretsAPI(t *testing.T) {
 	}
 
 	// PUT sets a manual override — never the value in the response.
-	status, body = doJSON(t, ts, http.MethodPut, "/v1/secrets/MY_KEY", map[string]string{"value": "manual-value-xyz"})
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/secrets/MY_KEY", map[string]string{"value": "manual-value-xyz"})
 	if status != http.StatusOK {
 		t.Fatalf("PUT: status %d, body %s", status, string(body))
 	}
@@ -84,7 +84,7 @@ func TestSecretsAPI(t *testing.T) {
 	}
 
 	// DELETE clears the manual override; the environment seed remains.
-	status, body = doJSON(t, ts, http.MethodDelete, "/v1/secrets/MY_KEY", nil)
+	status, body = doJSON(t, ts, http.MethodDelete, "/v2/secrets/MY_KEY", nil)
 	if status != http.StatusOK {
 		t.Fatalf("DELETE: status %d, body %s", status, string(body))
 	}
@@ -100,21 +100,21 @@ func TestSecretsAPI(t *testing.T) {
 	}
 
 	// DELETE on a never-set name is still 200 (idempotent).
-	status, _ = doJSON(t, ts, http.MethodDelete, "/v1/secrets/NEVER_SET", nil)
+	status, _ = doJSON(t, ts, http.MethodDelete, "/v2/secrets/NEVER_SET", nil)
 	if status != http.StatusOK {
 		t.Fatalf("DELETE unset: status %d", status)
 	}
 
 	// Validation failures.
-	status, _ = doJSON(t, ts, http.MethodPut, "/v1/secrets/not-a-name", map[string]string{"value": "v"})
+	status, _ = doJSON(t, ts, http.MethodPut, "/v2/secrets/not-a-name", map[string]string{"value": "v"})
 	if status != http.StatusBadRequest {
 		t.Fatalf("bad name: status %d, want 400", status)
 	}
-	status, _ = doJSON(t, ts, http.MethodPut, "/v1/secrets/VALID_NAME", map[string]string{"value": "  "})
+	status, _ = doJSON(t, ts, http.MethodPut, "/v2/secrets/VALID_NAME", map[string]string{"value": "  "})
 	if status != http.StatusBadRequest {
 		t.Fatalf("empty value: status %d, want 400", status)
 	}
-	status, _ = doJSON(t, ts, http.MethodPut, "/v1/secrets/VALID_NAME", map[string]string{"wrong": "x"})
+	status, _ = doJSON(t, ts, http.MethodPut, "/v2/secrets/VALID_NAME", map[string]string{"wrong": "x"})
 	if status != http.StatusBadRequest {
 		t.Fatalf("missing value: status %d, want 400", status)
 	}

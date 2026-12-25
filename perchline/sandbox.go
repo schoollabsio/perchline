@@ -16,7 +16,7 @@ import (
 // no secrets; provider keys are passed to the container as environment
 // variables by Perchline.
 type RunSpec struct {
-	Agent *Agent `json:"agent"`
+	Agent *Agent `json:"operator"`
 	Run   *Run   `json:"run"`
 	// Providers carries the registry entries the agent resolves to (almost
 	// always one). It is the snapshot of custom providers this run needs —
@@ -60,7 +60,7 @@ func RunStream(ctx context.Context, in io.Reader, out io.Writer, dataDir, piBina
 		return fmt.Errorf("decode run spec: %w", err)
 	}
 	if spec.Run == nil || spec.Agent == nil {
-		return fmt.Errorf("run spec requires both run and agent")
+		return fmt.Errorf("run spec requires both run and operator")
 	}
 	w := json.NewEncoder(out)
 	emit := func(ev *RunEvent) { _ = w.Encode(StreamRecord{Kind: "event", Event: ev}) }

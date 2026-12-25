@@ -20,53 +20,59 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 )
 
-// Handler returns the HTTP API router for the server, wired to the spec's
-// /v1 paths (see spec §5). All endpoints are JSON. Errors use the
-// {"error": {...}} envelope (see errors.go) with a status code derived from
-// the typed error.
+const (
+	// APIVersion identifies this revision of the machine-readable HTTP contract.
+	APIVersion = "v2"
+	// APIPrefix is the sole public HTTP route prefix. Older prefixes are not aliases.
+	APIPrefix = "/" + APIVersion
+)
+
+// Handler returns the HTTP API router for the server under /v2.
+// All endpoints are JSON. Errors use the {"error": {...}} envelope (see errors.go)
+// with a status code derived from the typed error.
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.RequestID)
 
-	r.Get("/v1/health", s.handleHealth)
-	r.Get("/v1/stats", s.handleStats)
+	r.Get(APIPrefix+"/health", s.handleHealth)
+	r.Get(APIPrefix+"/stats", s.handleStats)
 
-	r.Post("/v1/reload", s.handleReload)
+	r.Post(APIPrefix+"/reload", s.handleReload)
 
-	r.Post("/v1/agents", s.handleCreateAgent)
-	r.Get("/v1/agents", s.handleListAgents)
-	r.Put("/v1/agents/{id}", s.handleUpdateAgent)
-	r.Delete("/v1/agents/{id}", s.handleDeleteAgent)
-	r.Get("/v1/agents/{id}", s.handleGetAgent)
-	r.Post("/v1/agents/{id}/invoke", s.handleInvokeAgent)
-	r.Post("/v1/agents/{id}/delegate", s.handleDelegateAgent)
-	r.Post("/v1/webhooks/{id}", s.handleWebhook)
+	r.Post(APIPrefix+"/operators", s.handleCreateAgent)
+	r.Get(APIPrefix+"/operators", s.handleListAgents)
+	r.Put(APIPrefix+"/operators/{id}", s.handleUpdateAgent)
+	r.Delete(APIPrefix+"/operators/{id}", s.handleDeleteAgent)
+	r.Get(APIPrefix+"/operators/{id}", s.handleGetAgent)
+	r.Post(APIPrefix+"/operators/{id}/invoke", s.handleInvokeAgent)
+	r.Post(APIPrefix+"/operators/{id}/delegate", s.handleDelegateAgent)
+	r.Post(APIPrefix+"/webhooks/{id}", s.handleWebhook)
 
-	r.Get("/v1/providers", s.handleListProviders)
-	r.Post("/v1/providers", s.handleCreateProvider)
-	r.Get("/v1/providers/{name}", s.handleGetProvider)
-	r.Put("/v1/providers/{name}", s.handleUpdateProvider)
-	r.Delete("/v1/providers/{name}", s.handleDeleteProvider)
+	r.Get(APIPrefix+"/providers", s.handleListProviders)
+	r.Post(APIPrefix+"/providers", s.handleCreateProvider)
+	r.Get(APIPrefix+"/providers/{name}", s.handleGetProvider)
+	r.Put(APIPrefix+"/providers/{name}", s.handleUpdateProvider)
+	r.Delete(APIPrefix+"/providers/{name}", s.handleDeleteProvider)
 
-	r.Get("/v1/secrets", s.handleListSecrets)
-	r.Put("/v1/secrets/{name}", s.handlePutSecret)
-	r.Delete("/v1/secrets/{name}", s.handleDeleteSecret)
+	r.Get(APIPrefix+"/secrets", s.handleListSecrets)
+	r.Put(APIPrefix+"/secrets/{name}", s.handlePutSecret)
+	r.Delete(APIPrefix+"/secrets/{name}", s.handleDeleteSecret)
 
-	r.Get("/v1/agents/{id}/runs", s.handleListAgentRuns)
-	r.Get("/v1/runs/{id}", s.handleGetRun)
-	r.Get("/v1/runs/{id}/events", s.handleListEvents)
-	r.Get("/v1/runs/{id}/session.jsonl", s.handleSessionJSONL)
-	r.Get("/v1/runs/{id}/stream", s.handleStreamRun)
-	r.Post("/v1/runs/{id}/stop", s.handleStopRun)
-	r.Get("/v1/runs", s.handleListRuns)
+	r.Get(APIPrefix+"/operators/{id}/runs", s.handleListAgentRuns)
+	r.Get(APIPrefix+"/runs/{id}", s.handleGetRun)
+	r.Get(APIPrefix+"/runs/{id}/events", s.handleListEvents)
+	r.Get(APIPrefix+"/runs/{id}/session.jsonl", s.handleSessionJSONL)
+	r.Get(APIPrefix+"/runs/{id}/stream", s.handleStreamRun)
+	r.Post(APIPrefix+"/runs/{id}/stop", s.handleStopRun)
+	r.Get(APIPrefix+"/runs", s.handleListRuns)
 
 	// AI chat panel: history, streaming message, reset, and proposal approve.
-	r.Get("/v1/chat", s.handleGetChat)
-	r.Post("/v1/chat/message", s.handleSendChat)
-	r.Post("/v1/chat/reset", s.handleResetChat)
-	r.Post("/v1/chat/approve", s.handleApproveProposal)
+	r.Get(APIPrefix+"/chat", s.handleGetChat)
+	r.Post(APIPrefix+"/chat/message", s.handleSendChat)
+	r.Post(APIPrefix+"/chat/reset", s.handleResetChat)
+	r.Post(APIPrefix+"/chat/approve", s.handleApproveProposal)
 	// The embedded SPA: serves /, assets, and /components (dev mode only).
 	s.registerUI(r)
 
@@ -93,7 +99,7 @@ func agentResponse(a *Agent) *Agent {
 	return &cp
 }
 
-// apiErrorBody is the spec §5 error envelope: {"error": {type,message,agent_id}}.
+// apiErrorBody is the spec §5 error envelope: {"error": {type,message,operator_id}}.
 type apiErrorBody struct {
 	Error *APIError `json:"error"`
 }
@@ -139,10 +145,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, req *http.Request) {
 		execution = "in-process"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":    "ok",
-		"agents":    agentCount,
-		"running":   s.running.Load(),
-		"execution": execution,
+		"status":      "ok",
+		"api_version": APIVersion,
+		"operators":   agentCount,
+		"running":     s.running.Load(),
+		"execution":   execution,
 	})
 }
 
@@ -189,12 +196,12 @@ func (s *Server) syncYAMLSnapshot(ctx context.Context) {
 	}
 }
 
-// agentIn is the request body for POST /v1/agents (create-or-update).
+// agentIn is the request body for POST /v2/operators (create-or-update).
 type agentIn struct {
 	Agent `json:",inline"`
 }
 
-// agentUpdate is the request body for PUT /v1/agents/{id}: every field is a
+// agentUpdate is the request body for PUT /v2/operators/{id}: every field is a
 // raw pointer so an absent key preserves the stored value (hot-patch) instead
 // of zeroing it.
 type agentUpdate struct {
@@ -391,7 +398,7 @@ func validProviderName(name string) error {
 	return nil
 }
 
-// providerIn is the request body for POST /v1/providers: the name comes in the
+// providerIn is the request body for POST /v2/providers: the name comes in the
 // body, every field is required (a provider is defined once, in full).
 type providerIn struct {
 	Name       string        `json:"name"`
@@ -475,7 +482,7 @@ func (s *Server) handleGetProvider(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, providerViewFor(name, *p, agents))
 }
 
-// providerUpdate is the request body for PUT /v1/providers/{name}: every field
+// providerUpdate is the request body for PUT /v2/providers/{name}: every field
 // is a raw pointer so an absent key preserves the stored value (hot-patch).
 type providerUpdate struct {
 	BaseURL    *string        `json:"base_url"`
@@ -606,7 +613,7 @@ func (s *Server) handleDelegateAgent(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"run_id": r.ID})
 }
 
-// invokeIn is the request body for POST /v1/agents/:id/invoke.
+// invokeIn is the request body for POST /v2/operators/:id/invoke.
 type invokeIn struct {
 	Input string `json:"input,omitempty"`
 }
@@ -706,12 +713,12 @@ func (s *Server) handleListAgentRuns(w http.ResponseWriter, req *http.Request) {
 }
 
 // handleListRuns returns the newest runs across all agents (spec §4). It
-// accepts the same filters as GET /v1/agents/:id/runs: since, before, limit,
-// status, and agent (which narrows to one agent's runs).
+// accepts the same filters as GET /v2/operators/:id/runs: since, before, limit,
+// status, and operator (which narrows to one operator's runs).
 func (s *Server) handleListRuns(w http.ResponseWriter, req *http.Request) {
 	q := RunQuery{}
 	query := req.URL.Query()
-	q.AgentID = query.Get("agent")
+	q.AgentID = query.Get("operator")
 	q.Status = query.Get("status")
 	q.Since = query.Get("since")
 	q.Before = query.Get("before")

@@ -51,14 +51,14 @@ func TestApproveProposalAppliesAgentCreate(t *testing.T) {
 	body, _ := json.Marshal(a)
 	seedChatProposal(t, dataDir, perchline.Proposal{
 		ID:          "prop_1",
-		Kind:        "agent_create",
+		Kind:        "operator_create",
 		Target:      "seeded",
 		Description: "Create agent seeded",
 		Body:        json.RawMessage(body),
 		Status:      "pending",
 	})
 
-	status, resp := doJSON(t, ts, http.MethodPost, "/v1/chat/approve", map[string]any{"proposal_id": "prop_1", "action": "apply"})
+	status, resp := doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "prop_1", "action": "apply"})
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", status, resp)
 	}
@@ -72,7 +72,7 @@ func TestApproveProposalAppliesAgentCreate(t *testing.T) {
 	}
 
 	// Idempotent: approving again does not re-apply.
-	status, resp = doJSON(t, ts, http.MethodPost, "/v1/chat/approve", map[string]any{"proposal_id": "prop_1", "action": "apply"})
+	status, resp = doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "prop_1", "action": "apply"})
 	if status != http.StatusOK {
 		t.Fatalf("idempotent status = %d, want 200 (%s)", status, resp)
 	}
@@ -98,14 +98,14 @@ func TestApproveProposalRejects(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{"id": "gone", "name": "Gone", "prompt": "Do work", "model": "anthropic/claude-sonnet-4-6"})
 	seedChatProposal(t, dataDir, perchline.Proposal{
 		ID:          "prop_2",
-		Kind:        "agent_create",
+		Kind:        "operator_create",
 		Target:      "gone",
 		Description: "Create agent gone",
 		Body:        json.RawMessage(body),
 		Status:      "pending",
 	})
 
-	status, resp := doJSON(t, ts, http.MethodPost, "/v1/chat/approve", map[string]any{"proposal_id": "prop_2", "action": "reject"})
+	status, resp := doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "prop_2", "action": "reject"})
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", status, resp)
 	}
@@ -119,7 +119,7 @@ func TestApproveProposalRejects(t *testing.T) {
 
 func TestApproveProposalNotFound(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	status, _ := doJSON(t, ts, http.MethodPost, "/v1/chat/approve", map[string]any{"proposal_id": "nope", "action": "apply"})
+	status, _ := doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "nope", "action": "apply"})
 	if status != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", status)
 	}
@@ -192,7 +192,7 @@ func TestChatCompaction(t *testing.T) {
 
 	payload := map[string]any{"provider": "fake", "model": "tiny", "content": "please continue"}
 	bodyIn, _ := json.Marshal(payload)
-	resp, err := http.Post(ts.URL+"/v1/chat/message", "application/json", strings.NewReader(string(bodyIn)))
+	resp, err := http.Post(ts.URL+"/v2/chat/message", "application/json", strings.NewReader(string(bodyIn)))
 	if err != nil {
 		t.Fatal(err)
 	}

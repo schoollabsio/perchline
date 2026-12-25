@@ -2,7 +2,7 @@
 // agents that declare delegate_targets.
 //
 // Registers a `delegate` tool the agent can call. The tool POSTs to Perchline's
-// /v1/agents/{id}/delegate route, which records the run with trigger
+// /v2/operators/{id}/delegate route, which records the run with trigger
 // "delegate" (an agent → agent invoke). The whitelist is enforced in the
 // tool itself, before any request is sent.
 //
@@ -28,25 +28,25 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "delegate",
     label: "Delegate",
-    promptSnippet: "Hand a task to another Perchline agent",
-    description: `Hand a task to another Perchline agent (agent → agent invoke). Allowed targets for this run: ${allowedTargets().join(", ") || "(none)"}. Write the input as a self-contained task for the target. The target runs independently; you get back its run id — its own run record shows its outcome.`,
+    promptSnippet: "Hand a task to another Perchline operator",
+    description: `Hand a task to another Perchline operator (operator → operator invoke). Allowed targets for this run: ${allowedTargets().join(", ") || "(none)"}. Write the input as a self-contained task for the target. The target runs independently; you get back its run id — its own run record shows its outcome.`,
     parameters: Type.Object({
-      agent_id: Type.String({
-        description: "Target agent id (must be in the allowed-targets list)",
+      operator_id: Type.String({
+        description: "Target operator id (must be in the allowed-targets list)",
       }),
       input: Type.String({
-        description: "Self-contained task description for the target agent",
+        description: "Self-contained task description for the target operator",
       }),
     }),
-    async execute(_toolCallId, params: { agent_id: string; input: string }) {
+    async execute(_toolCallId, params: { operator_id: string; input: string }) {
       const allowed = allowedTargets();
       if (allowed.length === 0) {
-        throw new Error("no delegate targets are configured for this agent");
+        throw new Error("no delegate targets are configured for this operator");
       }
-      const target = (params.agent_id ?? "").trim();
+      const target = (params.operator_id ?? "").trim();
       if (!allowed.includes(target)) {
         throw new Error(
-          `agent "${target}" is not an allowed delegate target (allowed: ${allowed.join(", ")})`,
+          `operator "${target}" is not an allowed delegate target (allowed: ${allowed.join(", ")})`,
         );
       }
       const input = (params.input ?? "").trim();
@@ -57,7 +57,7 @@ export default function (pi: ExtensionAPI) {
       if (base === "") {
         throw new Error("PERCHLINE_BASE_URL is not set — the delegate route is unreachable");
       }
-      const res = await fetch(`${base}/v1/agents/${encodeURIComponent(target)}/delegate`, {
+      const res = await fetch(`${base}/v2/operators/${encodeURIComponent(target)}/delegate`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ input }),

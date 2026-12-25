@@ -8,7 +8,7 @@ import (
 // Run is one execution of an agent.
 type Run struct {
 	ID          string     `json:"id"`
-	AgentID     string     `json:"agent_id"`
+	AgentID     string     `json:"operator_id"`
 	Trigger     string     `json:"trigger"`
 	Input       string     `json:"input,omitempty"`
 	Status      string     `json:"status"`

@@ -1,4 +1,4 @@
-// Typed fetch wrapper for Perchline's /v1 JSON API.
+// Typed fetch wrapper for Perchline's /v2 JSON API.
 
 export interface AgentView {
   id: string
@@ -25,7 +25,7 @@ export interface AgentView {
 
 export interface Run {
   id: string
-  agent_id: string
+  operator_id: string
   trigger: string
   input?: string
   status: string
@@ -50,7 +50,8 @@ export interface RunEvent {
 
 export interface Health {
   status: string
-  agents: number
+  operators: number
+  api_version: string
   running: number
   execution?: string
 }
@@ -171,9 +172,9 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 }
 
 export const api = {
-  health: () => get<Health>('/v1/health'),
-  agents: () => get<AgentView[]>('/v1/agents'),
-  agent: (id: string) => get<AgentView>(`/v1/agents/${encodeURIComponent(id)}`),
+  health: () => get<Health>('/v2/health'),
+  agents: () => get<AgentView[]>('/v2/operators'),
+  agent: (id: string) => get<AgentView>(`/v2/operators/${encodeURIComponent(id)}`),
   // Paginate the runs list: newest first. `before` is an RFC 3339 (or date-only)
   // cutoff — only runs started strictly before it are returned.
   runs: (opts: { limit?: number; before?: string } = {}) => {
@@ -181,38 +182,38 @@ export const api = {
     if (opts.limit !== undefined) params.set('limit', String(opts.limit))
     if (opts.before) params.set('before', opts.before)
     const qs = params.toString()
-    return get<Run[]>(`/v1/runs${qs ? `?${qs}` : ''}`)
+    return get<Run[]>(`/v2/runs${qs ? `?${qs}` : ''}`)
   },
-  run: (id: string) => get<Run>(`/v1/runs/${encodeURIComponent(id)}`),
-  events: (id: string) => get<RunEvent[]>(`/v1/runs/${encodeURIComponent(id)}/events`),
+  run: (id: string) => get<Run>(`/v2/runs/${encodeURIComponent(id)}`),
+  events: (id: string) => get<RunEvent[]>(`/v2/runs/${encodeURIComponent(id)}/events`),
   // Invoke an agent from the UI (trigger "http"); returns the reserved run id.
   invoke: (agentId: string, input: string) =>
-    post<{ run_id: string }>(`/v1/agents/${encodeURIComponent(agentId)}/invoke`, { input }),
-  // Stop a pending or running run (POST /v1/runs/{id}/stop). Returns the updated run.
-  stop: (id: string) => post<Run>(`/v1/runs/${encodeURIComponent(id)}/stop`, {}),
-  // Hot-patch update (PUT /v1/agents/{id}). Presence-based merge: any field present
+    post<{ run_id: string }>(`/v2/operators/${encodeURIComponent(agentId)}/invoke`, { input }),
+  // Stop a pending or running run (POST /v2/runs/{id}/stop). Returns the updated run.
+  stop: (id: string) => post<Run>(`/v2/runs/${encodeURIComponent(id)}/stop`, {}),
+  // Hot-patch update (PUT /v2/operators/{id}). Presence-based merge: any field present
   // in the body overwrites the stored value; absent fields are preserved.
   // Schedule is special: an object sets it, null or an empty object clears it.
   // The server owns id/source and re-stamps updated_at + re-arms schedules.
-  update: (id: string, body: unknown) => put<AgentView>(`/v1/agents/${encodeURIComponent(id)}`, body),
-  // Create or update an agent by id (POST /v1/agents). The server owns id/source
+  update: (id: string, body: unknown) => put<AgentView>(`/v2/operators/${encodeURIComponent(id)}`, body),
+  // Create or update an agent by id (POST /v2/operators). The server owns id/source
   // and re-arms schedules. 201 when the id is new; 200 when it already exists.
-  create: (body: unknown) => post<AgentView>('/v1/agents', body),
-  // Soft-delete an agent (DELETE /v1/agents/{id}): the record and its runs
+  create: (body: unknown) => post<AgentView>('/v2/operators', body),
+  // Soft-delete an agent (DELETE /v2/operators/{id}): the record and its runs
   // survive in the store, but the agent is hidden from the UI and the API. 204.
-  delete: (id: string) => del(`/v1/agents/${encodeURIComponent(id)}`),
-  // Shared custom-provider registry (/v1/providers). The list endpoint wraps the array.
-  providers: () => get<{ providers: Provider[] }>('/v1/providers').then((r) => r.providers),
-  provider: (name: string) => get<Provider>(`/v1/providers/${encodeURIComponent(name)}`),
+  delete: (id: string) => del(`/v2/operators/${encodeURIComponent(id)}`),
+  // Shared custom-provider registry (/v2/providers). The list endpoint wraps the array.
+  providers: () => get<{ providers: Provider[] }>('/v2/providers').then((r) => r.providers),
+  provider: (name: string) => get<Provider>(`/v2/providers/${encodeURIComponent(name)}`),
   createProvider: (body: { name: string; base_url: string; api: string; auth_header?: boolean; api_key_env: string; models: ProviderModel[] }) =>
-    post<Provider>('/v1/providers', body),
+    post<Provider>('/v2/providers', body),
   updateProvider: (name: string, body: unknown) =>
-    put<Provider>(`/v1/providers/${encodeURIComponent(name)}`, body),
-  deleteProvider: (name: string) => del(`/v1/providers/${encodeURIComponent(name)}`),
+    put<Provider>(`/v2/providers/${encodeURIComponent(name)}`, body),
+  deleteProvider: (name: string) => del(`/v2/providers/${encodeURIComponent(name)}`),
   // Secrets: one-way. The list returns metadata only; PUT sets the manual
   // override (never the value); DELETE clears it (falling back to env).
-  secrets: () => get<{ secrets: Secret[] }>('/v1/secrets').then((r) => r.secrets),
+  secrets: () => get<{ secrets: Secret[] }>('/v2/secrets').then((r) => r.secrets),
   setSecret: (name: string, value: string) =>
-    put<Secret>(`/v1/secrets/${encodeURIComponent(name)}`, { value }),
-  deleteSecret: (name: string) => delJson<Secret>(`/v1/secrets/${encodeURIComponent(name)}`),
+    put<Secret>(`/v2/secrets/${encodeURIComponent(name)}`, { value }),
+  deleteSecret: (name: string) => delJson<Secret>(`/v2/secrets/${encodeURIComponent(name)}`),
 }

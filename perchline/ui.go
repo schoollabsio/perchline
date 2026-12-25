@@ -77,9 +77,9 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 
 // handleNotFound is the SPA fallback: unknown non-API paths serve the SPA
 // (the client router renders the appropriate view, including 404). Unknown
-// /v1 paths keep the API's plain 404.
+// /v2 paths keep the API's plain 404.
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/v1/") {
+	if strings.HasPrefix(r.URL.Path, APIPrefix+"/") || strings.HasPrefix(r.URL.Path, "/v1/") {
 		http.NotFound(w, r)
 		return
 	}

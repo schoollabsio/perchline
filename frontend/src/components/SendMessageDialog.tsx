@@ -9,7 +9,7 @@ interface Props {
 
 /**
  * "Send a message" dialog — enqueues an agent run from the UI via the existing
- * invoke endpoint (POST /v1/agents/{id}/invoke). The run is recorded with
+ * invoke endpoint (POST /v2/operators/{id}/invoke). The run is recorded with
  * trigger "http" (see docs/api.md).
  */
 export function SendMessageDialog({ open, onClose, onSent }: Props) {

@@ -6,11 +6,11 @@ import "errors"
 // status codes (404 / 409 / 429 / 500).
 var (
 	// ErrAgentNotFound is returned when an agent id does not exist.
-	ErrAgentNotFound = errors.New("agent_not_found")
+	ErrAgentNotFound = errors.New("operator_not_found")
 	// ErrAgentDisabled is returned when an agent exists but is disabled.
-	ErrAgentDisabled = errors.New("agent_disabled")
+	ErrAgentDisabled = errors.New("operator_disabled")
 	// ErrAgentConflict is returned when creating an agent that already exists.
-	ErrAgentConflict = errors.New("agent_conflict")
+	ErrAgentConflict = errors.New("operator_conflict")
 	// ErrQueueFull is returned when all workers are busy (429).
 	ErrQueueFull = errors.New("queue_full")
 	// ErrProviderNotFound is returned when a provider name does not exist in
@@ -32,7 +32,7 @@ var (
 type APIError struct {
 	Type    string `json:"type"`
 	Message string `json:"message"`
-	AgentID string `json:"agent_id,omitempty"`
+	AgentID string `json:"operator_id,omitempty"`
 }
 
 func (e *APIError) Error() string { return e.Message }
@@ -43,13 +43,13 @@ func NewAPIError(err error, status int, agentID string) *APIError {
 	typ := err.Error()
 	switch {
 	case errors.Is(err, ErrAgentNotFound):
-		typ = "agent_not_found"
+		typ = "operator_not_found"
 		msg = "operator '" + agentID + "' does not exist"
 	case errors.Is(err, ErrAgentDisabled):
-		typ = "agent_disabled"
+		typ = "operator_disabled"
 		msg = "operator '" + agentID + "' is disabled"
 	case errors.Is(err, ErrAgentConflict):
-		typ = "agent_conflict"
+		typ = "operator_conflict"
 		msg = "operator '" + agentID + "' already exists"
 	case errors.Is(err, ErrProviderNotFound):
 		typ = "provider_not_found"
@@ -70,5 +70,10 @@ func NewAPIError(err error, status int, agentID string) *APIError {
 		typ = "run_terminal"
 		msg = "run '" + agentID + "' is already terminal"
 	}
-	return &APIError{Type: typ, Message: msg, AgentID: agentID}
+	apiErr := &APIError{Type: typ, Message: msg}
+	switch {
+	case errors.Is(err, ErrAgentNotFound), errors.Is(err, ErrAgentDisabled), errors.Is(err, ErrAgentConflict):
+		apiErr.AgentID = agentID
+	}
+	return apiErr
 }
