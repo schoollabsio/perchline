@@ -24,8 +24,8 @@ func webhookSig(secret string, body []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// agentWithSchedule builds an API agent map with the given schedule.
-func agentWithSchedule(id string, schedule map[string]any) map[string]any {
+// operatorWithSchedule builds an API operator map with the given schedule.
+func operatorWithSchedule(id string, schedule map[string]any) map[string]any {
 	return map[string]any{
 		"id":          id,
 		"name":        id,
@@ -39,7 +39,7 @@ func agentWithSchedule(id string, schedule map[string]any) map[string]any {
 	}
 }
 
-// TestSchedulerIntervalFires verifies an interval-scheduled agent fires on its
+// TestSchedulerIntervalFires verifies an interval-scheduled operator fires on its
 // own and produces a scheduled run that executes to completion.
 func TestSchedulerIntervalFires(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
@@ -49,8 +49,8 @@ func TestSchedulerIntervalFires(t *testing.T) {
 
 	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
 
-	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agentWithSchedule("tick", map[string]any{"interval": "500ms"})); status != http.StatusCreated {
-		t.Fatalf("create agent status = %d (%s)", status, body)
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorWithSchedule("tick", map[string]any{"interval": "500ms"})); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d (%s)", status, body)
 	}
 
 	// Poll until a scheduled run appears.
@@ -100,7 +100,7 @@ func TestSchedulerIntervalFires(t *testing.T) {
 	}
 }
 
-// TestSchedulerCronFires is the acceptance test from the spec: an agent with
+// TestSchedulerCronFires is the acceptance test from the spec: an operator with
 // schedule.cron: * * * * * fires within the next minute.
 func TestSchedulerCronFires(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
@@ -110,8 +110,8 @@ func TestSchedulerCronFires(t *testing.T) {
 
 	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
 
-	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agentWithSchedule("cron", map[string]any{"cron": "* * * * *"})); status != http.StatusCreated {
-		t.Fatalf("create agent status = %d (%s)", status, body)
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorWithSchedule("cron", map[string]any{"cron": "* * * * *"})); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d (%s)", status, body)
 	}
 
 	deadline := time.Now().Add(65 * time.Second)
@@ -135,7 +135,7 @@ func TestSchedulerCronFires(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("cron agent did not fire within 65s")
+			t.Fatalf("cron operator did not fire within 65s")
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -151,7 +151,7 @@ func TestWebhookTriggersRun(t *testing.T) {
 
 	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
 
-	agent := map[string]any{
+	operator := map[string]any{
 		"id":             "wh",
 		"name":           "wh",
 		"prompt":         "Summarize",
@@ -162,8 +162,8 @@ func TestWebhookTriggersRun(t *testing.T) {
 		"webhook_secret": "topsecret",
 		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agent); status != http.StatusCreated {
-		t.Fatalf("create agent status = %d (%s)", status, body)
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d (%s)", status, body)
 	}
 
 	body := []byte(`{"input":"hello"}`)
@@ -218,7 +218,7 @@ func TestWebhookTriggersRun(t *testing.T) {
 // TestWebhookBadSignature verifies a wrong signature is rejected with 401.
 func TestWebhookBadSignature(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	agent := map[string]any{
+	operator := map[string]any{
 		"id":             "wh",
 		"name":           "wh",
 		"prompt":         "Summarize",
@@ -229,8 +229,8 @@ func TestWebhookBadSignature(t *testing.T) {
 		"webhook_secret": "topsecret",
 		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", agent); status != http.StatusCreated {
-		t.Fatalf("create agent status = %d", status)
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d", status)
 	}
 
 	body := []byte(`{"input":"hi"}`)
@@ -246,11 +246,11 @@ func TestWebhookBadSignature(t *testing.T) {
 	}
 }
 
-// TestWebhookMissingSecret verifies an agent without a secret rejects the
+// TestWebhookMissingSecret verifies an operator without a secret rejects the
 // webhook even when a signature is supplied (401).
 func TestWebhookMissingSecret(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	agent := map[string]any{
+	operator := map[string]any{
 		"id":          "wh",
 		"name":        "wh",
 		"prompt":      "Summarize",
@@ -260,8 +260,8 @@ func TestWebhookMissingSecret(t *testing.T) {
 		"enabled":     true,
 		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", agent); status != http.StatusCreated {
-		t.Fatalf("create agent status = %d", status)
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d", status)
 	}
 
 	body := []byte(`{"input":"hi"}`)

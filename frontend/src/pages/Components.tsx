@@ -41,8 +41,8 @@ const TYPE_SPECS: Array<[string, string, CSSProperties, string]> = [
   ['Display', 'A line to land on', { fontFamily: 'var(--lib-font-sans)', fontSize: 32, fontWeight: 700, letterSpacing: '-0.01em', color: 'var(--lib-bright)' }, 'Domine · 700 · 32'],
   ['Heading', 'Full session · agent settled', { fontFamily: 'var(--lib-font-sans)', fontSize: 18, fontWeight: 500, letterSpacing: '0.01em', color: 'var(--lib-bright)' }, 'Domine · 500 · 18'],
   ['Body', 'A moment, a standing line, a place to land.', { fontSize: 14, fontWeight: 500, lineHeight: 1.6, color: 'var(--lib-text)' }, 'Inter · 500 · 14'],
-  ['Small', 'agent prompt · inspect · edit', { fontSize: 12, fontWeight: 500, color: 'var(--lib-dim)' }, 'Inter · 500 · 12'],
-  ['Eyebrow', 'Agent detail', { fontFamily: 'var(--lib-font-sans)', fontSize: 10, fontWeight: 700, letterSpacing: '0.2em', textTransform: 'uppercase', color: 'var(--lib-accent)' }, 'Domine · 700 · 10 · .2em'],
+  ['Small', 'operator prompt · inspect · edit', { fontSize: 12, fontWeight: 500, color: 'var(--lib-dim)' }, 'Inter · 500 · 12'],
+  ['Eyebrow', 'Operator detail', { fontFamily: 'var(--lib-font-sans)', fontSize: 10, fontWeight: 700, letterSpacing: '0.2em', textTransform: 'uppercase', color: 'var(--lib-accent)' }, 'Domine · 700 · 10 · .2em'],
   ['Mono data', 'a1b2c3d4 · 1.1s · $0.0234', { fontFamily: 'var(--lib-font-mono)', fontSize: 12, fontWeight: 600, letterSpacing: '0.04em', color: 'var(--lib-bright)' }, 'JetBrains Mono · 600 · 12'],
   ['Id line', 'delegate-planner', { fontFamily: 'var(--lib-font-mono)', fontSize: 11, color: 'var(--lib-dim)' }, 'JetBrains Mono · 400 · 11'],
 ]

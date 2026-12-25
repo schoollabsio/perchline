@@ -1,13 +1,13 @@
 // Command perchline is Agent Traffic Control: it manages, schedules, and
-// executes AI agents by orchestrating pi (the CLI coding agent) as a
+// executes AI operators by orchestrating pi (the CLI coding agent) as a
 // sidecar, which in turn runs sandboxed Deno code.
 //
 // Subcommands:
 //
 //	perchline serve      Start the control tower (workers + API + scheduler)
-//	perchline run        One-shot: load config, invoke an agent, print output
+//	perchline run        One-shot: load config, invoke an operator, print output
 //	perchline validate   Parse YAML; check cron, paths, libraries (for CI)
-//	perchline list       Print agents from YAML in a table
+//	perchline list       Print operators from YAML in a table
 //	perchline version    Print versions
 package main
 

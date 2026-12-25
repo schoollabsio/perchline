@@ -9,19 +9,19 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-// scheduler arms recurring jobs for scheduled agents and fires them onto the
+// scheduler arms recurring jobs for scheduled operators and fires them onto the
 // server's job channel. Cron schedules use robfig/cron/v3; interval schedules
-// use a per-agent ticker. Missed runs (agent disabled, queue full, or the
+// use a per-operator ticker. Missed runs (operator disabled, queue full, or the
 // server down at fire time) are logged and never backfilled — the
 // missed-run policy avoids run pile-ups after downtime.
 type scheduler struct {
 	srv     *Server
 	cron    *cron.Cron
 	mu      sync.Mutex
-	cronJob map[string]cron.EntryID  // agent id -> cron entry id
-	ticks   map[string]*time.Ticker  // interval agent id -> live ticker
-	done    map[string]chan struct{} // interval agent id -> per-registration cancel channel
-	gens    map[string]int           // interval agent id -> registration generation
+	cronJob map[string]cron.EntryID  // operator id -> cron entry id
+	ticks   map[string]*time.Ticker  // interval operator id -> live ticker
+	done    map[string]chan struct{} // interval operator id -> per-registration cancel channel
+	gens    map[string]int           // interval operator id -> registration generation
 	quit    chan struct{}
 }
 
@@ -40,12 +40,12 @@ func newScheduler(s *Server) *scheduler {
 // start launches the cron engine. It is safe to call once per Server.
 func (sc *scheduler) start() { sc.cron.Start() }
 
-// FireForTest triggers a single scheduled invocation for agentID, exercising
+// FireForTest triggers a single scheduled invocation for operatorID, exercising
 // the same enqueue-and-missed-run logic the cron/interval timers call. It is a
 // documented test seam for deterministically observing the scheduler's
 // missed-run policy without waiting for a real timer.
-func (s *Server) FireForTest(agentID, input string) {
-	s.sched.fire(agentID, input)
+func (s *Server) FireForTest(operatorID, input string) {
+	s.sched.fire(operatorID, input)
 }
 
 // stop tears down the cron engine and all interval tickers.
@@ -64,9 +64,9 @@ func (sc *scheduler) stop() {
 	close(sc.quit)
 }
 
-// register (re)arms the schedule for a single agent. A disabled agent or one
+// register (re)arms the schedule for a single operator. A disabled operator or one
 // with no schedule is torn down instead.
-func (sc *scheduler) register(a *Agent) {
+func (sc *scheduler) register(a *Operator) {
 	sc.unregister(a.ID)
 	if !a.Enabled || a.Schedule == nil || a.Deleted() {
 		return
@@ -90,8 +90,8 @@ func (sc *scheduler) register(a *Agent) {
 		return
 	}
 
-	// Interval schedule: a per-agent ticker with a hash-derived stagger offset,
-	// so agents with identical intervals don't fire at the same instant and
+	// Interval schedule: a per-operator ticker with a hash-derived stagger offset,
+	// so operators with identical intervals don't fire at the same instant and
 	// contend on the store in the same microsecond.
 	d, err := time.ParseDuration(a.Schedule.Interval)
 	if err != nil || d <= 0 {
@@ -149,7 +149,7 @@ func (sc *scheduler) register(a *Agent) {
 	}()
 }
 
-// unregister tears down any schedule (cron or interval) for an agent.
+// unregister tears down any schedule (cron or interval) for an operator.
 func (sc *scheduler) unregister(id string) {
 	sc.mu.Lock()
 	if jobID, ok := sc.cronJob[id]; ok {
@@ -170,56 +170,56 @@ func (sc *scheduler) unregister(id string) {
 }
 
 // intervalStagger returns a stable pseudo-random offset in [0, interval)
-// derived from the agent ID. Agents with identical intervals are de-phased by
+// derived from the operator ID. Operators with identical intervals are de-phased by
 // this offset so they never fire in the same instant. The offset is stable
-// across re-arms: the same agent ID always yields the same delay.
-func intervalStagger(agentID string, interval time.Duration) time.Duration {
+// across re-arms: the same operator ID always yields the same delay.
+func intervalStagger(operatorID string, interval time.Duration) time.Duration {
 	if interval <= 0 {
 		return 0
 	}
 	h := fnv.New64a()
-	_, _ = h.Write([]byte(agentID))
+	_, _ = h.Write([]byte(operatorID))
 	return time.Duration(h.Sum64() % uint64(interval))
 }
 
-// fire enqueues one scheduled invocation. It does not backfill: if the agent
+// fire enqueues one scheduled invocation. It does not backfill: if the operator
 // is disabled, unknown, or the queue is full, the run is recorded as missed
 // and no execution is attempted.
-func (sc *scheduler) fire(agentID, input string) {
+func (sc *scheduler) fire(operatorID, input string) {
 	ctx := context.Background()
-	a, err := sc.srv.store.GetAgent(ctx, agentID)
+	a, err := sc.srv.store.GetOperator(ctx, operatorID)
 	if err != nil {
-		logf("perchline: scheduled run for %q missed: %v", agentID, err)
+		logf("perchline: scheduled run for %q missed: %v", operatorID, err)
 		return
 	}
 	if a.Deleted() {
-		logf("perchline: scheduled run for %q missed: operator soft-deleted", agentID)
+		logf("perchline: scheduled run for %q missed: operator soft-deleted", operatorID)
 		return
 	}
 	if !a.Enabled {
-		logf("perchline: scheduled run for %q missed: operator disabled", agentID)
+		logf("perchline: scheduled run for %q missed: operator disabled", operatorID)
 		return
 	}
 	now := time.Now().UTC()
 	r := &Run{
-		ID:        newID(),
-		AgentID:   agentID,
-		Trigger:   "schedule",
-		Input:     input,
-		Status:    StatusPending,
-		StartedAt: &now,
+		ID:         newID(),
+		OperatorID: operatorID,
+		Trigger:    "schedule",
+		Input:      input,
+		Status:     StatusPending,
+		StartedAt:  &now,
 	}
 	if err := sc.srv.store.InsertRun(ctx, r); err != nil {
-		logf("perchline: scheduled run for %q missed: %v", agentID, err)
+		logf("perchline: scheduled run for %q missed: %v", operatorID, err)
 		return
 	}
 	select {
-	case sc.srv.jobs <- Job{RunID: r.ID, AgentID: agentID, Input: input, Trigger: "schedule"}:
+	case sc.srv.jobs <- Job{RunID: r.ID, OperatorID: operatorID, Input: input, Trigger: "schedule"}:
 		sc.srv.queued.Add(1)
 	default:
 		// Queue full: this scheduled run is missed. Record it and do not
 		// retry (missed-run policy).
-		logf("perchline: scheduled run for %q missed: queue full", agentID)
+		logf("perchline: scheduled run for %q missed: queue full", operatorID)
 		r.Status = StatusError
 		r.Error = "queue full"
 		_ = sc.srv.store.UpdateRun(ctx, r)
@@ -227,27 +227,27 @@ func (sc *scheduler) fire(agentID, input string) {
 	}
 }
 
-// rearmSchedules (re)arms the schedule for every scheduled agent, and prunes
-// stale schedules for agents that no longer exist (e.g. soft-deleted) so stale
+// rearmSchedules (re)arms the schedule for every scheduled operator, and prunes
+// stale schedules for operators that no longer exist (e.g. soft-deleted) so stale
 // cron jobs and tickers do not keep firing. Used on startup (resume) and after
-// a YAML reload so cron/interval arms stay in sync with the persisted agent set.
+// a YAML reload so cron/interval arms stay in sync with the persisted operator set.
 func (s *Server) rearmSchedules(ctx context.Context) {
-	agents, err := s.store.ListAgents(ctx, ListOpts{})
+	operators, err := s.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
 		logf("perchline: scheduler: rearm: list operators: %v", err)
 		return
 	}
-	keep := make(map[string]bool, len(agents))
-	for i := range agents {
-		keep[agents[i].ID] = true
-		if agents[i].Schedule != nil {
-			s.sched.register(agents[i])
+	keep := make(map[string]bool, len(operators))
+	for i := range operators {
+		keep[operators[i].ID] = true
+		if operators[i].Schedule != nil {
+			s.sched.register(operators[i])
 		}
 	}
 	s.sched.prune(keep)
 }
 
-// prune unregisters schedules for agents that are no longer present (e.g.
+// prune unregisters schedules for operators that are no longer present (e.g.
 // soft-deleted) so stale cron jobs and tickers do not keep firing.
 func (sc *scheduler) prune(keep map[string]bool) {
 	sc.mu.Lock()

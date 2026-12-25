@@ -14,7 +14,7 @@ func TestAPIErrorOperatorIDContract(t *testing.T) {
 		id           string
 		wantOperator bool
 	}{
-		{name: "operator", err: perchline.ErrAgentNotFound, id: "digest", wantOperator: true},
+		{name: "operator", err: perchline.ErrOperatorNotFound, id: "digest", wantOperator: true},
 		{name: "provider", err: perchline.ErrProviderNotFound, id: "custom", wantOperator: false},
 		{name: "run", err: perchline.ErrRunNotFound, id: "run-1", wantOperator: false},
 	}

@@ -41,13 +41,13 @@ func (s *Server) Handler() http.Handler {
 
 	r.Post(APIPrefix+"/reload", s.handleReload)
 
-	r.Post(APIPrefix+"/operators", s.handleCreateAgent)
-	r.Get(APIPrefix+"/operators", s.handleListAgents)
-	r.Put(APIPrefix+"/operators/{id}", s.handleUpdateAgent)
-	r.Delete(APIPrefix+"/operators/{id}", s.handleDeleteAgent)
-	r.Get(APIPrefix+"/operators/{id}", s.handleGetAgent)
-	r.Post(APIPrefix+"/operators/{id}/invoke", s.handleInvokeAgent)
-	r.Post(APIPrefix+"/operators/{id}/delegate", s.handleDelegateAgent)
+	r.Post(APIPrefix+"/operators", s.handleCreateOperator)
+	r.Get(APIPrefix+"/operators", s.handleListOperators)
+	r.Put(APIPrefix+"/operators/{id}", s.handleUpdateOperator)
+	r.Delete(APIPrefix+"/operators/{id}", s.handleDeleteOperator)
+	r.Get(APIPrefix+"/operators/{id}", s.handleGetOperator)
+	r.Post(APIPrefix+"/operators/{id}/invoke", s.handleInvokeOperator)
+	r.Post(APIPrefix+"/operators/{id}/delegate", s.handleDelegateOperator)
 	r.Post(APIPrefix+"/webhooks/{id}", s.handleWebhook)
 
 	r.Get(APIPrefix+"/providers", s.handleListProviders)
@@ -60,7 +60,7 @@ func (s *Server) Handler() http.Handler {
 	r.Put(APIPrefix+"/secrets/{name}", s.handlePutSecret)
 	r.Delete(APIPrefix+"/secrets/{name}", s.handleDeleteSecret)
 
-	r.Get(APIPrefix+"/operators/{id}/runs", s.handleListAgentRuns)
+	r.Get(APIPrefix+"/operators/{id}/runs", s.handleListOperatorRuns)
 	r.Get(APIPrefix+"/runs/{id}", s.handleGetRun)
 	r.Get(APIPrefix+"/runs/{id}/events", s.handleListEvents)
 	r.Get(APIPrefix+"/runs/{id}/session.jsonl", s.handleSessionJSONL)
@@ -87,10 +87,10 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// agentResponse returns a copy of the agent safe to write to API clients: the
+// operatorResponse returns a copy of the operator safe to write to API clients: the
 // webhook secret is server-only state and is never returned (see docs/api.md).
-// The stored agent is untouched.
-func agentResponse(a *Agent) *Agent {
+// The stored operator is untouched.
+func operatorResponse(a *Operator) *Operator {
 	if a == nil {
 		return nil
 	}
@@ -105,18 +105,18 @@ type apiErrorBody struct {
 }
 
 // writeErr writes the spec error envelope for a typed error.
-func writeErr(w http.ResponseWriter, status int, err error, agentID string) {
-	writeJSON(w, status, apiErrorBody{Error: NewAPIError(err, status, agentID)})
+func writeErr(w http.ResponseWriter, status int, err error, operatorID string) {
+	writeJSON(w, status, apiErrorBody{Error: NewAPIError(err, status, operatorID)})
 }
 
 // writeAPIError maps a typed error to an HTTP status and writes the error
 // envelope.
-func (s *Server) writeAPIError(w http.ResponseWriter, err error, agentID string) {
+func (s *Server) writeAPIError(w http.ResponseWriter, err error, operatorID string) {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, ErrAgentNotFound):
+	case errors.Is(err, ErrOperatorNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, ErrAgentConflict), errors.Is(err, ErrAgentDisabled):
+	case errors.Is(err, ErrOperatorConflict), errors.Is(err, ErrOperatorDisabled):
 		status = http.StatusConflict
 	case errors.Is(err, ErrProviderNotFound):
 		status = http.StatusNotFound
@@ -129,16 +129,16 @@ func (s *Server) writeAPIError(w http.ResponseWriter, err error, agentID string)
 	case errors.Is(err, ErrRunTerminal):
 		status = http.StatusConflict
 	}
-	writeErr(w, status, err, agentID)
+	writeErr(w, status, err, operatorID)
 }
 
 // --- health / stats ---
 
 func (s *Server) handleHealth(w http.ResponseWriter, req *http.Request) {
-	agents, err := s.store.ListAgents(req.Context(), ListOpts{})
-	agentCount := 0
+	operators, err := s.store.ListOperators(req.Context(), ListOpts{})
+	operatorCount := 0
 	if err == nil {
-		agentCount = len(agents)
+		operatorCount = len(operators)
 	}
 	execution := s.opts.Execution
 	if execution == "" {
@@ -147,7 +147,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":      "ok",
 		"api_version": APIVersion,
-		"operators":   agentCount,
+		"operators":   operatorCount,
 		"running":     s.running.Load(),
 		"execution":   execution,
 	})
@@ -191,20 +191,20 @@ func (s *Server) handleReload(w http.ResponseWriter, req *http.Request) {
 // mutation. Failures are logged and never fail the API write — the file is a
 // convenience mirror of the store.
 func (s *Server) syncYAMLSnapshot(ctx context.Context) {
-	if _, err := s.SyncAgentsFile(ctx); err != nil {
+	if _, err := s.SyncOperatorsFile(ctx); err != nil {
 		logfErr("perchline: agents.yaml sync failed: %v", err)
 	}
 }
 
-// agentIn is the request body for POST /v2/operators (create-or-update).
-type agentIn struct {
-	Agent `json:",inline"`
+// operatorIn is the request body for POST /v2/operators (create-or-update).
+type operatorIn struct {
+	Operator `json:",inline"`
 }
 
-// agentUpdate is the request body for PUT /v2/operators/{id}: every field is a
+// operatorUpdate is the request body for PUT /v2/operators/{id}: every field is a
 // raw pointer so an absent key preserves the stored value (hot-patch) instead
 // of zeroing it.
-type agentUpdate struct {
+type operatorUpdate struct {
 	Name            *string            `json:"name"`
 	Description     *string            `json:"description"`
 	Prompt          *string            `json:"prompt"`
@@ -226,16 +226,16 @@ func (s *Server) registryFor(ctx context.Context) (map[string]CustomProvider, er
 	return s.store.ListProviders(ctx)
 }
 
-// handleCreateAgent creates an agent or, if the id already exists, updates
+// handleCreateOperator creates an operator or, if the id already exists, updates
 // it (create-or-update), mirroring the YAML reload reconcile.
-func (s *Server) handleCreateAgent(w http.ResponseWriter, req *http.Request) {
-	var in agentIn
+func (s *Server) handleCreateOperator(w http.ResponseWriter, req *http.Request) {
+	var in operatorIn
 	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err, "")
 		return
 	}
-	a := in.Agent
-	created, err := s.createAgent(req.Context(), &a)
+	a := in.Operator
+	created, err := s.createOperator(req.Context(), &a)
 	if err != nil {
 		var ve *ValidationError
 		if errors.As(err, &ve) {
@@ -248,38 +248,38 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, req *http.Request) {
 	s.rearmSchedules(req.Context())
 	s.syncYAMLSnapshot(req.Context())
 	if created {
-		writeJSON(w, http.StatusCreated, agentResponse(&a))
+		writeJSON(w, http.StatusCreated, operatorResponse(&a))
 	} else {
-		writeJSON(w, http.StatusOK, agentResponse(&a))
+		writeJSON(w, http.StatusOK, operatorResponse(&a))
 	}
 }
 
-// runRef is a compact reference to an agent's most recent run.
+// runRef is a compact reference to an operator's most recent run.
 type runRef struct {
 	ID        string     `json:"id"`
 	Status    string     `json:"status"`
 	StartedAt *time.Time `json:"started_at,omitempty"`
 }
 
-// agentView enriches an agent with live status for the listing endpoint: the
+// operatorView enriches an operator with live status for the listing endpoint: the
 // number of runs active right now and the most recent run's state. It answers
-// the "which agents are running" question in a single call.
-type agentView struct {
-	Agent
+// the "which operators are running" question in a single call.
+type operatorView struct {
+	Operator
 	Running int     `json:"running"`
 	LastRun *runRef `json:"last_run,omitempty"`
 }
 
-// agentViews annotates each agent with live run status. It issues one query per
-// agent for active runs and one for the latest run.
-func (s *Server) agentViews(ctx context.Context, agents []*Agent) []*agentView {
-	views := make([]*agentView, 0, len(agents))
-	for _, a := range agents {
-		v := &agentView{Agent: *agentResponse(a)}
-		if active, err := s.store.ListRuns(ctx, RunQuery{AgentID: a.ID, Status: StatusRunning}); err == nil {
+// operatorViews annotates each operator with live run status. It issues one query per
+// operator for active runs and one for the latest run.
+func (s *Server) operatorViews(ctx context.Context, operators []*Operator) []*operatorView {
+	views := make([]*operatorView, 0, len(operators))
+	for _, a := range operators {
+		v := &operatorView{Operator: *operatorResponse(a)}
+		if active, err := s.store.ListRuns(ctx, RunQuery{OperatorID: a.ID, Status: StatusRunning}); err == nil {
 			v.Running = len(active)
 		}
-		if latest, err := s.store.ListRuns(ctx, RunQuery{AgentID: a.ID, Limit: 1}); err == nil && len(latest) > 0 {
+		if latest, err := s.store.ListRuns(ctx, RunQuery{OperatorID: a.ID, Limit: 1}); err == nil && len(latest) > 0 {
 			r := latest[0]
 			v.LastRun = &runRef{ID: r.ID, Status: r.Status, StartedAt: r.StartedAt}
 		}
@@ -288,7 +288,7 @@ func (s *Server) agentViews(ctx context.Context, agents []*Agent) []*agentView {
 	return views
 }
 
-func (s *Server) handleListAgents(w http.ResponseWriter, req *http.Request) {
+func (s *Server) handleListOperators(w http.ResponseWriter, req *http.Request) {
 	opts := ListOpts{}
 	if v := req.URL.Query().Get("enabled"); v != "" {
 		enabled := v == "true" || v == "1"
@@ -298,34 +298,34 @@ func (s *Server) handleListAgents(w http.ResponseWriter, req *http.Request) {
 		scheduled := v == "true" || v == "1"
 		opts.Scheduled = &scheduled
 	}
-	agents, err := s.store.ListAgents(req.Context(), opts)
+	operators, err := s.store.ListOperators(req.Context(), opts)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err, "")
 		return
 	}
-	if agents == nil {
-		agents = []*Agent{}
+	if operators == nil {
+		operators = []*Operator{}
 	}
-	writeJSON(w, http.StatusOK, s.agentViews(req.Context(), agents))
+	writeJSON(w, http.StatusOK, s.operatorViews(req.Context(), operators))
 }
 
-// handleUpdateAgent hot-patches an existing agent (spec: PUT — "hot-patch").
+// handleUpdateOperator hot-patches an existing operator (spec: PUT — "hot-patch").
 // Fields present in the body overwrite the stored value; absent fields are
 // preserved. The id always comes from the URL and the source is always "api".
-// 404 if the agent does not exist.
-func (s *Server) handleUpdateAgent(w http.ResponseWriter, req *http.Request) {
+// 404 if the operator does not exist.
+func (s *Server) handleUpdateOperator(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	rawBody, err := io.ReadAll(req.Body)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err, id)
 		return
 	}
-	var in agentUpdate
+	var in operatorUpdate
 	if err := json.Unmarshal(rawBody, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err, id)
 		return
 	}
-	a, err := s.updateAgent(req.Context(), id, in, rawBody)
+	a, err := s.updateOperator(req.Context(), id, in, rawBody)
 	if err != nil {
 		var ve *ValidationError
 		if errors.As(err, &ve) {
@@ -337,13 +337,13 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, req *http.Request) {
 	}
 	s.rearmSchedules(req.Context())
 	s.syncYAMLSnapshot(req.Context())
-	writeJSON(w, http.StatusOK, agentResponse(a))
+	writeJSON(w, http.StatusOK, operatorResponse(a))
 }
 
 // --- providers ---
 
 // providerView is the API view of one registry entry. InUseBy lists the ids
-// of agents that reference it (empty for unused entries) — used by the UI to
+// of operators that reference it (empty for unused entries) — used by the UI to
 // make delete-blocking legible.
 type providerView struct {
 	Name       string        `json:"name"`
@@ -355,10 +355,10 @@ type providerView struct {
 	InUseBy    []string      `json:"in_use_by,omitempty"`
 }
 
-func providerViewFor(name string, p CustomProvider, agents []*Agent) providerView {
+func providerViewFor(name string, p CustomProvider, operators []*Operator) providerView {
 	var inUse []string
-	for _, a := range agents {
-		if resolveProviderForAgent(a.Provider, a.Model) == name {
+	for _, a := range operators {
+		if resolveProviderForOperator(a.Provider, a.Model) == name {
 			inUse = append(inUse, a.ID)
 		}
 	}
@@ -378,7 +378,7 @@ func providerViewFor(name string, p CustomProvider, agents []*Agent) providerVie
 
 // validProviderName enforces the name contract: a slug-like name (lowercase
 // letters, digits, dot, underscore, dash) that is not a built-in provider.
-// It becomes the key in models.json and the string agents reference.
+// It becomes the key in models.json and the string operators reference.
 func validProviderName(name string) error {
 	if name == "" {
 		return errors.New("provider name is required")
@@ -416,7 +416,7 @@ func (s *Server) handleListProviders(w http.ResponseWriter, req *http.Request) {
 		s.writeAPIError(w, err, "")
 		return
 	}
-	agents, err := s.store.ListAgents(ctx, ListOpts{})
+	operators, err := s.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
 		s.writeAPIError(w, err, "")
 		return
@@ -428,7 +428,7 @@ func (s *Server) handleListProviders(w http.ResponseWriter, req *http.Request) {
 	sort.Strings(names)
 	out := make([]providerView, 0, len(names))
 	for _, name := range names {
-		out = append(out, providerViewFor(name, providers[name], agents))
+		out = append(out, providerViewFor(name, providers[name], operators))
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Providers []providerView `json:"providers"`
@@ -458,13 +458,13 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, in.Name)
 		return
 	}
-	agents, err := s.store.ListAgents(req.Context(), ListOpts{})
+	operators, err := s.store.ListOperators(req.Context(), ListOpts{})
 	if err != nil {
 		s.writeAPIError(w, err, in.Name)
 		return
 	}
 	s.syncYAMLSnapshot(req.Context())
-	writeJSON(w, http.StatusCreated, providerViewFor(in.Name, p, agents))
+	writeJSON(w, http.StatusCreated, providerViewFor(in.Name, p, operators))
 }
 func (s *Server) handleGetProvider(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
@@ -474,12 +474,12 @@ func (s *Server) handleGetProvider(w http.ResponseWriter, req *http.Request) {
 		s.writeAPIError(w, err, name)
 		return
 	}
-	agents, err := s.store.ListAgents(ctx, ListOpts{})
+	operators, err := s.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
 		s.writeAPIError(w, err, name)
 		return
 	}
-	writeJSON(w, http.StatusOK, providerViewFor(name, *p, agents))
+	writeJSON(w, http.StatusOK, providerViewFor(name, *p, operators))
 }
 
 // providerUpdate is the request body for PUT /v2/providers/{name}: every field
@@ -510,13 +510,13 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, name)
 		return
 	}
-	agents, err := s.store.ListAgents(ctx, ListOpts{})
+	operators, err := s.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
 		s.writeAPIError(w, err, name)
 		return
 	}
 	s.syncYAMLSnapshot(ctx)
-	writeJSON(w, http.StatusOK, providerViewFor(name, *merged, agents))
+	writeJSON(w, http.StatusOK, providerViewFor(name, *merged, operators))
 }
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
@@ -528,9 +528,9 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) 
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(apiErrorBody{Error: &APIError{
-				Type:    "provider_in_use",
-				Message: err.Error(),
-				AgentID: name,
+				Type:       "provider_in_use",
+				Message:    err.Error(),
+				OperatorID: name,
 			}})
 			return
 		}
@@ -540,9 +540,9 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) 
 	s.syncYAMLSnapshot(ctx)
 	w.WriteHeader(http.StatusNoContent)
 }
-func (s *Server) handleDeleteAgent(w http.ResponseWriter, req *http.Request) {
+func (s *Server) handleDeleteOperator(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
-	if err := s.deleteAgent(req.Context(), id); err != nil {
+	if err := s.deleteOperator(req.Context(), id); err != nil {
 		s.writeAPIError(w, err, id)
 		return
 	}
@@ -550,22 +550,22 @@ func (s *Server) handleDeleteAgent(w http.ResponseWriter, req *http.Request) {
 	s.syncYAMLSnapshot(req.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
-func (s *Server) handleGetAgent(w http.ResponseWriter, req *http.Request) {
+func (s *Server) handleGetOperator(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
-	a, err := s.store.GetAgent(req.Context(), id)
+	a, err := s.store.GetOperator(req.Context(), id)
 	if err != nil {
 		s.writeAPIError(w, err, id)
 		return
 	}
 	if a.Deleted() {
-		s.writeAPIError(w, ErrAgentNotFound, id)
+		s.writeAPIError(w, ErrOperatorNotFound, id)
 		return
 	}
-	writeJSON(w, http.StatusOK, agentResponse(a))
+	writeJSON(w, http.StatusOK, operatorResponse(a))
 }
 
 // validateDelegateTargets checks a whitelist of delegate targets: each must exist,
-// not be soft-deleted, and not be the agent itself (a self-invocation would recurse).
+// not be soft-deleted, and not be the operator itself (a self-invocation would recurse).
 func (s *Server) validateDelegateTargets(ctx context.Context, id string, targets []string) error {
 	for _, target := range targets {
 		if target == "" {
@@ -574,7 +574,7 @@ func (s *Server) validateDelegateTargets(ctx context.Context, id string, targets
 		if target == id {
 			return fmt.Errorf("operator %q cannot delegate to itself", id)
 		}
-		a, err := s.store.GetAgent(ctx, target)
+		a, err := s.store.GetOperator(ctx, target)
 		if err != nil {
 			return fmt.Errorf("delegate target %q not found", target)
 		}
@@ -585,24 +585,24 @@ func (s *Server) validateDelegateTargets(ctx context.Context, id string, targets
 	return nil
 }
 
-// handleDelegateAgent enqueues a delegated run of the target agent (id from the
-// URL) and records the run's trigger as "delegate" — the caller agent invokes this
-// route to hand a piece of work to another agent. It is the server-side whitelist
+// handleDelegateOperator enqueues a delegated run of the target operator (id from the
+// URL) and records the run's trigger as "delegate" — the caller operator invokes this
+// route to hand a piece of work to another operator. It is the server-side whitelist
 // enforcement point (the extension caller is not trusted).
-func (s *Server) handleDelegateAgent(w http.ResponseWriter, req *http.Request) {
+func (s *Server) handleDelegateOperator(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	var in invokeIn
 	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err, id)
 		return
 	}
-	target, err := s.store.GetAgent(req.Context(), id)
+	target, err := s.store.GetOperator(req.Context(), id)
 	if err != nil {
 		s.writeAPIError(w, err, id)
 		return
 	}
 	if target.Deleted() {
-		s.writeAPIError(w, ErrAgentNotFound, id)
+		s.writeAPIError(w, ErrOperatorNotFound, id)
 		return
 	}
 	r, err := s.Invoke(req.Context(), id, in.Input, "delegate")
@@ -618,9 +618,9 @@ type invokeIn struct {
 	Input string `json:"input,omitempty"`
 }
 
-// handleInvokeAgent enqueues an agent invocation (id from the URL) and
+// handleInvokeOperator enqueues an operator invocation (id from the URL) and
 // returns the reserved run id as 202 {"run_id": "..."}.
-func (s *Server) handleInvokeAgent(w http.ResponseWriter, req *http.Request) {
+func (s *Server) handleInvokeOperator(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	var in invokeIn
 	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
@@ -635,11 +635,11 @@ func (s *Server) handleInvokeAgent(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]string{"run_id": r.ID})
 }
 
-// handleWebhook triggers an agent from an external system. The request body
-// is authenticated with an HMAC-SHA256 signature (hex) keyed on the agent's
+// handleWebhook triggers an operator from an external system. The request body
+// is authenticated with an HMAC-SHA256 signature (hex) keyed on the operator's
 // webhook_secret and computed over the raw request bytes, sent in the
 // X-ATC-Signature header. A missing secret or a bad/absent signature is a
-// generic 401 so we never reveal which agents accept webhooks.
+// generic 401 so we never reveal which operators accept webhooks.
 func (s *Server) handleWebhook(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	body, err := io.ReadAll(req.Body)
@@ -647,14 +647,14 @@ func (s *Server) handleWebhook(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("read body: %w", err), id)
 		return
 	}
-	a, err := s.store.GetAgent(req.Context(), id)
+	a, err := s.store.GetOperator(req.Context(), id)
 	if err != nil {
 		s.writeAPIError(w, err, id)
 		return
 	}
 	if a.Deleted() {
-		// Soft-deleted: the agent is invisible; no signature check, no enqueue.
-		s.writeAPIError(w, ErrAgentNotFound, id)
+		// Soft-deleted: the operator is invisible; no signature check, no enqueue.
+		s.writeAPIError(w, ErrOperatorNotFound, id)
 		return
 	}
 	sig := req.Header.Get("X-ATC-Signature")
@@ -684,14 +684,14 @@ func validWebhookSig(secret string, body, sig []byte) bool {
 	return subtle.ConstantTimeCompare([]byte(sig), []byte(expected)) == 1
 }
 
-func (s *Server) handleListAgentRuns(w http.ResponseWriter, req *http.Request) {
+func (s *Server) handleListOperatorRuns(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
-	// A soft-deleted agent is invisible: its runs are too.
-	if a, err := s.store.GetAgent(req.Context(), id); err == nil && a.Deleted() {
-		s.writeAPIError(w, ErrAgentNotFound, id)
+	// A soft-deleted operator is invisible: its runs are too.
+	if a, err := s.store.GetOperator(req.Context(), id); err == nil && a.Deleted() {
+		s.writeAPIError(w, ErrOperatorNotFound, id)
 		return
 	}
-	q := RunQuery{AgentID: id}
+	q := RunQuery{OperatorID: id}
 	query := req.URL.Query()
 	q.Status = query.Get("status")
 	q.Since = query.Get("since")
@@ -712,13 +712,13 @@ func (s *Server) handleListAgentRuns(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, runs)
 }
 
-// handleListRuns returns the newest runs across all agents (spec §4). It
+// handleListRuns returns the newest runs across all operators (spec §4). It
 // accepts the same filters as GET /v2/operators/:id/runs: since, before, limit,
 // status, and operator (which narrows to one operator's runs).
 func (s *Server) handleListRuns(w http.ResponseWriter, req *http.Request) {
 	q := RunQuery{}
 	query := req.URL.Query()
-	q.AgentID = query.Get("operator")
+	q.OperatorID = query.Get("operator")
 	q.Status = query.Get("status")
 	q.Since = query.Get("since")
 	q.Before = query.Get("before")
@@ -738,10 +738,10 @@ func (s *Server) handleListRuns(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, runs)
 }
 
-// hiddenRun reports whether the run's agent is hidden — missing or soft-deleted.
+// hiddenRun reports whether the run's operator is hidden — missing or soft-deleted.
 // Such runs are invisible to the UI and the API, even if the run row survives.
 func (s *Server) hiddenRun(ctx context.Context, r *Run) bool {
-	a, err := s.store.GetAgent(ctx, r.AgentID)
+	a, err := s.store.GetOperator(ctx, r.OperatorID)
 	if err != nil {
 		return true
 	}

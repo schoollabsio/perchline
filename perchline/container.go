@@ -14,7 +14,7 @@ import (
 
 // ContainerConfig describes how one run is executed inside a container. Only
 // Image is required; the resource flags and env are optional. Env is
-// deliberately minimal: Perchline supplies only the agent's provider key (see
+// deliberately minimal: Perchline supplies only the operator's provider key (see
 // runInContainer), never the host environment — this is the least-privilege
 // boundary.
 type ContainerConfig struct {
@@ -45,7 +45,7 @@ func dockerRunArgs(spec RunSpec, cfg ContainerConfig) []string {
 		// Writable scratch under the read-only rootfs: the per-run workspace
 		// (/perchline) and a world-writable /tmp. Both are tmpfs, so they are fresh
 		// per run (ephemeral containers). `exec` is enabled on both (mode=1777,exec) so
-		// agents can build and run code in the workspace and in /tmp; `nosuid` and
+		// operators can build and run code in the workspace and in /tmp; `nosuid` and
 		// `nodev` remain, and the rootfs stays read-only + cap-drop=ALL.
 		"--tmpfs", "/perchline:mode=1777,exec",
 		"--tmpfs", "/tmp:mode=1777,exec",
@@ -253,18 +253,18 @@ func consumeStreamFinal(r io.Reader, onEvent func(*RunEvent), onFinish func(*Run
 }
 
 // runInContainer executes one run inside a container and records the outcome.
-// It applies the agent's max_runtime as a hard timeout (the container is
+// It applies the operator's max_runtime as a hard timeout (the container is
 // reaped when it fires), dispatches events to the store + SSE hub, and writes
 // the terminal run. If the container exits without a terminal record (e.g. it
 // was killed on timeout, or died on its own — both are marked accordingly.
 // A container that dies before emitting a terminal record (e.g. reaped mid-run) is marked error, not timeout.
-func (s *Server) runInContainer(ctx context.Context, r *Run, a *Agent) error {
+func (s *Server) runInContainer(ctx context.Context, r *Run, a *Operator) error {
 	registry, err := s.store.ListProviders(ctx)
 	if err != nil {
 		s.ensureTerminal(r, StatusError, "load providers: "+err.Error())
 		return err
 	}
-	spec := RunSpec{Agent: a, Run: r, Providers: providersForAgent(a, registry)}
+	spec := RunSpec{Operator: a, Run: r, Providers: providersForOperator(a, registry)}
 	cfg := ContainerConfig{
 		Image:      s.opts.Image,
 		Memory:     s.opts.Memory,
@@ -373,11 +373,11 @@ func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
 }
 
 // leastPrivilegeEnv returns the ["KEY=value"] entries the container needs:
-// the API key for the agent's declared provider (resolved from the shared
+// the API key for the operator's declared provider (resolved from the shared
 // secret store — the environment-seeded value or a manual override) plus any
-// env vars the agent declares in Permissions.Env (same source, default-deny).
+// env vars the operator declares in Permissions.Env (same source, default-deny).
 // Nothing else leaks in.
-func leastPrivilegeEnv(ctx context.Context, store Store, a *Agent, registry map[string]CustomProvider) []string {
+func leastPrivilegeEnv(ctx context.Context, store Store, a *Operator, registry map[string]CustomProvider) []string {
 	var env []string
 	if name, ok := providerEnv(a); ok {
 		if v, ok := store.ResolveSecret(ctx, name); ok && v != "" {
@@ -396,9 +396,9 @@ func leastPrivilegeEnv(ctx context.Context, store Store, a *Agent, registry map[
 }
 
 // delegateEnv returns the ["KEY=value"] entries a delegating container needs:
-// the Perchline API base URL (host.docker.internal:<port>) and the agent's target
-// whitelist. Non-delegating agents get nothing.
-func (s *Server) delegateEnv(a *Agent) []string {
+// the Perchline API base URL (host.docker.internal:<port>) and the operator's target
+// whitelist. Non-delegating operators get nothing.
+func (s *Server) delegateEnv(a *Operator) []string {
 	if len(a.DelegateTargets) == 0 {
 		return nil
 	}

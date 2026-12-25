@@ -1,22 +1,22 @@
 import { StatusDot, statusToDot } from './StatusDot'
-import type { AgentView } from '../lib/api'
+import type { OperatorView } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from './library/Avatar'
 import { Card } from './library/Card'
-import { scheduleLabel } from '../lib/agents'
+import { scheduleLabel } from '../lib/operators'
 import { shortId, timeOf } from '../lib/format'
 
-/** Shared agents grid — used by the inspector and the /agents page. Cards navigate to the agent detail page. */
-export function AgentsGrid({
-  agents,
+/** Shared operators grid — used by the inspector and the /agents page. Cards navigate to the operator detail page. */
+export function OperatorsGrid({
+  operators,
   onOpen,
 }: {
-  agents: AgentView[]
-  onOpen?: (agentId: string) => void
+  operators: OperatorView[]
+  onOpen?: (operatorId: string) => void
 }) {
   return (
     <div className="ag-grid">
-      {agents.map((a) => {
+      {operators.map((a) => {
         const [bg, fg] = avatarPalette(a.id)
         const name = a.name ?? a.id
         const running = (a.running ?? 0) > 0

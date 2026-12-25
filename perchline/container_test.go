@@ -71,7 +71,7 @@ func newContainerAPIServer(t *testing.T, st perchline.Store, la perchline.Contai
 	return httptest.NewServer(srv.Handler())
 }
 
-func containerAgent() map[string]any {
+func containerOperator() map[string]any {
 	return map[string]any{
 		"id":          "smoke",
 		"name":        "Smoke",
@@ -89,12 +89,12 @@ func TestContainerDispatchViaAPI(t *testing.T) {
 			`{"kind":"event","event":{"run_id":%q,"type":"text","data":"x"}}
 {"kind":"event","event":{"run_id":%q,"type":"complete","data":"y"}}
 {"kind":"finish","run":{"id":%q,"operator_id":%q,"trigger":"http","input":"hello","status":"ok","output":"done","tokens_in":10,"tokens_out":20}}`,
-			spec.Run.ID, spec.Run.ID, spec.Run.ID, spec.Run.AgentID)
+			spec.Run.ID, spec.Run.ID, spec.Run.ID, spec.Run.OperatorID)
 	}}
 	ts := newContainerAPIServer(t, store.NewMemory(), launcher)
 
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", containerAgent()); status != http.StatusCreated {
-		t.Fatalf("create agent status = %d, want 201", status)
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", containerOperator()); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d, want 201", status)
 	}
 
 	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators/smoke/invoke", map[string]any{"input": "hello"})
@@ -154,8 +154,8 @@ func TestContainerNoFinishMarksError(t *testing.T) {
 	}}
 	ts := newContainerAPIServer(t, store.NewMemory(), launcher)
 
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", containerAgent()); status != http.StatusCreated {
-		t.Fatalf("create agent status = %d, want 201", status)
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", containerOperator()); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d, want 201", status)
 	}
 	_, body := doJSON(t, ts, http.MethodPost, "/v2/operators/smoke/invoke", map[string]any{"input": "hello"})
 	var inv struct {
@@ -192,13 +192,13 @@ done:
 // and clear the stored ID.
 func TestContainerReaperKillsTerminalRun(t *testing.T) {
 	launcher := &fakeLauncher{emit: func(spec perchline.RunSpec) string {
-		return fmt.Sprintf(`{"kind":"finish","run":{"id":%q,"operator_id":%q,"trigger":"http","status":"ok","output":"done"}}`, spec.Run.ID, spec.Run.AgentID)
+		return fmt.Sprintf(`{"kind":"finish","run":{"id":%q,"operator_id":%q,"trigger":"http","status":"ok","output":"done"}}`, spec.Run.ID, spec.Run.OperatorID)
 	}}
 	st := store.NewMemory()
 	ts := newContainerAPIServer(t, st, launcher, 25*time.Millisecond)
 
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", containerAgent()); status != http.StatusCreated {
-		t.Fatalf("create agent status = %d, want 201", status)
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", containerOperator()); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d, want 201", status)
 	}
 	_, body := doJSON(t, ts, http.MethodPost, "/v2/operators/smoke/invoke", map[string]any{"input": "hello"})
 	var inv struct {

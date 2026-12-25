@@ -77,7 +77,7 @@ A run is reserved immediately (so the id is stable), then executed asynchronousl
 ```mermaid
 sequenceDiagram
     participant C as Client (HTTP)
-    participant API as handleInvokeAgent
+    participant API as handleInvokeOperator
     participant S as Server.Invoke
     participant W as Worker
     participant E as executor.drive
@@ -87,13 +87,13 @@ sequenceDiagram
 
     C->>API: POST /v2/operators/:id/invoke {input}
     API->>S: Invoke(id, input, "http")
-    S->>DB: GetAgent + InsertRun(status=pending)
+    S->>DB: GetOperator + InsertRun(status=pending)
     S-->>C: 202 {"run_id": "..."}
     S->>W: enqueue Job
     Note over W: bounded by maxConc, queue caps at 1024
-    W->>E: executeAgentRun(ctx, r, a)   [in-process mode]
+    W->>E: executeOperatorRun(ctx, r, a)   [in-process mode]
     W->>S: runInContainer(ctx, r, a)    [container mode]
-    E->>PI: prepareAgent, spawn pi --mode rpc, SendPrompt
+    E->>PI: prepareOperator, spawn pi --mode rpc, SendPrompt
     loop until pi emits agent_settled (or ctx timeout)
         PI-->>E: message_update / tool_execution_* / auto_retry_end
         E->>H: emit RunEvent (text | tool_call | tool_result | complete)
@@ -197,7 +197,7 @@ Custom providers live in a **shared registry** (`custom_providers` in SQLite, to
 - `<agent-dir>/.pi/agent/models.json` — rendered from the operator's referenced entry (`base_url`/`api`/`auth_header`/`api_key_env`/`models` → camelCase `baseUrl`/`api`/`authHeader`/`apiKey`/`models`), with `apiKey` written as a `$ENV_VAR` reference, never the literal value.
 - `PI_CODING_AGENT_DIR=<agent-dir>/.pi/agent` is set on every spawn (both in-process and container mode) so pi reads **that** `models.json` instead of the shared `~/.pi/agent` one. Session dir stays `<agent-dir>/.pi`.
 - The key named by `api_key_env` flows to the runner as its own environment variable (`leastPrivilegeEnv` in container mode, `CustomProviderEnv` in in-process mode), resolved from the shared secret store (`perchline/secrets.go`, `store/secrets.go`) — never from the config, the API, or a file.
-- `resolveProviderForAgent` decides the provider to pass to pi: an explicit `provider` wins, otherwise the first path segment of the `model` (e.g. `acme/x` → `acme`), otherwise the whole string. `providersForAgent` builds a snapshot containing exactly the referenced entry so the launcher only reads the entry that applies.
+- `resolveProviderForOperator` decides the provider to pass to pi: an explicit `provider` wins, otherwise the first path segment of the `model` (e.g. `acme/x` → `acme`), otherwise the whole string. `providersForOperator` builds a snapshot containing exactly the referenced entry so the launcher only reads the entry that applies.
 - The registry is seeded from the YAML init source when the store is empty, migrated once at store open (operators carrying inline `providers:` blocks are migrated into `custom_providers`, then the column is dropped), and re-synced into the YAML snapshot on every API mutation. Deleting a referenced provider is refused (`409 provider_in_use`).
 - Validation of custom providers (unknown provider, missing `base_url`/`api`/`api_key_env`, bad scheme, unknown `api`, empty/invalid `models`, model not in `models`) is a soft check — `perchline validate` reports problems and `POST/PUT` return 400 rather than storing an unlaunchable operator. Built-in providers are not validated.
 
@@ -215,10 +215,10 @@ scheduler: a bad PUT is rejected with 400 and never armed.
 ```mermaid
 flowchart TB
     RELOAD[(reload / startup)]
-    RELOAD --> REGISTER["register(agent)"]
+    RELOAD --> REGISTER["register(operator)"]
     REGISTER --> CRON["cron schedule → robfig/cron"]
     REGISTER --> TICK["interval schedule → ticker goroutine"]
-    CRON --> FIRE["fire(agentID, input)"]
+    CRON --> FIRE["fire(operatorID, input)"]
     TICK --> FIRE
     FIRE --> CHECK{"operator enabled & known & queue not full?"}
     CHECK -- no --> MISS["record run = missed; no execution"]
@@ -268,7 +268,7 @@ Notes:
 - The Deno extension (`deno_run.ts` or `delegate.ts`) is embedded via `tools` and copied into each
   operator's `.pi/extensions/` at execution time — no runtime filesystem dependency. An operator with
   `delegate_targets` gets `delegate.ts` instead of `deno_run.ts`; it enforces the whitelist
-  and POSTs `/v2/operators/{target}/delegate` (trigger `"delegate"`), so the caller agent never
+  and POSTs `/v2/operators/{target}/delegate` (trigger `"delegate"`), so the caller operator never
   reaches a target outside its whitelist.
 - `frontend/` builds a static React SPA (`npm run build`) into `frontend/dist/`,
   which is committed and embedded via `//go:embed` in `perchline/ui.go`. The Go binary
@@ -427,6 +427,6 @@ Perchline ships a global AI chat drawer (`frontend/src/components/ChatDrawer.tsx
 - page context (`route`, `path`, `entity`) is injected into the system prompt; the panel is not available on `/components` (library route)
 - **compaction**: when the estimated prompt exceeds 80% of the model's context window, the older turns are summarized into `history.summary` and only the verbatim tail (~30% of the window) is kept; the summary is re-emitted as a system message on the next turn (`event: compacted`)
 
-The mutation path (`perchline/mutations.go`) is shared between the HTTP routes and the chat proposal executor — both call the same `createAgent` / `updateAgent` / `deleteAgent` / `createProvider` / `updateProvider` / `deleteProvider` helpers, so a proposal is validated and applied identically to a direct `PUT`/`POST`.
+The mutation path (`perchline/mutations.go`) is shared between the HTTP routes and the chat proposal executor — both call the same `createOperator` / `updateOperator` / `deleteOperator` / `createProvider` / `updateProvider` / `deleteProvider` helpers, so a proposal is validated and applied identically to a direct `PUT`/`POST`.
 
 Known limits: the chat loop only wires OpenAI-compatible providers today (Anthropic/Google are not wired yet); compaction estimates tokens (~4 chars/token) — the actual provider count may vary.

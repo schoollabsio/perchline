@@ -29,10 +29,10 @@ func validationErrAt(err error) error {
 	return &ValidationError{Msg: err.Error()}
 }
 
-// createAgent applies a create-or-update: validates (schedule, provider,
+// createOperator applies a create-or-update: validates (schedule, provider,
 // delegate targets) then writes to the store. Returns created=true when the
-// agent is new.
-func (s *Server) createAgent(ctx context.Context, a *Agent) (created bool, err error) {
+// operator is new.
+func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool, err error) {
 	a.ID = strings.TrimSpace(a.ID)
 	if a.ID == "" {
 		return false, &ValidationError{Msg: "operator id is required"}
@@ -58,38 +58,38 @@ func (s *Server) createAgent(ctx context.Context, a *Agent) (created bool, err e
 	}
 	now := time.Now().UTC()
 
-	existing, err := s.store.GetAgent(ctx, a.ID)
-	if err != nil && !errors.Is(err, ErrAgentNotFound) {
+	existing, err := s.store.GetOperator(ctx, a.ID)
+	if err != nil && !errors.Is(err, ErrOperatorNotFound) {
 		return false, err
 	}
 	if existing != nil && existing.Deleted() {
-		return false, ErrAgentNotFound
+		return false, ErrOperatorNotFound
 	}
 	if existing == nil {
 		a.CreatedAt = now
 		a.UpdatedAt = now
-		if err := s.store.CreateAgent(ctx, a); err != nil {
+		if err := s.store.CreateOperator(ctx, a); err != nil {
 			return false, err
 		}
 		return true, nil
 	}
 	a.CreatedAt = existing.CreatedAt
 	a.UpdatedAt = now
-	if err := s.store.UpdateAgent(ctx, a); err != nil {
+	if err := s.store.UpdateOperator(ctx, a); err != nil {
 		return false, err
 	}
 	return false, nil
 }
 
-// updateAgent applies a hot-patch to an existing agent. rawBody is the exact
+// updateOperator applies a hot-patch to an existing operator. rawBody is the exact
 // request body (needed to distinguish "schedule absent" from "schedule null").
-func (s *Server) updateAgent(ctx context.Context, id string, in agentUpdate, rawBody []byte) (*Agent, error) {
-	existing, err := s.store.GetAgent(ctx, id)
+func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdate, rawBody []byte) (*Operator, error) {
+	existing, err := s.store.GetOperator(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if existing.Deleted() {
-		return nil, ErrAgentNotFound
+		return nil, ErrOperatorNotFound
 	}
 
 	var probe map[string]any
@@ -173,15 +173,15 @@ func (s *Server) updateAgent(ctx context.Context, id string, in agentUpdate, raw
 	a.Source = SourceAPI
 	a.UpdatedAt = time.Now().UTC()
 
-	if err := s.store.UpdateAgent(ctx, &a); err != nil {
+	if err := s.store.UpdateOperator(ctx, &a); err != nil {
 		return nil, err
 	}
 	return &a, nil
 }
 
-// deleteAgent soft-deletes one agent.
-func (s *Server) deleteAgent(ctx context.Context, id string) error {
-	return s.store.DeleteAgent(ctx, id)
+// deleteOperator soft-deletes one operator.
+func (s *Server) deleteOperator(ctx context.Context, id string) error {
+	return s.store.DeleteOperator(ctx, id)
 }
 
 // createProvider validates and creates a shared provider entry.
@@ -226,8 +226,8 @@ func (s *Server) updateProvider(ctx context.Context, name string, in providerUpd
 	return &merged, nil
 }
 
-// ProviderInUseError is returned by deleteProvider when agents still reference
-// the provider. Referencing lists the agent ids.
+// ProviderInUseError is returned by deleteProvider when operators still reference
+// the provider. Referencing lists the operator ids.
 type ProviderInUseError struct {
 	Name        string
 	Referencing []string
@@ -238,21 +238,21 @@ func (e *ProviderInUseError) Error() string {
 }
 
 // deleteProvider removes a provider. Returns a *ProviderInUseError when
-// agents still reference it.
+// operators still reference it.
 func (s *Server) deleteProvider(ctx context.Context, name string) error {
 	if _, err := s.store.GetProvider(ctx, name); err != nil {
 		return err
 	}
-	agents, err := s.store.ListAgents(ctx, ListOpts{})
+	operators, err := s.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
 		return err
 	}
 	var referencing []string
-	for _, a := range agents {
+	for _, a := range operators {
 		if a == nil {
 			continue
 		}
-		if resolveProviderForAgent(a.Provider, a.Model) == name {
+		if resolveProviderForOperator(a.Provider, a.Model) == name {
 			referencing = append(referencing, a.ID)
 		}
 	}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type Secret, type AgentView } from '../lib/api'
+import { api, type Secret, type OperatorView } from '../lib/api'
 import { SecretsList } from '../components/SecretsList'
 import { SecretForm } from '../components/SecretForm'
 import { navigate } from '../lib/router'
@@ -8,15 +8,15 @@ import { navigate } from '../lib/router'
  *  displayed; only presence and last-touch state. */
 export function Secrets() {
   const [secrets, setSecrets] = useState<Secret[] | null>(null)
-  const [agents, setAgents] = useState<AgentView[]>([])
+  const [operators, setOperators] = useState<OperatorView[]>([])
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
 
   const load = useCallback(async () => {
     try {
-      const [s, a] = await Promise.all([api.secrets(), api.agents()])
+      const [s, a] = await Promise.all([api.secrets(), api.operators()])
       setSecrets(s)
-      setAgents(a)
+      setOperators(a)
       setError(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -32,12 +32,12 @@ export function Secrets() {
   const referencedBy = useCallback(
     (name: string): string[] => {
       const out: string[] = []
-      for (const a of agents) {
+      for (const a of operators) {
         if (a.permissions?.env?.includes(name)) out.push(a.id)
       }
       return out
     },
-    [agents],
+    [operators],
   )
 
   const total = secrets?.length ?? 0

@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type AgentView, type Provider } from '../lib/api'
+import { api, type OperatorView, type Provider } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from '../components/library/Avatar'
-import { scheduleLabel } from '../lib/agents'
+import { scheduleLabel } from '../lib/operators'
 import { navigate } from '../lib/router'
 import { statusToDot } from '../components/StatusDot'
 import { StatusDot } from '../components/StatusDot'
-import { AgentForm } from '../components/AgentForm'
+import { OperatorForm } from '../components/OperatorForm'
 import { Switch } from '../components/library/Switch'
 
-function renderPermissions(agent: AgentView) {
-  const p = agent.permissions
+function renderPermissions(operator: OperatorView) {
+  const p = operator.permissions
   if (!p) return <span className="perm-chip mono">permissions — none</span>
   const items: Array<[string, string[] | undefined]> = [
     ['net', p.net],
@@ -27,9 +27,9 @@ function renderPermissions(agent: AgentView) {
   ))
 }
 
-export function AgentDetail({ agentId }: { agentId: string }) {
-  const [agent, setAgent] = useState<AgentView | null>(null)
-  const [agents, setAgents] = useState<AgentView[]>([])
+export function OperatorDetail({ operatorId }: { operatorId: string }) {
+  const [operator, setOperator] = useState<OperatorView | null>(null)
+  const [operators, setOperators] = useState<OperatorView[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -37,13 +37,13 @@ export function AgentDetail({ agentId }: { agentId: string }) {
 
   const load = useCallback(async () => {
     try {
-      setAgent(await api.agent(agentId))
+      setOperator(await api.operator(operatorId))
       setError(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
-      setAgent(null)
+      setOperator(null)
     }
-  }, [agentId])
+  }, [operatorId])
 
   useEffect(() => {
     load()
@@ -52,30 +52,30 @@ export function AgentDetail({ agentId }: { agentId: string }) {
       .then((p) => setProviders(p))
       .catch(() => setProviders([]))
     api
-      .agents()
-      .then((a) => setAgents(a))
-      .catch(() => setAgents([]))
+      .operators()
+      .then((a) => setOperators(a))
+      .catch(() => setOperators([]))
     const t = setInterval(load, 4000)
     return () => clearInterval(t)
   }, [load])
 
   const toggleEnable = async () => {
-    if (!agent) return
+    if (!operator) return
     try {
-      const updated = await api.update(agent.id, { enabled: !agent.enabled })
-      setAgent(updated)
+      const updated = await api.update(operator.id, { enabled: !operator.enabled })
+      setOperator(updated)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
   }
 
-  const deleteAgent = async () => {
-    if (!agent) return
-    const name = agent.name ?? agent.id
+  const deleteOperator = async () => {
+    if (!operator) return
+    const name = operator.name ?? operator.id
     if (!window.confirm(`Delete operator "${name}"? The operator stays in the store but is hidden from the UI — its runs are hidden too.`)) return
     setDeleting(true)
     try {
-      await api.delete(agent.id)
+      await api.delete(operator.id)
       navigate('/agents')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -83,12 +83,12 @@ export function AgentDetail({ agentId }: { agentId: string }) {
     }
   }
 
-  const name = agent?.name ?? agent?.id ?? 'Operator'
-  const [discBg, discFg] = avatarPalette(agent?.id ?? agentId)
-  const running = (agent?.running ?? 0) > 0
-  const dot = running ? 'run' : statusToDot(agent?.last_run?.status ?? null)
+  const name = operator?.name ?? operator?.id ?? 'Operator'
+  const [discBg, discFg] = avatarPalette(operator?.id ?? operatorId)
+  const running = (operator?.running ?? 0) > 0
+  const dot = running ? 'run' : statusToDot(operator?.last_run?.status ?? null)
 
-  const targetById = new Map(agents.map((a) => [a.id, a]))
+  const targetById = new Map(operators.map((a) => [a.id, a]))
 
   return (
     <main className="content">
@@ -102,23 +102,23 @@ export function AgentDetail({ agentId }: { agentId: string }) {
         </div>
       )}
 
-      {!agent && !error && <div className="agents-loading">loading operator…</div>}
+      {!operator && !error && <div className="agents-loading">loading operator…</div>}
 
-      {agent && (
+      {operator && (
         <div className="detail-head agent-detail-card">
           <div className="detail-banner">
             <Avatar letter={avatarLetter(name)} color={discBg} fg={discFg} size="lg" />
             <div className="detail-main">
               <div className="detail-kicker">Operator</div>
               <h1 className="detail-title" style={{ marginBottom: 2 }}>{name}</h1>
-              <div className="agent-id-line">{agent.id}</div>
-              {agent.description && <p className="banner-desc">{agent.description}</p>}
+              <div className="agent-id-line">{operator.id}</div>
+              {operator.description && <p className="banner-desc">{operator.description}</p>}
             </div>
             <div className="detail-actions">
               {!editing && (
                 <div className="switch-row">
                   <span className="switch-label">Enabled</span>
-                  <Switch checked={!!agent.enabled} onChange={toggleEnable} label="Enable operator" hideLabel />
+                  <Switch checked={!!operator.enabled} onChange={toggleEnable} label="Enable operator" hideLabel />
                 </div>
               )}
               <div className="hero-actions">
@@ -131,7 +131,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
                     <button type="button" className="btn-ghost" onClick={() => setEditing(true)}>
                       Edit
                     </button>
-                    <button type="button" className="btn-danger" onClick={deleteAgent} disabled={deleting}>
+                    <button type="button" className="btn-danger" onClick={deleteOperator} disabled={deleting}>
                       {deleting ? 'Deleting…' : 'Delete'}
                     </button>
                   </>
@@ -139,15 +139,15 @@ export function AgentDetail({ agentId }: { agentId: string }) {
               </div>
               <span className="ag-status">
                 <StatusDot kind={dot} />
-                {running ? 'running' : (agent.last_run?.status ?? 'idle')}
+                {running ? 'running' : (operator.last_run?.status ?? 'idle')}
               </span>
             </div>
           </div>
 
           {editing ? (
             <div className="agent-edit-area">
-              <AgentForm
-                agent={agent}
+              <OperatorForm
+                operator={operator}
                 providers={providers}
                 onSaved={() => {
                   setEditing(false)
@@ -161,23 +161,23 @@ export function AgentDetail({ agentId }: { agentId: string }) {
               <aside className="agent-facts-col">
                 <div className="fact">
                   <div className="k">Model</div>
-                  <div className="v mono">{agent.model ?? '—'}</div>
+                  <div className="v mono">{operator.model ?? '—'}</div>
                 </div>
                 <div className="fact">
                   <div className="k">Provider</div>
-                  <div className="v">{agent.provider ?? 'inferred'}</div>
+                  <div className="v">{operator.provider ?? 'inferred'}</div>
                 </div>
                 <div className="fact">
                   <div className="k">Runtime</div>
-                  <div className="v mono">{agent.max_runtime ?? '—'}</div>
+                  <div className="v mono">{operator.max_runtime ?? '—'}</div>
                 </div>
                 <div className="fact">
                   <div className="k">Rounds</div>
-                  <div className="v mono">{agent.max_rounds ?? '—'}</div>
+                  <div className="v mono">{operator.max_rounds ?? '—'}</div>
                 </div>
                 <div className="fact">
                   <div className="k">Schedule</div>
-                  <div className="v mono">{scheduleLabel(agent)}</div>
+                  <div className="v mono">{scheduleLabel(operator)}</div>
                 </div>
                 <div className="fact">
                   <div className="k">Next</div>
@@ -188,15 +188,15 @@ export function AgentDetail({ agentId }: { agentId: string }) {
                 <div className="trace-card-head">
                   <span className="t">Prompt</span>
                 </div>
-                <div className="agent-prompt">{agent.prompt ?? '(no prompt)'}</div>
+                <div className="agent-prompt">{operator.prompt ?? '(no prompt)'}</div>
 
                 <div className="trace-card-head">
                   <span className="t">Delegates</span>
-                  <span className="ct">{(agent.delegate_targets?.length ?? 0) > 0 ? `${agent.delegate_targets!.length} target${agent.delegate_targets!.length === 1 ? '' : 's'}` : 'none'}</span>
+                  <span className="ct">{(operator.delegate_targets?.length ?? 0) > 0 ? `${operator.delegate_targets!.length} target${operator.delegate_targets!.length === 1 ? '' : 's'}` : 'none'}</span>
                 </div>
                 <div className="agent-perms">
-                  {(agent.delegate_targets?.length ?? 0) > 0 ? (
-                    agent.delegate_targets!.map((id) => {
+                  {(operator.delegate_targets?.length ?? 0) > 0 ? (
+                    operator.delegate_targets!.map((id) => {
                       const target = targetById.get(id)
                       const [tpBg, tpFg] = avatarPalette(target?.id ?? id)
                       const label = target?.name ?? id
@@ -215,7 +215,7 @@ export function AgentDetail({ agentId }: { agentId: string }) {
                 <div className="trace-card-head">
                   <span className="t">Permissions</span>
                 </div>
-                <div className="agent-perms">{renderPermissions(agent)}</div>
+                <div className="agent-perms">{renderPermissions(operator)}</div>
               </div>
             </div>
           )}

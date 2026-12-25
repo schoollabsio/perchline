@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, type AgentView, type Provider } from '../lib/api'
+import { api, type OperatorView, type Provider } from '../lib/api'
 
 const BUILTIN_PROVIDERS = ['anthropic', 'openai', 'gemini', 'google', 'openrouter']
 
@@ -41,25 +41,25 @@ function defaultForm(): FormState {
   }
 }
 
-function formFrom(agent: AgentView): FormState {
-  const s = agent.schedule
+function formFrom(operator: OperatorView): FormState {
+  const s = operator.schedule
   const mode: FormState['scheduleMode'] = s?.cron ? 'cron' : s?.interval ? 'interval' : 'none'
   return {
-    id: agent.id,
-    name: agent.name ?? '',
-    description: agent.description ?? '',
-    prompt: agent.prompt ?? '',
-    provider: agent.provider ?? '',
-    model: agent.model ?? '',
-    max_runtime: agent.max_runtime ?? '',
-    max_rounds: String(agent.max_rounds ?? 5),
-    enabled: agent.enabled ?? true,
+    id: operator.id,
+    name: operator.name ?? '',
+    description: operator.description ?? '',
+    prompt: operator.prompt ?? '',
+    provider: operator.provider ?? '',
+    model: operator.model ?? '',
+    max_runtime: operator.max_runtime ?? '',
+    max_rounds: String(operator.max_rounds ?? 5),
+    enabled: operator.enabled ?? true,
     scheduleMode: mode,
     cron: s?.cron ?? '',
     interval: s?.interval ?? '',
     scheduleInput: s?.input ?? '',
-    env: (agent.permissions?.env ?? []).join(', '),
-    delegateTargets: (agent.delegate_targets ?? []).join(', '),
+    env: (operator.permissions?.env ?? []).join(', '),
+    delegateTargets: (operator.delegate_targets ?? []).join(', '),
   }
 }
 
@@ -80,7 +80,7 @@ function parseEnv(raw: string): { names: string[]; error: string | null } {
   return { names, error: null }
 }
 
-/** Parse a comma-separated list of delegate target agent ids: trim, dedupe, drop empties. */
+/** Parse a comma-separated list of delegate target operator ids: trim, dedupe, drop empties. */
 function parseDelegateTargets(raw: string): { targets: string[] } {
   const targets: string[] = []
   const seen = new Set<string>()
@@ -93,22 +93,22 @@ function parseDelegateTargets(raw: string): { targets: string[] } {
   return { targets }
 }
 
-export function AgentForm({
-  agent,
+export function OperatorForm({
+  operator,
   providers,
   onSaved,
   onCancel,
 }: {
-  /** Pass an agent for edit mode; omit for the create card. */
-  agent?: AgentView
+  /** Pass an operator for edit mode; omit for the create card. */
+  operator?: OperatorView
   providers: Provider[]
   onSaved: () => void
   onCancel?: () => void
 }) {
-  const isCreate = !agent
+  const isCreate = !operator
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [form, setForm] = useState<FormState>(() => (agent ? formFrom(agent) : defaultForm()))
+  const [form, setForm] = useState<FormState>(() => (operator ? formFrom(operator) : defaultForm()))
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }))
 
@@ -172,18 +172,18 @@ export function AgentForm({
         // re-arms schedules. Deliberately omitted: webhook_secret (never
         // send it), running/last_run (derived), source/created_at/updated_at
         // (server-owned). The schedule is always sent (null clears it).
-        await api.update(agent!.id, {
-          id: agent!.id,
+        await api.update(operator!.id, {
+          id: operator!.id,
           name,
           description: form.description.trim(),
           prompt: form.prompt,
           provider: form.provider.trim(),
           model,
-          model_opts: agent!.model_opts,
+          model_opts: operator!.model_opts,
           // Env is edited in the form; net/read/write are not shown in the UI,
           // so they are passed through unchanged.
-          permissions: { ...(agent!.permissions ?? {}), env },
-          imports: agent!.imports,
+          permissions: { ...(operator!.permissions ?? {}), env },
+          imports: operator!.imports,
           delegate_targets: parsedTargets,
           schedule,
           max_runtime: maxRuntime,

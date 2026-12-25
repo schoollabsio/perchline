@@ -1,6 +1,6 @@
 // Typed fetch wrapper for Perchline's /v2 JSON API.
 
-export interface AgentView {
+export interface OperatorView {
   id: string
   name: string
   description?: string
@@ -173,8 +173,8 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 
 export const api = {
   health: () => get<Health>('/v2/health'),
-  agents: () => get<AgentView[]>('/v2/operators'),
-  agent: (id: string) => get<AgentView>(`/v2/operators/${encodeURIComponent(id)}`),
+  operators: () => get<OperatorView[]>('/v2/operators'),
+  operator: (id: string) => get<OperatorView>(`/v2/operators/${encodeURIComponent(id)}`),
   // Paginate the runs list: newest first. `before` is an RFC 3339 (or date-only)
   // cutoff — only runs started strictly before it are returned.
   runs: (opts: { limit?: number; before?: string } = {}) => {
@@ -186,21 +186,21 @@ export const api = {
   },
   run: (id: string) => get<Run>(`/v2/runs/${encodeURIComponent(id)}`),
   events: (id: string) => get<RunEvent[]>(`/v2/runs/${encodeURIComponent(id)}/events`),
-  // Invoke an agent from the UI (trigger "http"); returns the reserved run id.
-  invoke: (agentId: string, input: string) =>
-    post<{ run_id: string }>(`/v2/operators/${encodeURIComponent(agentId)}/invoke`, { input }),
+  // Invoke an operator from the UI (trigger "http"); returns the reserved run id.
+  invoke: (operatorId: string, input: string) =>
+    post<{ run_id: string }>(`/v2/operators/${encodeURIComponent(operatorId)}/invoke`, { input }),
   // Stop a pending or running run (POST /v2/runs/{id}/stop). Returns the updated run.
   stop: (id: string) => post<Run>(`/v2/runs/${encodeURIComponent(id)}/stop`, {}),
   // Hot-patch update (PUT /v2/operators/{id}). Presence-based merge: any field present
   // in the body overwrites the stored value; absent fields are preserved.
   // Schedule is special: an object sets it, null or an empty object clears it.
   // The server owns id/source and re-stamps updated_at + re-arms schedules.
-  update: (id: string, body: unknown) => put<AgentView>(`/v2/operators/${encodeURIComponent(id)}`, body),
-  // Create or update an agent by id (POST /v2/operators). The server owns id/source
+  update: (id: string, body: unknown) => put<OperatorView>(`/v2/operators/${encodeURIComponent(id)}`, body),
+  // Create or update an operator by id (POST /v2/operators). The server owns id/source
   // and re-arms schedules. 201 when the id is new; 200 when it already exists.
-  create: (body: unknown) => post<AgentView>('/v2/operators', body),
-  // Soft-delete an agent (DELETE /v2/operators/{id}): the record and its runs
-  // survive in the store, but the agent is hidden from the UI and the API. 204.
+  create: (body: unknown) => post<OperatorView>('/v2/operators', body),
+  // Soft-delete an operator (DELETE /v2/operators/{id}): the record and its runs
+  // survive in the store, but the operator is hidden from the UI and the API. 204.
   delete: (id: string) => del(`/v2/operators/${encodeURIComponent(id)}`),
   // Shared custom-provider registry (/v2/providers). The list endpoint wraps the array.
   providers: () => get<{ providers: Provider[] }>('/v2/providers').then((r) => r.providers),

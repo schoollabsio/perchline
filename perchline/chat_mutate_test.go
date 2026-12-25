@@ -33,7 +33,7 @@ func seedChatProposal(t *testing.T, dataDir string, p perchline.Proposal) {
 	}
 }
 
-func TestApproveProposalAppliesAgentCreate(t *testing.T) {
+func TestApproveProposalAppliesOperatorCreate(t *testing.T) {
 	dataDir := t.TempDir()
 	st := store.NewMemory()
 	srv, err := perchline.New(perchline.Options{DataDir: dataDir, MaxConc: 2, Store: st})
@@ -53,7 +53,7 @@ func TestApproveProposalAppliesAgentCreate(t *testing.T) {
 		ID:          "prop_1",
 		Kind:        "operator_create",
 		Target:      "seeded",
-		Description: "Create agent seeded",
+		Description: "Create operator seeded",
 		Body:        json.RawMessage(body),
 		Status:      "pending",
 	})
@@ -66,9 +66,9 @@ func TestApproveProposalAppliesAgentCreate(t *testing.T) {
 		t.Fatalf("response = %s", resp)
 	}
 
-	// Agent was created.
-	if _, err := st.GetAgent(context.Background(), "seeded"); err != nil {
-		t.Fatalf("agent not created: %v", err)
+	// Operator was created.
+	if _, err := st.GetOperator(context.Background(), "seeded"); err != nil {
+		t.Fatalf("operator not created: %v", err)
 	}
 
 	// Idempotent: approving again does not re-apply.
@@ -100,7 +100,7 @@ func TestApproveProposalRejects(t *testing.T) {
 		ID:          "prop_2",
 		Kind:        "operator_create",
 		Target:      "gone",
-		Description: "Create agent gone",
+		Description: "Create operator gone",
 		Body:        json.RawMessage(body),
 		Status:      "pending",
 	})
@@ -112,8 +112,8 @@ func TestApproveProposalRejects(t *testing.T) {
 	if !strings.Contains(string(resp), `"rejected"`) {
 		t.Fatalf("response = %s", resp)
 	}
-	if _, err := st.GetAgent(context.Background(), "gone"); err == nil {
-		t.Fatal("agent should not be created when rejected")
+	if _, err := st.GetOperator(context.Background(), "gone"); err == nil {
+		t.Fatal("operator should not be created when rejected")
 	}
 }
 

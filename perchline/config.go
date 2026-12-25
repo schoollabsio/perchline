@@ -9,24 +9,24 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Config is the top-level YAML document (the source of truth for agents).
+// Config is the top-level YAML document (the source of truth for operators).
 type Config struct {
 	Strict    bool                      `yaml:"strict,omitempty" json:"strict"`
-	Defaults  AgentDefaults             `yaml:"defaults,omitempty" json:"defaults"`
+	Defaults  OperatorDefaults          `yaml:"defaults,omitempty" json:"defaults"`
 	Libraries map[string]string         `yaml:"libraries,omitempty" json:"libraries"`
 	Providers map[string]CustomProvider `yaml:"providers,omitempty" json:"providers,omitempty"`
-	Agents    []AgentDef                `yaml:"agents" json:"agents"`
+	Operators []OperatorDef             `yaml:"agents" json:"agents"`
 }
 
-// AgentDefaults are applied to any agent that omits a field.
-type AgentDefaults struct {
+// OperatorDefaults are applied to any operator that omits a field.
+type OperatorDefaults struct {
 	Model      string `yaml:"model,omitempty" json:"model,omitempty"`
 	MaxRuntime string `yaml:"max_runtime,omitempty" json:"max_runtime,omitempty"`
 	MaxRounds  int    `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"`
 }
 
-// AgentDef is an agent as written in YAML.
-type AgentDef struct {
+// OperatorDef is an operator as written in YAML.
+type OperatorDef struct {
 	ID              string    `yaml:"id" json:"id"`
 	Name            string    `yaml:"name" json:"name"`
 	Description     string    `yaml:"description,omitempty" json:"description,omitempty"`
@@ -58,7 +58,7 @@ func LoadConfig(path string) (*Config, error) {
 	// section. Reject the old shape explicitly rather than silently dropping
 	// it (a custom provider would otherwise vanish).
 	var probe struct {
-		Agents []struct {
+		Operators []struct {
 			ID        string
 			Providers map[string]CustomProvider `yaml:"providers"`
 		} `yaml:"agents"`
@@ -67,7 +67,7 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 	var legacy []string
-	for _, a := range probe.Agents {
+	for _, a := range probe.Operators {
 		if len(a.Providers) > 0 {
 			legacy = append(legacy, a.ID)
 		}
@@ -78,20 +78,20 @@ func LoadConfig(path string) (*Config, error) {
 	return &c, nil
 }
 
-// Agent returns the agent def with the given id, or ErrAgentNotFound.
-func (c *Config) Agent(id string) (*AgentDef, error) {
-	for i := range c.Agents {
-		if c.Agents[i].ID == id {
-			return &c.Agents[i], nil
+// Operator returns the operator def with the given id, or ErrOperatorNotFound.
+func (c *Config) Operator(id string) (*OperatorDef, error) {
+	for i := range c.Operators {
+		if c.Operators[i].ID == id {
+			return &c.Operators[i], nil
 		}
 	}
-	return nil, ErrAgentNotFound
+	return nil, ErrOperatorNotFound
 }
 
-// Resolve turns a YAML def into a fully-populated runtime Agent, applying
+// Resolve turns a YAML def into a fully-populated runtime Operator, applying
 // defaults and resolving import keys to absolute file:// paths.
-func (d AgentDef) Resolve(defaults AgentDefaults, libraries map[string]string, dataDir string) *Agent {
-	a := &Agent{
+func (d OperatorDef) Resolve(defaults OperatorDefaults, libraries map[string]string, dataDir string) *Operator {
+	a := &Operator{
 		ID:              d.ID,
 		Name:            d.Name,
 		Description:     d.Description,

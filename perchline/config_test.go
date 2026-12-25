@@ -10,15 +10,15 @@ import (
 )
 
 // TestLoadSampleConfig verifies the shipped sample config parses and that the
-// inkling agent resolves with the explicit openrouter provider.
+// inkling operator resolves with the explicit openrouter provider.
 func TestLoadSampleConfig(t *testing.T) {
 	cfg, err := perchline.LoadConfig(filepath.Join("..", "testdata", "sample.yaml"))
 	if err != nil {
 		t.Fatalf("load sample config: %v", err)
 	}
-	a, err := cfg.Agent("inkling")
+	a, err := cfg.Operator("inkling")
 	if err != nil {
-		t.Fatalf("get inkling agent: %v", err)
+		t.Fatalf("get inkling operator: %v", err)
 	}
 	resolved := a.Resolve(cfg.Defaults, cfg.Libraries, t.TempDir())
 	if resolved.Provider != "openrouter" {
@@ -32,10 +32,10 @@ func TestLoadSampleConfig(t *testing.T) {
 	}
 }
 
-// TestLoadSampleConfigRegistryAgent verifies the registry-backed builder agent
+// TestLoadSampleConfigRegistryOperator verifies the registry-backed builder operator
 // resolves against the top-level providers section: the shared entry loads,
-// and the agent references it by name.
-func TestLoadSampleConfigRegistryAgent(t *testing.T) {
+// and the operator references it by name.
+func TestLoadSampleConfigRegistryOperator(t *testing.T) {
 	cfg, err := perchline.LoadConfig(filepath.Join("..", "testdata", "sample.yaml"))
 	if err != nil {
 		t.Fatalf("load sample config: %v", err)
@@ -50,9 +50,9 @@ func TestLoadSampleConfigRegistryAgent(t *testing.T) {
 	if len(p.Models) != 1 || p.Models[0].ID != "inkling-2-mini" {
 		t.Fatalf("models = %+v", p.Models)
 	}
-	a, err := cfg.Agent("builder")
+	a, err := cfg.Operator("builder")
 	if err != nil {
-		t.Fatalf("get builder agent: %v", err)
+		t.Fatalf("get builder operator: %v", err)
 	}
 	resolved := a.Resolve(cfg.Defaults, cfg.Libraries, t.TempDir())
 	if resolved.Provider != "radiance" {

@@ -26,22 +26,22 @@ func cmdRun(args []string) error {
 		return err
 	}
 	if len(rest) < 1 {
-		return fmt.Errorf("run: agent id required; usage: perchline run <agent-id> [input]")
+		return fmt.Errorf("run: operator id required; usage: perchline run <operator-id> [input]")
 	}
-	agentID := rest[0]
+	operatorID := rest[0]
 	input := ""
 	if len(rest) > 1 {
 		input = rest[1]
 	}
 
 	if cf.config == nil || *cf.config == "" {
-		return fmt.Errorf("run: --config is required to resolve agent %q", agentID)
+		return fmt.Errorf("run: --config is required to resolve operator %q", operatorID)
 	}
 	cfg, err := perchline.LoadConfig(*cf.config)
 	if err != nil {
 		return err
 	}
-	def, err := cfg.Agent(agentID)
+	def, err := cfg.Operator(operatorID)
 	if err != nil {
 		return err
 	}
@@ -49,7 +49,7 @@ func cmdRun(args []string) error {
 
 	// Ephemeral in-memory store: `perchline run` needs no DB.
 	st := store.NewMemory()
-	if err := st.CreateAgent(context.Background(), a); err != nil {
+	if err := st.CreateOperator(context.Background(), a); err != nil {
 		return err
 	}
 	srv, err := perchline.New(perchline.Options{Store: st, PiBinary: *cf.piBin, DenoBinary: *cf.denoBin})
@@ -62,12 +62,12 @@ func cmdRun(args []string) error {
 	defer srv.Stop()
 
 	// Seed the transient memory store from the environment so the single
-	// agent's launch resolves secrets the same way the server does.
+	// operator's launch resolves secrets the same way the server does.
 	if _, err := srv.SeedSecrets(context.Background()); err != nil {
 		return err
 	}
 
-	run, err := srv.Invoke(context.Background(), agentID, input, "cli")
+	run, err := srv.Invoke(context.Background(), operatorID, input, "cli")
 	if err != nil {
 		return err
 	}

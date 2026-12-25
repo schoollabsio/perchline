@@ -84,9 +84,9 @@ func TestAPIV1RoutesAreNotAliased(t *testing.T) {
 	}
 }
 
-func TestAPIAgentCRUD(t *testing.T) {
+func TestAPIOperatorCRUD(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	agent := map[string]any{
+	operator := map[string]any{
 		"id":          "digest",
 		"name":        "Digest",
 		"prompt":      "Summarize",
@@ -98,16 +98,16 @@ func TestAPIAgentCRUD(t *testing.T) {
 	}
 
 	// Create.
-	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agent)
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator)
 	if status != http.StatusCreated {
 		t.Fatalf("create status = %d, want 201 (%s)", status, body)
 	}
-	var created perchline.Agent
+	var created perchline.Operator
 	if err := json.Unmarshal(body, &created); err != nil {
 		t.Fatal(err)
 	}
 	if created.ID != "digest" || created.Source != perchline.SourceAPI {
-		t.Fatalf("created agent = %+v", created)
+		t.Fatalf("created operator = %+v", created)
 	}
 
 	// Get.
@@ -121,7 +121,7 @@ func TestAPIAgentCRUD(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d, want 200 (%s)", status, body)
 	}
-	var list []*perchline.Agent
+	var list []*perchline.Operator
 	if err := json.Unmarshal(body, &list); err != nil {
 		t.Fatal(err)
 	}
@@ -130,8 +130,8 @@ func TestAPIAgentCRUD(t *testing.T) {
 	}
 
 	// Update (same id -> 200).
-	agent["name"] = "Digest v2"
-	status, body = doJSON(t, ts, http.MethodPost, "/v2/operators", agent)
+	operator["name"] = "Digest v2"
+	status, body = doJSON(t, ts, http.MethodPost, "/v2/operators", operator)
 	if status != http.StatusOK {
 		t.Fatalf("update status = %d, want 200 (%s)", status, body)
 	}
@@ -146,7 +146,7 @@ func TestAPIAgentCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	if created.Enabled {
-		t.Fatalf("agent still enabled after disable")
+		t.Fatalf("operator still enabled after disable")
 	}
 	if created.Name != "Digest v2" || created.Prompt != "Summarize" || created.Model != "anthropic/claude-sonnet-4-6" {
 		t.Fatalf("fields not preserved across a partial PUT: name=%q prompt=%q model=%q", created.Name, created.Prompt, created.Model)
@@ -160,7 +160,7 @@ func TestAPIAgentCRUD(t *testing.T) {
 	}
 }
 
-func TestAPIAgentNotFound(t *testing.T) {
+func TestAPIOperatorNotFound(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
 	status, body := doJSON(t, ts, http.MethodGet, "/v2/operators/missing", nil)
 	if status != http.StatusNotFound {
@@ -175,13 +175,13 @@ func TestAPIAgentNotFound(t *testing.T) {
 	}
 }
 
-// TestAPIAgentSecretRedacted ensures the webhook secret never appears in agent
+// TestAPIOperatorSecretRedacted ensures the webhook secret never appears in operator
 // responses (create/get/list) — it is server-only state and must not leave the
-// server with a UI reading the agent list.
-func TestAPIAgentSecretRedacted(t *testing.T) {
+// server with a UI reading the operator list.
+func TestAPIOperatorSecretRedacted(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
 	const secret = "super-secret-key"
-	agent := map[string]any{
+	operator := map[string]any{
 		"id":             "digest",
 		"name":           "Digest",
 		"prompt":         "Summarize",
@@ -192,7 +192,7 @@ func TestAPIAgentSecretRedacted(t *testing.T) {
 		"webhook_secret": secret,
 		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agent)
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator)
 	if status != http.StatusCreated {
 		t.Fatalf("create status = %d, want 201 (%s)", status, body)
 	}
@@ -244,18 +244,18 @@ func TestAPIListRuns(t *testing.T) {
 	st := store.NewMemory()
 	ts := newAPIServer(t, st, "")
 
-	// Create the referenced agents first: runs of a missing agent are invisible.
+	// Create the referenced operators first: runs of a missing operator are invisible.
 	ctx := context.Background()
-	for _, id := range []string{"agent-a", "agent-b"} {
-		if err := st.CreateAgent(ctx, &perchline.Agent{ID: id, Name: id, Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}); err != nil {
+	for _, id := range []string{"operator-a", "operator-b"} {
+		if err := st.CreateOperator(ctx, &perchline.Operator{ID: id, Name: id, Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	now := time.Now().UTC()
-	old := &perchline.Run{ID: "run-old", AgentID: "agent-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now, DurationMs: 100}
-	mid := &perchline.Run{ID: "run-mid", AgentID: "agent-b", Trigger: "schedule", Status: perchline.StatusError, StartedAt: &now, DurationMs: 200}
-	newer := &perchline.Run{ID: "run-new", AgentID: "agent-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now, DurationMs: 300}
+	old := &perchline.Run{ID: "run-old", OperatorID: "operator-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now, DurationMs: 100}
+	mid := &perchline.Run{ID: "run-mid", OperatorID: "operator-b", Trigger: "schedule", Status: perchline.StatusError, StartedAt: &now, DurationMs: 200}
+	newer := &perchline.Run{ID: "run-new", OperatorID: "operator-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now, DurationMs: 300}
 	for _, r := range []*perchline.Run{old, mid, newer} {
 		if err := st.InsertRun(ctx, r); err != nil {
 			t.Fatal(err)
@@ -267,7 +267,7 @@ func TestAPIListRuns(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d (%s)", status, body)
 	}
-	if !strings.Contains(string(body), `"operator_id":"agent-a"`) || strings.Contains(string(body), `"agent_id":`) {
+	if !strings.Contains(string(body), `"operator_id":"operator-a"`) || strings.Contains(string(body), `"agent_id":`) {
 		t.Fatalf("run JSON = %s, want operator_id without agent_id", body)
 	}
 	var runs []*perchline.Run
@@ -294,17 +294,17 @@ func TestAPIListRuns(t *testing.T) {
 		t.Fatalf("limit runs = %+v, want [new mid]", runs2)
 	}
 
-	// agent filter
-	status, body = doJSON(t, ts, http.MethodGet, "/v2/runs?operator=agent-a", nil)
+	// operator filter
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/runs?operator=operator-a", nil)
 	if status != http.StatusOK {
-		t.Fatalf("agent filter status = %d (%s)", status, body)
+		t.Fatalf("operator filter status = %d (%s)", status, body)
 	}
 	var runs3 []*perchline.Run
 	if err := json.Unmarshal(body, &runs3); err != nil {
 		t.Fatal(err)
 	}
-	if len(runs3) != 2 || runs3[0].AgentID != "agent-a" || runs3[1].AgentID != "agent-a" {
-		t.Fatalf("agent filter runs = %+v", runs3)
+	if len(runs3) != 2 || runs3[0].OperatorID != "operator-a" || runs3[1].OperatorID != "operator-a" {
+		t.Fatalf("operator filter runs = %+v", runs3)
 	}
 
 	// status filter
@@ -328,7 +328,7 @@ func TestAPIListRunsBefore(t *testing.T) {
 	ts := newAPIServer(t, st, "")
 	ctx := context.Background()
 
-	if err := st.CreateAgent(ctx, &perchline.Agent{ID: "agent-a", Name: "A", Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}); err != nil {
+	if err := st.CreateOperator(ctx, &perchline.Operator{ID: "operator-a", Name: "A", Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -337,9 +337,9 @@ func TestAPIListRunsBefore(t *testing.T) {
 	mid := now.Add(-time.Hour / 2)
 	newer := now.Add(-time.Minute)
 	for _, r := range []*perchline.Run{
-		{ID: "run-old", AgentID: "agent-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &old},
-		{ID: "run-mid", AgentID: "agent-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &mid},
-		{ID: "run-new", AgentID: "agent-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &newer},
+		{ID: "run-old", OperatorID: "operator-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &old},
+		{ID: "run-mid", OperatorID: "operator-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &mid},
+		{ID: "run-new", OperatorID: "operator-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &newer},
 	} {
 		if err := st.InsertRun(ctx, r); err != nil {
 			t.Fatal(err)
@@ -399,8 +399,8 @@ func TestAPIInvokeEndToEnd(t *testing.T) {
 
 	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
 
-	// Create an agent via the API.
-	agent := map[string]any{
+	// Create an operator via the API.
+	operator := map[string]any{
 		"id":          "email-digest",
 		"name":        "Email Digest",
 		"prompt":      "Summarize the inbox",
@@ -410,9 +410,9 @@ func TestAPIInvokeEndToEnd(t *testing.T) {
 		"enabled":     true,
 		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agent)
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator)
 	if status != http.StatusCreated {
-		t.Fatalf("create agent status = %d, want 201 (%s)", status, body)
+		t.Fatalf("create operator status = %d, want 201 (%s)", status, body)
 	}
 
 	var run perchline.Run
@@ -474,16 +474,16 @@ done:
 	}
 }
 
-// TestAgentViews tracks per-agent live status via GET /v2/operators: the running
+// TestOperatorViews tracks per-operator live status via GET /v2/operators: the running
 // count and last_run reference as a run progresses from none -> running -> ok.
-func TestAgentViews(t *testing.T) {
+func TestOperatorViews(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
 		t.Skip("scenario missing: " + err.Error())
 	}
 	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
 	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
 
-	agent := map[string]any{
+	operator := map[string]any{
 		"id":          "view-test",
 		"name":        "View Test",
 		"prompt":      "Summarize",
@@ -493,8 +493,8 @@ func TestAgentViews(t *testing.T) {
 		"enabled":     true,
 		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", agent); status != http.StatusCreated {
-		t.Fatalf("create agent status = %d", status)
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d", status)
 	}
 
 	// Before any run: running=0, last_run absent.
@@ -568,11 +568,11 @@ done:
 }
 
 // TestAPIProviderValidation covers the registry CRUD contract and the
-// registry-backed agent validation.
+// registry-backed operator validation.
 func TestAPIProviderValidation(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
 
-	// Create the registry entry the builder agent will reference.
+	// Create the registry entry the builder operator will reference.
 	providerIn := map[string]any{
 		"name":        "radiance",
 		"base_url":    "http://titan/radiance/v1",
@@ -622,7 +622,7 @@ func TestAPIProviderValidation(t *testing.T) {
 		t.Fatalf("create built-in-name status = %d, want 400", status)
 	}
 
-	// Create the builder agent referencing the registry.
+	// Create the builder operator referencing the registry.
 	builder := map[string]any{
 		"id":          "builder",
 		"name":        "Builder",
@@ -641,26 +641,26 @@ func TestAPIProviderValidation(t *testing.T) {
 		t.Fatalf("response leaked a secret: %s", body)
 	}
 
-	// An agent pointing at an unknown registry entry is rejected.
+	// An operator pointing at an unknown registry entry is rejected.
 	unknown := map[string]any{}
 	for k, v := range builder {
 		unknown[k] = v
 	}
-	unknown["id"] = "unknown-agent"
+	unknown["id"] = "unknown-operator"
 	unknown["provider"] = "nonexistent"
 	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", unknown); status != http.StatusBadRequest {
 		t.Fatalf("create unknown-provider status = %d, want 400", status)
 	}
 
 	// Built-in provider, no registry entry -> 201 (built-ins are not validated).
-	builtinAgent := map[string]any{}
+	builtinOperator := map[string]any{}
 	for k, v := range builder {
-		builtinAgent[k] = v
+		builtinOperator[k] = v
 	}
-	builtinAgent["id"] = "builtin-agent"
-	builtinAgent["provider"] = "openrouter"
-	builtinAgent["model"] = "thinkingmachines/inkling-2-small:low"
-	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", builtinAgent); status != http.StatusCreated {
+	builtinOperator["id"] = "builtin-operator"
+	builtinOperator["provider"] = "openrouter"
+	builtinOperator["model"] = "thinkingmachines/inkling-2-small:low"
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", builtinOperator); status != http.StatusCreated {
 		t.Fatalf("create built-in status = %d (%s)", status, body)
 	}
 
@@ -685,7 +685,7 @@ func TestAPIProviderValidation(t *testing.T) {
 		}
 	}
 
-	// Deletion is blocked while an agent references the provider.
+	// Deletion is blocked while an operator references the provider.
 	if status, body := doJSON(t, ts, http.MethodDelete, "/v2/providers/radiance", nil); status != http.StatusConflict {
 		t.Fatalf("delete in-use provider status = %d, want 409 (%s)", status, body)
 	}
@@ -696,15 +696,15 @@ func TestAPIProviderValidation(t *testing.T) {
 	}
 
 	// Remove the builder's reference; then the provider can be deleted.
-	if status, _ := doJSON(t, ts, http.MethodDelete, "/v2/operators/builtin-agent", nil); status != http.StatusNoContent {
-		t.Fatalf("delete built-in agent status = %d", status)
+	if status, _ := doJSON(t, ts, http.MethodDelete, "/v2/operators/builtin-operator", nil); status != http.StatusNoContent {
+		t.Fatalf("delete built-in operator status = %d", status)
 	}
 	// builder is the only reference; re-point it to a non-referenced built-in.
 	if status, _ := doJSON(t, ts, http.MethodPut, "/v2/operators/builder", map[string]any{"provider": "anthropic", "model": "openai/gpt-5"}); status != http.StatusOK {
 		t.Fatalf("re-point builder status = %d", status)
 	}
-	// Re-point back via hot-patch can't be undone cleanly (agents hold one provider
-	// at a time) — use a fresh agent instead and delete it to unblock.
+	// Re-point back via hot-patch can't be undone cleanly (operators hold one provider
+	// at a time) — use a fresh operator instead and delete it to unblock.
 	if status, _ := doJSON(t, ts, http.MethodDelete, "/v2/operators/builder", nil); status != http.StatusNoContent {
 		t.Fatalf("delete builder status = %d", status)
 	}
@@ -776,15 +776,15 @@ func TestAPIProviderYAMLSync(t *testing.T) {
 	}
 }
 
-// TestAPIAgentSoftDelete exercises the soft-delete contract: DELETE marks the
-// agent (record and runs survive) but makes the agent and its runs invisible —
+// TestAPIOperatorSoftDelete exercises the soft-delete contract: DELETE marks the
+// operator (record and runs survive) but makes the operator and its runs invisible —
 // list, get, runs, events, invoke, create, and the scheduler all hide it.
-func TestAPIAgentSoftDelete(t *testing.T) {
+func TestAPIOperatorSoftDelete(t *testing.T) {
 	st := store.NewMemory()
 	ts := newAPIServer(t, st, "")
 	ctx := context.Background()
 
-	agent := map[string]any{
+	operator := map[string]any{
 		"id":          "del",
 		"name":        "Del",
 		"prompt":      "Summarize",
@@ -794,22 +794,22 @@ func TestAPIAgentSoftDelete(t *testing.T) {
 		"enabled":     true,
 		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
-	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", agent); status != http.StatusCreated {
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
 		t.Fatalf("create status = %d (%s)", status, body)
 	}
 
-	// Seed a run for the agent via the store.
+	// Seed a run for the operator via the store.
 	now := time.Now().UTC()
-	if err := st.InsertRun(ctx, &perchline.Run{ID: "run-del", AgentID: "del", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now}); err != nil {
+	if err := st.InsertRun(ctx, &perchline.Run{ID: "run-del", OperatorID: "del", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now}); err != nil {
 		t.Fatal(err)
 	}
 
-	// DELETE is a soft delete: 204, the record survives, the agent goes invisible.
+	// DELETE is a soft delete: 204, the record survives, the operator goes invisible.
 	if status, body := doJSON(t, ts, http.MethodDelete, "/v2/operators/del", nil); status != http.StatusNoContent {
 		t.Fatalf("delete status = %d (%s)", status, body)
 	}
 
-	// The agent is hidden from the listing.
+	// The operator is hidden from the listing.
 	if status, body := doJSON(t, ts, http.MethodGet, "/v2/operators", nil); status != http.StatusOK {
 		t.Fatalf("list status = %d (%s)", status, body)
 	} else {
@@ -818,7 +818,7 @@ func TestAPIAgentSoftDelete(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(views) != 0 {
-			t.Fatalf("list agents = %+v, want none", views)
+			t.Fatalf("list operators = %+v, want none", views)
 		}
 	}
 
@@ -829,7 +829,7 @@ func TestAPIAgentSoftDelete(t *testing.T) {
 		}
 	}
 
-	// Runs of the deleted agent are excluded from /v2/runs...
+	// Runs of the deleted operator are excluded from /v2/runs...
 	if status, body := doJSON(t, ts, http.MethodGet, "/v2/runs", nil); status != http.StatusOK {
 		t.Fatalf("runs status = %d (%s)", status, body)
 	} else {
@@ -853,8 +853,8 @@ func TestAPIAgentSoftDelete(t *testing.T) {
 		t.Fatalf("invoke status = %d, want 404", status)
 	}
 
-	// Create with the same id does not resurrect the agent: 404.
-	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", agent); status != http.StatusNotFound {
+	// Create with the same id does not resurrect the operator: 404.
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusNotFound {
 		t.Fatalf("create same id status = %d, want 404", status)
 	}
 
@@ -864,23 +864,23 @@ func TestAPIAgentSoftDelete(t *testing.T) {
 	}
 
 	// The record still exists in the store, marked deleted.
-	rec, err := st.GetAgent(ctx, "del")
+	rec, err := st.GetOperator(ctx, "del")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !rec.Deleted() {
-		t.Fatalf("agent should still be marked deleted after all the above")
+		t.Fatalf("operator should still be marked deleted after all the above")
 	}
 }
 
 // TestInitFromConfigIsInitOnly verifies the YAML file is the init source,
 // never re-applied after boot: seeding happens once on an empty store and is
-// skipped once the store holds agents.
+// skipped once the store holds operators.
 func TestInitFromConfigIsInitOnly(t *testing.T) {
 	dir := t.TempDir()
 	yamlPath := filepath.Join(dir, "perchline.yaml")
 	yaml := `agents:
-  - id: hidden-agent
+  - id: hidden-operator
     name: Hidden
     prompt: p
     model: anthropic/claude-sonnet-4-6
@@ -910,7 +910,7 @@ func TestInitFromConfigIsInitOnly(t *testing.T) {
 		t.Fatalf("seeded = %d, want 1", res.Seeded)
 	}
 
-	// Store now holds agents: a second boot skips the file entirely.
+	// Store now holds operators: a second boot skips the file entirely.
 	res, err = srv.InitFromConfig(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -920,8 +920,8 @@ func TestInitFromConfigIsInitOnly(t *testing.T) {
 	}
 
 	// Reload writes the snapshot from the store — never the other way around —
-	// and must not resurrect a soft-deleted agent.
-	if err := st.DeleteAgent(ctx, "hidden-agent"); err != nil {
+	// and must not resurrect a soft-deleted operator.
+	if err := st.DeleteOperator(ctx, "hidden-operator"); err != nil {
 		t.Fatal(err)
 	}
 	lr, err := srv.Reload(ctx)
@@ -929,28 +929,28 @@ func TestInitFromConfigIsInitOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if lr.Loaded != 0 {
-		t.Fatalf("loaded = %d, want 0 (soft-deleted agent excluded)", lr.Loaded)
+		t.Fatalf("loaded = %d, want 0 (soft-deleted operator excluded)", lr.Loaded)
 	}
-	list, err := st.ListAgents(ctx, perchline.ListOpts{})
+	list, err := st.ListOperators(ctx, perchline.ListOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(list) != 0 {
 		t.Fatalf("list = %+v, want none", list)
 	}
-	// The agent stays deleted in the store (the snapshot never resurrects it).
-	rec, err := st.GetAgent(ctx, "hidden-agent")
+	// The operator stays deleted in the store (the snapshot never resurrects it).
+	rec, err := st.GetOperator(ctx, "hidden-operator")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !rec.Deleted() {
-		t.Fatalf("agent should remain marked deleted after reload")
+		t.Fatalf("operator should remain marked deleted after reload")
 	}
 }
 
-// TestFireForTestSoftDeletedAgentSkipsRun verifies the scheduler records no run
-// for a soft-deleted agent (missed-run policy: no backfill).
-func TestFireForTestSoftDeletedAgentSkipsRun(t *testing.T) {
+// TestFireForTestSoftDeletedOperatorSkipsRun verifies the scheduler records no run
+// for a soft-deleted operator (missed-run policy: no backfill).
+func TestFireForTestSoftDeletedOperatorSkipsRun(t *testing.T) {
 	st := store.NewMemory()
 	srv, err := perchline.New(perchline.Options{DataDir: t.TempDir(), MaxConc: 1, Store: st})
 	if err != nil {
@@ -959,18 +959,18 @@ func TestFireForTestSoftDeletedAgentSkipsRun(t *testing.T) {
 	ctx := context.Background()
 	t.Cleanup(func() { _ = srv.Stop() })
 
-	if err := st.CreateAgent(ctx, &perchline.Agent{ID: "gone", Name: "Gone", Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}); err != nil {
+	if err := st.CreateOperator(ctx, &perchline.Operator{ID: "gone", Name: "Gone", Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DeleteAgent(ctx, "gone"); err != nil {
+	if err := st.DeleteOperator(ctx, "gone"); err != nil {
 		t.Fatal(err)
 	}
 
 	srv.FireForTest("gone", "")
 
 	// The record is hidden from the runs listing (no run is ever enqueued for a
-	// soft-deleted agent).
-	runs, err := st.ListRuns(ctx, perchline.RunQuery{AgentID: "gone"})
+	// soft-deleted operator).
+	runs, err := st.ListRuns(ctx, perchline.RunQuery{OperatorID: "gone"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -987,8 +987,8 @@ func TestAPIStopRun(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	// Seed an agent so the runs aren't treated as hidden (unknown agent).
-	if err := st.CreateAgent(ctx, &perchline.Agent{ID: "a", Name: "A", Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}); err != nil {
+	// Seed an operator so the runs aren't treated as hidden (unknown operator).
+	if err := st.CreateOperator(ctx, &perchline.Operator{ID: "a", Name: "A", Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1010,7 +1010,7 @@ func TestAPIStopRun(t *testing.T) {
 	}
 
 	// Terminal run -> 409.
-	if err := st.InsertRun(ctx, &perchline.Run{ID: "run-done", AgentID: "a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now, DurationMs: 5}); err != nil {
+	if err := st.InsertRun(ctx, &perchline.Run{ID: "run-done", OperatorID: "a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now, DurationMs: 5}); err != nil {
 		t.Fatal(err)
 	}
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/runs/run-done/stop", nil); status != http.StatusConflict {
@@ -1030,7 +1030,7 @@ func TestAPIStopRun(t *testing.T) {
 	}
 
 	// Pending run (queued, not yet picked up) -> 200, marked cancelled.
-	if err := st.InsertRun(ctx, &perchline.Run{ID: "run-pending", AgentID: "a", Trigger: "http", Status: perchline.StatusPending, StartedAt: &now}); err != nil {
+	if err := st.InsertRun(ctx, &perchline.Run{ID: "run-pending", OperatorID: "a", Trigger: "http", Status: perchline.StatusPending, StartedAt: &now}); err != nil {
 		t.Fatal(err)
 	}
 	status, body := doJSON(t, ts, http.MethodPost, "/v2/runs/run-pending/stop", nil)
@@ -1137,8 +1137,8 @@ func TestAPIDelegateTargetValidation(t *testing.T) {
 	ts := newAPIServer(t, st, "")
 	ctx := context.Background()
 
-	// Seed a target agent for the valid-create case.
-	if err := st.CreateAgent(ctx, &perchline.Agent{ID: "real-target", Name: "RT", Prompt: "p", Model: "anthropic/claude-sonnet-4-6", Enabled: true, Source: perchline.SourceAPI}); err != nil {
+	// Seed a target operator for the valid-create case.
+	if err := st.CreateOperator(ctx, &perchline.Operator{ID: "real-target", Name: "RT", Prompt: "p", Model: "anthropic/claude-sonnet-4-6", Enabled: true, Source: perchline.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 

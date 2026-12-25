@@ -12,7 +12,7 @@ func (s *Server) startWorkers() {
 }
 
 // work is one worker: pulls jobs and executes them with a per-job context.
-// The per-job context carries the agent's max_runtime timeout; the worker
+// The per-job context carries the operator's max_runtime timeout; the worker
 // pool itself is bounded by maxConc, giving natural backpressure.
 func (s *Server) work() {
 	defer s.wg.Done()
@@ -40,7 +40,7 @@ func (s *Server) processJob(job Job) {
 	if isTerminalStatus(r.Status) {
 		return
 	}
-	a, err := s.store.GetAgent(ctx, job.AgentID)
+	a, err := s.store.GetOperator(ctx, job.OperatorID)
 	if err != nil {
 		s.exec.finish(r, StatusError, "", err.Error(), "", 0, 0, 0)
 		return
@@ -52,6 +52,6 @@ func (s *Server) processJob(job Job) {
 	if s.launcher != nil {
 		_ = s.runInContainer(ctx, r, a)
 	} else {
-		s.exec.executeAgentRun(ctx, r, a)
+		s.exec.executeOperatorRun(ctx, r, a)
 	}
 }

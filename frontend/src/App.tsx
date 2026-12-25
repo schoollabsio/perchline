@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { Topbar } from './components/Topbar'
 import { ChatDrawer } from './components/ChatDrawer'
 import { SendMessageDialog } from './components/SendMessageDialog'
-import { Agents } from './pages/Agents'
-import { AgentDetail } from './pages/AgentDetail'
+import { Operators } from './pages/Operators'
+import { OperatorDetail } from './pages/OperatorDetail'
 import { Providers } from './pages/Providers'
 import { ProviderDetail } from './pages/ProviderDetail'
 import { Secrets } from './pages/Secrets'
@@ -15,10 +15,10 @@ import { usePathname, navigate } from './lib/router'
 
 /**
  * MVP route map (no react-router):
- *   /             — inspector (timeline + agents grid)
+ *   /             — inspector (timeline + operators grid)
  *   /runs/{id}    — run detail (banner + facts + full session trace)
- *   /agents       — agent grid (click an agent for its detail page)
- *   /agents/{id}  — agent detail (banner + facts + prompt/delegates/permissions)
+ *   /agents       — operator grid (click an operator for its detail page)
+ *   /agents/{id}  — operator detail (banner + facts + prompt/delegates/permissions)
  *   /providers  — shared custom-provider registry (grid of providers)
  *   /providers/{name} — provider detail (banner + facts + models/in-use)
  *   /secrets    — secret registry (values never exposed)
@@ -32,14 +32,14 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false)
 
   const runMatch = path.match(/^\/runs\/([^/]+)/)
-  const agentMatch = path.match(/^\/agents\/([^/]+)/)
+  const operatorMatch = path.match(/^\/agents\/([^/]+)/)
   const providerMatch = path.match(/^\/providers\/([^/]+)/)
   const secretMatch = path.match(/^\/secrets\/([^/]+)/)
   const route =
     path === '/components' || path.startsWith('/components/')
       ? 'library'
-      : agentMatch
-        ? 'agentdetail'
+      : operatorMatch
+        ? 'operatordetail'
         : providerMatch
           ? 'providerdetail'
           : secretMatch
@@ -47,7 +47,7 @@ export default function App() {
             : runMatch
             ? 'rundetail'
             : path === '/agents'
-              ? 'agents'
+              ? 'operators'
             : path === '/providers'
               ? 'providers'
             : path === '/secrets'
@@ -72,8 +72,8 @@ export default function App() {
       />
       {route === 'inspector' && <Inspector />}
       {route === 'rundetail' && runMatch && <RunDetail runId={decodeURIComponent(runMatch[1])} />}
-      {route === 'agentdetail' && agentMatch && <AgentDetail agentId={decodeURIComponent(agentMatch[1])} />}
-      {route === 'agents' && <Agents />}
+      {route === 'operatordetail' && operatorMatch && <OperatorDetail operatorId={decodeURIComponent(operatorMatch[1])} />}
+      {route === 'operators' && <Operators />}
       {route === 'providers' && <Providers />}
       {route === 'providerdetail' && providerMatch && <ProviderDetail providerName={decodeURIComponent(providerMatch[1])} />}
       {route === 'secrets' && <Secrets />}

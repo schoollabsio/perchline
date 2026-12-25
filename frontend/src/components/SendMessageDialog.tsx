@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, ApiError, type AgentView } from '../lib/api'
+import { api, ApiError, type OperatorView } from '../lib/api'
 
 interface Props {
   open: boolean
@@ -8,34 +8,34 @@ interface Props {
 }
 
 /**
- * "Send a message" dialog — enqueues an agent run from the UI via the existing
+ * "Send a message" dialog — enqueues an operator run from the UI via the existing
  * invoke endpoint (POST /v2/operators/{id}/invoke). The run is recorded with
  * trigger "http" (see docs/api.md).
  */
 export function SendMessageDialog({ open, onClose, onSent }: Props) {
-  const [agents, setAgents] = useState<AgentView[] | null>(null)
-  const [agentId, setAgentId] = useState('')
+  const [operators, setOperators] = useState<OperatorView[] | null>(null)
+  const [operatorId, setOperatorId] = useState('')
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
-  // Load agents on open (and reset the form each time).
+  // Load operators on open (and reset the form each time).
   useEffect(() => {
     if (!open) return
     let alive = true
     setInput('')
     setError(null)
     setSending(false)
-    setAgentId('')
-    setAgents(null)
+    setOperatorId('')
+    setOperators(null)
     api
-      .agents()
+      .operators()
       .then((list) => {
         if (!alive) return
-        setAgents(list)
+        setOperators(list)
         const first = list.find((a) => a.enabled !== false) ?? list[0]
-        setAgentId(first?.id ?? '')
+        setOperatorId(first?.id ?? '')
       })
       .catch((e) => {
         if (alive) setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e))
@@ -58,17 +58,17 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
   // Autofocus the message box.
   useEffect(() => {
     if (open) inputRef.current?.focus()
-  }, [open, agents])
+  }, [open, operators])
 
   if (!open) return null
 
   const send = async () => {
-    const agent = agents?.find((a) => a.id === agentId)
-    if (!agent || !input.trim() || sending) return
+    const operator = operators?.find((a) => a.id === operatorId)
+    if (!operator || !input.trim() || sending) return
     setSending(true)
     setError(null)
     try {
-      const res = await api.invoke(agentId, input.trim())
+      const res = await api.invoke(operatorId, input.trim())
       onSent(res.run_id)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e))
@@ -76,7 +76,7 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
     }
   }
 
-  const agent = agents?.find((a) => a.id === agentId)
+  const operator = operators?.find((a) => a.id === operatorId)
 
   return (
     <div className="dialog-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -92,16 +92,16 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
         </div>
 
         <label className="dialog-label" htmlFor="dialog-agent">Operator</label>
-        {agents === null ? (
+        {operators === null ? (
           <div className="dialog-loading">loading operators…</div>
         ) : (
           <select
             id="dialog-agent"
             className="dialog-agent"
-            value={agentId}
-            onChange={(e) => setAgentId(e.target.value)}
+            value={operatorId}
+            onChange={(e) => setOperatorId(e.target.value)}
           >
-            {agents.map((a) => (
+            {operators.map((a) => (
               <option key={a.id} value={a.id} disabled={a.enabled === false}>
                 {a.name}
                 {a.enabled === false ? ' — disabled' : ''}
@@ -134,7 +134,7 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
             type="button"
             className="btn-primary"
             onClick={send}
-            disabled={!agentId || !input.trim() || sending}
+            disabled={!operatorId || !input.trim() || sending}
           >
             {sending ? 'Sending…' : 'Send'}
           </button>

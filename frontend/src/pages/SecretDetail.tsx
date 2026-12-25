@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type AgentView, type Secret } from '../lib/api'
+import { api, type OperatorView, type Secret } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
@@ -15,7 +15,7 @@ function formatUpdated(iso: string): string {
 
 export function SecretDetail({ secretName }: { secretName: string }) {
   const [secret, setSecret] = useState<Secret | null>(null)
-  const [agents, setAgents] = useState<AgentView[]>([])
+  const [operators, setOperators] = useState<OperatorView[]>([])
   const [editing, setEditing] = useState(false)
   const [confirmingReset, setConfirmingReset] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -23,9 +23,9 @@ export function SecretDetail({ secretName }: { secretName: string }) {
 
   const load = useCallback(async () => {
     try {
-      const [s, a] = await Promise.all([api.secrets(), api.agents()])
+      const [s, a] = await Promise.all([api.secrets(), api.operators()])
       setSecret(s.find((x) => x.name === secretName) ?? null)
-      setAgents(a)
+      setOperators(a)
       setError(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -45,7 +45,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
     return () => clearTimeout(t)
   }, [confirmingReset])
 
-  const referencedBy = agents.filter((a) => a.permissions?.env?.includes(secretName)).map((a) => a.id)
+  const referencedBy = operators.filter((a) => a.permissions?.env?.includes(secretName)).map((a) => a.id)
 
   const reset = async () => {
     setConfirmingReset(false)

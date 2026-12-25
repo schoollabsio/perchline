@@ -257,23 +257,23 @@ func chatToolDefs() []chatToolDef {
 func (s *Server) executeChatTool(ctx context.Context, name string, args json.RawMessage, history *ChatHistory, emit func(string, any)) (string, any) {
 	switch name {
 	case "list_operators":
-		agents, err := s.store.ListAgents(ctx, ListOpts{})
+		operators, err := s.store.ListOperators(ctx, ListOpts{})
 		if err != nil {
 			return "failed to list operators: " + err.Error(), map[string]any{"error": err.Error()}
 		}
-		type agentBrief struct {
+		type operatorBrief struct {
 			ID       string `json:"id"`
 			Name     string `json:"name"`
 			Provider string `json:"provider"`
 			Enabled  bool   `json:"enabled"`
 			Source   string `json:"source"`
 		}
-		out := make([]agentBrief, 0, len(agents))
-		for _, a := range agents {
+		out := make([]operatorBrief, 0, len(operators))
+		for _, a := range operators {
 			if a == nil {
 				continue
 			}
-			out = append(out, agentBrief{ID: a.ID, Name: a.Name, Provider: a.Provider, Enabled: a.Enabled, Source: a.Source})
+			out = append(out, operatorBrief{ID: a.ID, Name: a.Name, Provider: a.Provider, Enabled: a.Enabled, Source: a.Source})
 		}
 		return fmt.Sprintf("listed %d operators", len(out)), out
 	case "get_operator":
@@ -281,11 +281,11 @@ func (s *Server) executeChatTool(ctx context.Context, name string, args json.Raw
 			ID string `json:"id"`
 		}
 		_ = json.Unmarshal(args, &a)
-		agent, err := s.store.GetAgent(ctx, a.ID)
+		operator, err := s.store.GetOperator(ctx, a.ID)
 		if err != nil {
 			return fmt.Sprintf("get operator %s failed: %s", a.ID, err.Error()), map[string]any{"error": err.Error()}
 		}
-		return fmt.Sprintf("got operator %s", agent.Name), agentResponse(agent)
+		return fmt.Sprintf("got operator %s", operator.Name), operatorResponse(operator)
 	case "list_providers":
 		providers, err := s.store.ListProviders(ctx)
 		if err != nil {
@@ -344,14 +344,14 @@ func (s *Server) executeChatTool(ctx context.Context, name string, args json.Raw
 		}
 		return fmt.Sprintf("got run %s", r.ID), r
 	case "get_health":
-		agents, _ := s.store.ListAgents(ctx, ListOpts{})
-		return "got health", map[string]any{"operators": len(agents), "api_version": APIVersion, "status": "ok"}
+		operators, _ := s.store.ListOperators(ctx, ListOpts{})
+		return "got health", map[string]any{"operators": len(operators), "api_version": APIVersion, "status": "ok"}
 	case "propose_operator_create":
-		return s.stageProposal(ctx, history, emit, ProposalAgentCreate, args)
+		return s.stageProposal(ctx, history, emit, ProposalOperatorCreate, args)
 	case "propose_operator_update":
-		return s.stageProposal(ctx, history, emit, ProposalAgentUpdate, args)
+		return s.stageProposal(ctx, history, emit, ProposalOperatorUpdate, args)
 	case "propose_operator_delete":
-		return s.stageProposal(ctx, history, emit, ProposalAgentDelete, args)
+		return s.stageProposal(ctx, history, emit, ProposalOperatorDelete, args)
 	case "propose_provider_create":
 		return s.stageProposal(ctx, history, emit, ProposalProviderCreate, args)
 	case "propose_provider_update":

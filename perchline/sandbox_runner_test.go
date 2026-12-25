@@ -14,10 +14,10 @@ import (
 	"github.com/schoollabsio/perchline/perchline"
 )
 
-// digestAgent and digestRun are a fakepi-backed agent/run pair (the
+// digestOperator and digestRun are a fakepi-backed operator/run pair (the
 // email-digest scenario emits text/tool_call/tool_result/text/complete).
-func digestAgent() *perchline.Agent {
-	return &perchline.Agent{
+func digestOperator() *perchline.Operator {
+	return &perchline.Operator{
 		ID: "email-digest", Name: "Email Digest", Prompt: "Summarize the inbox",
 		Model: "anthropic/claude-sonnet-4-6", MaxRuntime: "30s", MaxRounds: 5, Enabled: true,
 	}
@@ -25,11 +25,11 @@ func digestAgent() *perchline.Agent {
 
 func digestRun(id string) *perchline.Run {
 	started := time.Now().UTC()
-	return &perchline.Run{ID: id, AgentID: "email-digest", Trigger: "test", Input: "hello", StartedAt: &started}
+	return &perchline.Run{ID: id, OperatorID: "email-digest", Trigger: "test", Input: "hello", StartedAt: &started}
 }
 
 func TestRunSpecJSONUsesOperator(t *testing.T) {
-	spec, err := json.Marshal(perchline.RunSpec{Agent: digestAgent(), Run: digestRun("run-spec")})
+	spec, err := json.Marshal(perchline.RunSpec{Operator: digestOperator(), Run: digestRun("run-spec")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,20 +48,20 @@ func TestRunSpecJSONUsesOperator(t *testing.T) {
 	}
 }
 
-func TestRunAgentStreamsEvents(t *testing.T) {
+func TestRunOperatorStreamsEvents(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
 		t.Skip("scenario missing: " + err.Error())
 	}
 	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
 
 	var types []string
-	final := perchline.RunAgent(context.Background(), t.TempDir(), fakepiBin, "deno", digestAgent(), digestRun("run-1"),
+	final := perchline.RunOperator(context.Background(), t.TempDir(), fakepiBin, "deno", digestOperator(), digestRun("run-1"),
 		map[string]perchline.CustomProvider{},
 		func(ev *perchline.RunEvent) { types = append(types, ev.Type) },
 		func(*perchline.Run) {},
 	)
 	if final == nil {
-		t.Fatal("RunAgent returned no final run")
+		t.Fatal("RunOperator returned no final run")
 	}
 	if final.Status != perchline.StatusOK {
 		t.Fatalf("status = %q, want %q (err=%s)", final.Status, perchline.StatusOK, final.Error)
@@ -84,7 +84,7 @@ func TestRunStreamEnvelope(t *testing.T) {
 	}
 	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
 
-	spec, err := json.Marshal(perchline.RunSpec{Agent: digestAgent(), Run: digestRun("run-2")})
+	spec, err := json.Marshal(perchline.RunSpec{Operator: digestOperator(), Run: digestRun("run-2")})
 	if err != nil {
 		t.Fatal(err)
 	}

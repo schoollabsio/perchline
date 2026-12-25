@@ -87,13 +87,13 @@ func TestStreamRunTerminalCatchesUp(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Stop() })
 	ctx := context.Background()
 
-	// Seed an agent + a terminal run with events.
-	a := &perchline.Agent{ID: "a1", Name: "A1", Prompt: "p", Model: "anthropic/claude-3-5-sonnet", Enabled: true}
-	if err := st.CreateAgent(ctx, a); err != nil {
+	// Seed an operator + a terminal run with events.
+	a := &perchline.Operator{ID: "a1", Name: "A1", Prompt: "p", Model: "anthropic/claude-3-5-sonnet", Enabled: true}
+	if err := st.CreateOperator(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	r := &perchline.Run{ID: "r1", AgentID: "a1", Trigger: "manual", Input: "hi", Status: perchline.StatusOK, StartedAt: &now, EndedAt: &now}
+	r := &perchline.Run{ID: "r1", OperatorID: "a1", Trigger: "manual", Input: "hi", Status: perchline.StatusOK, StartedAt: &now, EndedAt: &now}
 	if err := st.InsertRun(ctx, r); err != nil {
 		t.Fatal(err)
 	}
@@ -160,12 +160,12 @@ func TestStreamRunLiveReceivesEvent(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Stop() })
 	ctx := context.Background()
 
-	a := &perchline.Agent{ID: "a1", Name: "A1", Prompt: "p", Model: "anthropic/claude-3-5-sonnet", Enabled: true}
-	if err := st.CreateAgent(ctx, a); err != nil {
+	a := &perchline.Operator{ID: "a1", Name: "A1", Prompt: "p", Model: "anthropic/claude-3-5-sonnet", Enabled: true}
+	if err := st.CreateOperator(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	r := &perchline.Run{ID: "r1", AgentID: "a1", Trigger: "manual", Input: "hi", Status: perchline.StatusPending, StartedAt: &now}
+	r := &perchline.Run{ID: "r1", OperatorID: "a1", Trigger: "manual", Input: "hi", Status: perchline.StatusPending, StartedAt: &now}
 	if err := st.InsertRun(ctx, r); err != nil {
 		t.Fatal(err)
 	}
@@ -213,12 +213,12 @@ func TestSessionJSONLExport(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Stop() })
 	ctx := context.Background()
 
-	a := &perchline.Agent{ID: "a1", Name: "A1", Prompt: "p", Model: "anthropic/claude-3-5-sonnet", Enabled: true}
-	if err := st.CreateAgent(ctx, a); err != nil {
+	a := &perchline.Operator{ID: "a1", Name: "A1", Prompt: "p", Model: "anthropic/claude-3-5-sonnet", Enabled: true}
+	if err := st.CreateOperator(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	r := &perchline.Run{ID: "r1", AgentID: "a1", Trigger: "manual", Input: "hi", Status: perchline.StatusOK, StartedAt: &now, EndedAt: &now}
+	r := &perchline.Run{ID: "r1", OperatorID: "a1", Trigger: "manual", Input: "hi", Status: perchline.StatusOK, StartedAt: &now, EndedAt: &now}
 	if err := st.InsertRun(ctx, r); err != nil {
 		t.Fatal(err)
 	}
