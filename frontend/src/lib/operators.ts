@@ -1,6 +1,6 @@
 import type { OperatorView } from './api'
 
-/** Short one-line schedule label shared by the inspector grid and the /agents page. */
+/** Short one-line schedule label shared by the inspector grid and the /operators page. */
 export function scheduleLabel(a: OperatorView): string {
   const s = a.schedule
   if (!s) return '—'

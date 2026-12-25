@@ -10,7 +10,7 @@ pathname router).
 | Route | Screen | Gated |
 | --- | --- | --- |
 | `/` | **Inspector** — combined operators list + runs list + session trace (MVP·02) | always |
-| `/agents` | **Operators** — every operator on one page, effective config + inline edit — including a schedule editor (None / Cron / Interval + run input) via `PUT /v2/operators/{id}`. **Add** a new operator via the header button (`POST /v2/operators`) and **Delete** one per card (`DELETE /v2/operators/{id}` — soft delete; the record and its runs survive but are hidden) | always |
+| `/operators` | **Operators** — every operator on one page, effective config + inline edit — including a schedule editor (None / Cron / Interval + run input) via `PUT /v2/operators/{id}`. **Add** a new operator via the header button (`POST /v2/operators`) and **Delete** one per card (`DELETE /v2/operators/{id}` — soft delete; the record and its runs survive but are hidden) | always |
 | `/components` | **Component library** — tokens, typography, live components (MVP·01) | `perchline serve --dev` / `PERCHLINE_DEV=1` (dev only) |
 
 Any other path serves the SPA (fallback), which renders a small 404 screen.
@@ -53,7 +53,7 @@ dev server inherently serves it (it isn't gated by the Go gate).
 - `src/pages/Operators.tsx` — the operators configuration screen (inline edit → `PUT /v2/operators/{id}` hot-patch); schedule is editable right on the card (None / Cron / Interval + run input); **Add** a new operator via a create card (`POST /v2/operators`) and **Delete** one per card (`DELETE /v2/operators/{id}` — soft delete, confirmation dialog; the record and its runs survive but are hidden)
 - `src/components/` — Topbar, Panel, Badge, StatusDot, GhostButton, Toggle, EventRow,
   TriggerPill, SendMessageDialog
-- `src/pages/` — Inspector, Agents, Components
+- `src/pages/` — Inspector, Operators, Components
 - `src/styles/index.css` — design tokens + component classes (the storyboard's
   palette is the source of truth: `docs/ui-mockups/03-storyboard.html`)
 

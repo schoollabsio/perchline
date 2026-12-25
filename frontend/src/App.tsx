@@ -17,8 +17,8 @@ import { usePathname, navigate } from './lib/router'
  * MVP route map (no react-router):
  *   /             — inspector (timeline + operators grid)
  *   /runs/{id}    — run detail (banner + facts + full session trace)
- *   /agents       — operator grid (click an operator for its detail page)
- *   /agents/{id}  — operator detail (banner + facts + prompt/delegates/permissions)
+ *   /operators    — operator grid (click an operator for its detail page)
+ *   /operators/{id} — operator detail (banner + facts + prompt/delegates/permissions)
  *   /providers  — shared custom-provider registry (grid of providers)
  *   /providers/{name} — provider detail (banner + facts + models/in-use)
  *   /secrets    — secret registry (values never exposed)
@@ -32,7 +32,7 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false)
 
   const runMatch = path.match(/^\/runs\/([^/]+)/)
-  const operatorMatch = path.match(/^\/agents\/([^/]+)/)
+  const operatorMatch = path.match(/^\/operators\/([^/]+)/)
   const providerMatch = path.match(/^\/providers\/([^/]+)/)
   const secretMatch = path.match(/^\/secrets\/([^/]+)/)
   const route =
@@ -46,7 +46,7 @@ export default function App() {
             ? 'secretdetail'
             : runMatch
             ? 'rundetail'
-            : path === '/agents'
+            : path === '/operators'
               ? 'operators'
             : path === '/providers'
               ? 'providers'

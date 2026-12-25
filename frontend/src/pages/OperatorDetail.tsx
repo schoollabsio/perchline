@@ -76,7 +76,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
     setDeleting(true)
     try {
       await api.delete(operator.id)
-      navigate('/agents')
+      navigate('/operators')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setDeleting(false)
@@ -92,7 +92,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
 
   return (
     <main className="content">
-      <button type="button" className="back-link" onClick={() => navigate('/agents')}>
+      <button type="button" className="back-link" onClick={() => navigate('/operators')}>
         ← Back to operators
       </button>
 

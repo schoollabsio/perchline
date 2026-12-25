@@ -64,7 +64,7 @@ export function Operators() {
       {operators === null && <div className="agents-loading">loading operators…</div>}
       {operators?.length === 0 && !creating && <div className="agents-loading">no operators configured</div>}
       {operators && operators.length > 0 && (
-        <OperatorsGrid operators={operators} onOpen={(id) => navigate(`/agents/${encodeURIComponent(id)}`)} />
+        <OperatorsGrid operators={operators} onOpen={(id) => navigate(`/operators/${encodeURIComponent(id)}`)} />
       )}
     </main>
   )

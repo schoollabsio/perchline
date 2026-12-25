@@ -6,7 +6,7 @@ import { Card } from './library/Card'
 import { scheduleLabel } from '../lib/operators'
 import { shortId, timeOf } from '../lib/format'
 
-/** Shared operators grid — used by the inspector and the /agents page. Cards navigate to the operator detail page. */
+/** Shared operators grid — used by the inspector and the /operators page. Cards navigate to the operator detail page. */
 export function OperatorsGrid({
   operators,
   onOpen,
