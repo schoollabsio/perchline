@@ -37,7 +37,7 @@ func (s *Server) processJob(job Job) {
 		return
 	}
 	// The run may have been stopped while queued: skip it entirely.
-	if isTerminalStatus(r.Status) {
+	if IsTerminalStatus(r.Status) {
 		return
 	}
 	a, err := s.store.GetOperator(ctx, job.OperatorID)

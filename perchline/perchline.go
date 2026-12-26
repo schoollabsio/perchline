@@ -248,7 +248,7 @@ func (s *Server) StopRun(ctx context.Context, runID string) error {
 	if err != nil || r == nil {
 		return ErrRunNotFound
 	}
-	if isTerminalStatus(r.Status) {
+	if IsTerminalStatus(r.Status) {
 		return ErrRunTerminal
 	}
 	s.cancelsMu.Lock()

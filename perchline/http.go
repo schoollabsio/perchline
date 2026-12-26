@@ -832,8 +832,12 @@ func (s *Server) handleSessionJSONL(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// isTerminalStatus reports whether a run has reached a final state.
-func isTerminalStatus(status string) bool {
+// IsTerminalStatus reports whether a run has reached a final state: the
+// terminal set is ok | error | timeout | max_rounds | cancelled, and everything
+// else (pending, running, any unknown value) is live. This is the single
+// enumeration of the terminal statuses; every component asks this package rather
+// than re-listing the constants, so the set cannot drift.
+func IsTerminalStatus(status string) bool {
 	switch status {
 	case StatusOK, StatusError, StatusTimeout, StatusMaxRounds, StatusCancelled:
 		return true
@@ -907,7 +911,7 @@ func (s *Server) handleStreamRun(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// Everything is already recorded; close cleanly.
-	if isTerminalStatus(r.Status) {
+	if IsTerminalStatus(r.Status) {
 		return
 	}
 

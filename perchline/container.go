@@ -359,8 +359,7 @@ func (s *Server) persistFinish(r *Run) { _ = s.store.UpdateRun(context.Backgroun
 // ensureTerminal records a terminal status on r only if it is not already
 // terminal (so a finish record's status is never overwritten).
 func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
-	switch r.Status {
-	case StatusOK, StatusError, StatusTimeout, StatusMaxRounds, StatusCancelled:
+	if IsTerminalStatus(r.Status) {
 		return
 	}
 	now := time.Now().UTC()

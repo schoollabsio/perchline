@@ -46,7 +46,7 @@ func (s *Server) reapOnce(ctx context.Context) {
 		if r == nil || r.ContainerID == "" {
 			continue
 		}
-		if !isTerminalStatus(r.Status) {
+		if !IsTerminalStatus(r.Status) {
 			continue
 		}
 		if s.launcher != nil {
