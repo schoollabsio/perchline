@@ -3,13 +3,7 @@ import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from './library/Avatar'
 import { Card } from './library/Card'
 import { Badge, type BadgeKind } from './Badge'
-
-function formatUpdated(iso: string): string {
-  if (!iso || iso.startsWith('0001-01-01')) return 'never'
-  const t = new Date(iso)
-  if (Number.isNaN(t.getTime())) return iso
-  return t.toLocaleString()
-}
+import { stampOf } from '../lib/format'
 
 export function SecretsGrid({
   secrets,
@@ -38,7 +32,7 @@ export function SecretsGrid({
               <Avatar letter={avatarLetter(s.name)} color={bg} fg={fg} size="lg" />
               <span className="ag-card-titlewrap">
                 <span className="ag-name mono">{s.name}</span>
-                <span className="ag-idline">last updated {formatUpdated(s.updated_at)}</span>
+                <span className="ag-idline">last updated {stampOf(s.updated_at)}</span>
               </span>
               <Badge kind={badgeKind}>{badgeText}</Badge>
             </div>
@@ -59,7 +53,7 @@ export function SecretsGrid({
               </div>
               <div className="ag-stat">
                 <span className="ag-stat-k">Last updated</span>
-                <span className="ag-stat-v">{formatUpdated(s.updated_at)}</span>
+                <span className="ag-stat-v">{stampOf(s.updated_at)}</span>
               </div>
             </div>
           </Card>
