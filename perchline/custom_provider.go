@@ -157,8 +157,15 @@ func ProviderEntryProblems(provider string, p CustomProvider, model string) []st
 		problems = append(problems, fmt.Sprintf("provider %s: unknown api %q (expected openai-completions, openai-responses, anthropic-messages, google-generative-ai)", provider, p.API))
 	}
 
-	if strings.TrimSpace(p.APIKeyEnv) == "" {
+	apiKeyEnv := strings.TrimSpace(p.APIKeyEnv)
+	switch {
+	case apiKeyEnv == "":
 		problems = append(problems, fmt.Sprintf("provider %s: api_key_env is required (the env var name holding the api key, e.g. \"RADIANCE_API_KEY\")", provider))
+	case !validSecretName(apiKeyEnv):
+		// The same rule the secrets routes enforce: a key env var is an env var
+		// name, so the registry rejects the malformed and over-length ones here
+		// rather than at launch.
+		problems = append(problems, fmt.Sprintf("provider %s: %s", provider, envVarNameError("api_key_env", apiKeyEnv)))
 	}
 
 	if len(p.Models) == 0 {

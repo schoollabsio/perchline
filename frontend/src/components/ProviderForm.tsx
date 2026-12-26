@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type Provider, type ProviderModel } from '../lib/api'
+import { envVarNameError } from '../lib/envVarName'
 
 const APIS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
 const BUILTIN_NAMES = new Set(['anthropic', 'openai', 'gemini', 'google', 'openrouter'])
@@ -81,8 +82,8 @@ function validateForm(f: FormState, isCreate: boolean): string | null {
   if (!APIS.includes(api)) return `Unknown API type "${api}"`
   const env = f.api_key_env.trim()
   if (!env) return 'API key env var name is required'
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(env))
-    return 'API key env var name must be a valid env var name (letters, digits, underscores, not starting with a digit)'
+  const envProblem = envVarNameError('API key env var name', env)
+  if (envProblem) return envProblem
   const models = f.models.filter((m) => m.id.trim() !== '' || m.name.trim() !== '' || m.context_window.trim() !== '' || m.max_tokens.trim() !== '')
   if (models.length === 0) return 'At least one model is required'
   const seen = new Set<string>()

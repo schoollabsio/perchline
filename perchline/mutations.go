@@ -52,6 +52,11 @@ func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool,
 	if problems := ProviderProblems(registry, a.Provider, a.Model); len(problems) > 0 {
 		return false, &ValidationError{Msg: strings.Join(problems, "; ")}
 	}
+	// An operator may only declare env var names the rule accepts — the same
+	// rule the secrets routes and the provider registry enforce.
+	if err := validateEnvVarNames("permissions.env", a.Permissions.Env); err != nil {
+		return false, validationErrAt(err)
+	}
 	a.Source = SourceAPI
 	if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
 		return false, validationErrAt(err)
@@ -167,6 +172,11 @@ func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdat
 		return nil, &ValidationError{Msg: strings.Join(problems, "; ")}
 	}
 	if err := s.validateDelegateTargets(ctx, id, a.DelegateTargets); err != nil {
+		return nil, validationErrAt(err)
+	}
+	// Same rule on the hot-patch path: a name the secrets routes would reject is
+	// rejected here too.
+	if err := validateEnvVarNames("permissions.env", a.Permissions.Env); err != nil {
 		return nil, validationErrAt(err)
 	}
 	a.ID = id

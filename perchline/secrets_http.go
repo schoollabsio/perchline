@@ -3,6 +3,7 @@ package perchline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -72,13 +73,22 @@ type secretSetIn struct {
 	Value string `json:"value"`
 }
 
+// requireSecretName enforces the one env-var-name rule on a name from the URL.
+// It returns the message to surface, or "" when the name is acceptable.
+func requireSecretName(name string) string {
+	if validSecretName(name) {
+		return ""
+	}
+	return envVarNameError("secret name", name)
+}
+
 // handlePutSecret sets (or overwrites) the manual override for one secret.
 // The raw value is never written back — only presence metadata.
 func (s *Server) handlePutSecret(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
-	if !validSecretName(name) {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid secret name %q", name), "")
+	if msg := requireSecretName(name); msg != "" {
+		writeErr(w, http.StatusBadRequest, errors.New(msg), "")
 		return
 	}
 	var in secretSetIn
@@ -104,8 +114,8 @@ func (s *Server) handlePutSecret(w http.ResponseWriter, req *http.Request) {
 func (s *Server) handleDeleteSecret(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
-	if !validSecretName(name) {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid secret name %q", name), "")
+	if msg := requireSecretName(name); msg != "" {
+		writeErr(w, http.StatusBadRequest, errors.New(msg), "")
 		return
 	}
 	if err := s.store.DeleteSecret(ctx, name); err != nil {
