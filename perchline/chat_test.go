@@ -401,21 +401,36 @@ func TestChatSessionCompaction(t *testing.T) {
 }
 
 func TestChatSessionCompactionFailureLeavesHistory(t *testing.T) {
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	var mu sync.Mutex
+	summaryCalls := 0
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req openAIRequest
+		_ = json.Unmarshal(body, &req)
+
+		if len(req.Tools) == 0 {
+			// The summarization call carries no tools.
+			mu.Lock()
+			summaryCalls++
+			mu.Unlock()
+		}
 		w.WriteHeader(http.StatusInternalServerError)
 		fmt.Fprint(w, `{"error":"boom"}`)
 	}))
 	defer fake.Close()
 
 	provider := CustomProvider{BaseURL: fake.URL, API: "openai-completions", APIKeyEnv: "FAKE_KEY", Models: []CustomModel{{ID: "tiny"}}}
+	// A 200-token window puts the trigger at 160.
 	model := CustomModel{ID: "tiny", ContextWindow: 200}
 	tgt := chatTarget{provider: provider, model: model, key: "sk-test"}
 
-	h := &ChatHistory{}
+	// Ten user turns of ~180 tokens each, well over the 160-token trigger, so
+	// the failure path actually reaches the provider.
+	h := &ChatHistory{Provider: "fake", Model: "tiny"}
 	for i := 0; i < 10; i++ {
 		h.Messages = append(h.Messages, ChatMessage{
 			Role:      "user",
-			Content:   fmt.Sprintf("message number %d", i),
+			Content:   fmt.Sprintf("message number %d — %s", i, strings.Repeat("padding", 20)),
 			CreatedAt: time.Now(),
 		})
 	}
@@ -427,6 +442,11 @@ func TestChatSessionCompactionFailureLeavesHistory(t *testing.T) {
 	}}
 	newChatSession(srv).maybeCompactHistory(context.Background(), h, tgt, rec.emit)
 
+	// The trigger fires, so the provider must have been asked to summarize
+	// before the failure left the history untouched.
+	if summaryCalls != 1 {
+		t.Fatalf("summarization requests = %d, want 1: the failure path must reach the provider", summaryCalls)
+	}
 	if h.Summary != "" {
 		t.Fatalf("summary = %q, want empty after a failed summarization", h.Summary)
 	}
