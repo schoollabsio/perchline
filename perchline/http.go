@@ -442,13 +442,7 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	p := CustomProvider{
-		BaseURL:    in.BaseURL,
-		API:        in.API,
-		AuthHeader: in.AuthHeader,
-		APIKeyEnv:  in.APIKeyEnv,
-		Models:     in.Models,
-	}
+	p := newCustomProvider(in)
 	if err := s.createProvider(req.Context(), in.Name, p); err != nil {
 		var ve *ValidationError
 		if errors.As(err, &ve) {
