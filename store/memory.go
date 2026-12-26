@@ -5,7 +5,6 @@ package store
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -190,7 +189,7 @@ func (m *Memory) GetRun(ctx context.Context, id string) (*perchline.Run, error) 
 	defer m.mu.RUnlock()
 	r, ok := m.runs[id]
 	if !ok {
-		return nil, fmt.Errorf("run %q not found", id)
+		return nil, perchline.ErrRunNotFound
 	}
 	clone := *r
 	return &clone, nil
@@ -201,7 +200,9 @@ func (m *Memory) UpdateRun(ctx context.Context, r *perchline.Run) error {
 	defer m.mu.Unlock()
 	stored, ok := m.runs[r.ID]
 	if !ok {
-		return fmt.Errorf("run %q not found", r.ID)
+		// An update never upserts: a missing run id is the typed sentinel,
+		// matching the SQLite store's contract.
+		return perchline.ErrRunNotFound
 	}
 	clone := *r
 	// An empty incoming container_id preserves the stored one — the finish
@@ -220,7 +221,7 @@ func (m *Memory) SetContainerID(ctx context.Context, runID, id string) error {
 	defer m.mu.Unlock()
 	r, ok := m.runs[runID]
 	if !ok {
-		return fmt.Errorf("run %q not found", runID)
+		return perchline.ErrRunNotFound
 	}
 	r.ContainerID = id
 	return nil
