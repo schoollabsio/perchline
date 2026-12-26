@@ -1,14 +1,14 @@
-// delegate.ts — Perchline's agent→agent handoff extension. Registered only for
-// agents that declare delegate_targets.
+// delegate.ts — Perchline's operator→operator handoff extension. Registered only for
+// operators that declare delegate_targets.
 //
-// Registers a `delegate` tool the agent can call. The tool POSTs to Perchline's
+// Registers a `delegate` tool the operator can call. The tool POSTs to Perchline's
 // /v2/operators/{id}/delegate route, which records the run with trigger
-// "delegate" (an agent → agent invoke). The whitelist is enforced in the
+// "delegate" (an operator → operator invoke). The whitelist is enforced in the
 // tool itself, before any request is sent.
 //
 // Reads:
 //   PERCHLINE_BASE_URL          — Perchline server base URL (e.g. http://127.0.0.1:8080)
-//   PERCHLINE_DELEGATE_TARGETS  — comma list of allowed target agent ids
+//   PERCHLINE_DELEGATE_TARGETS  — comma list of allowed target operator ids
 //
 // The extension is plain Node, embedded by Perchline (see tools/embed.go) so it
 // ships inside the binary — the same mechanism as deno_run.ts.
@@ -51,7 +51,7 @@ export default function (pi: ExtensionAPI) {
       }
       const input = (params.input ?? "").trim();
       if (input === "") {
-        throw new Error("input is required — write a self-contained task for the target agent");
+        throw new Error("input is required — write a self-contained task for the target operator");
       }
       const base = (process.env.PERCHLINE_BASE_URL ?? "").replace(/\/+$/, "");
       if (base === "") {

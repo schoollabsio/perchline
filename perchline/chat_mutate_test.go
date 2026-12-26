@@ -128,7 +128,20 @@ func TestApproveProposalMigratesLegacyOperatorCreate(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	status, resp := doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "prop_legacy", "action": "apply"})
+	// The chat history API must report the migrated kind for the pre-upgrade
+	// proposal, so the drawer shows a pending proposal it can still approve.
+	status, resp := doJSON(t, ts, http.MethodGet, "/v2/chat", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /v2/chat status = %d, want 200 (%s)", status, resp)
+	}
+	if !strings.Contains(string(resp), `"kind":"operator_create"`) {
+		t.Fatalf("chat history does not report the migrated kind: %s", resp)
+	}
+	if strings.Contains(string(resp), `"agent_create"`) {
+		t.Fatalf("chat history still serves the legacy kind: %s", resp)
+	}
+
+	status, resp = doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "prop_legacy", "action": "apply"})
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", status, resp)
 	}
