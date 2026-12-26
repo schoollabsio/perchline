@@ -374,6 +374,7 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | SSE hub                    | `perchline/hub.go`                                        |
 | YAML config model          | `perchline/config.go`, `perchline/agent.go`                     |
 | Custom providers (registry)| `perchline/custom_provider.go`, `perchline/snapshot.go`        |
+| AI chat (HTTP, session, tools, provider client, history) | `perchline/chat*.go` |
 | Secrets                    | `perchline/secrets.go`, `perchline/secrets_http.go`, `store/secrets.go` |
 | Persistence                | `store/{sqlite,memory}.go`, `store/{secrets}.go`, `store/schema.sql` |
 | Deno extension (embedded)  | `tools/deno_run.ts`, `tools/delegate.ts`, `perchline/extension_embed.go` |
@@ -417,7 +418,7 @@ stored values always win. Agents receive a secret only when they declare it
 Perchline ships a global AI chat drawer (`frontend/src/components/ChatDrawer.tsx`) triggered from the top bar (far right). It slides in and pushes the page aside. The panel:
 
 - keeps a single persisted conversation in `<DataDir>/chat.json` (messages + staged proposals), independent of SQLite
-- drives a tool-calling loop against the configured provider (OpenAI-compatible `/chat/completions` for now) by calling `perchline/chat.go` (`handleSendChat` → `runChatTurn`)
+- drives a tool-calling loop against the configured provider (OpenAI-compatible `/chat/completions` for now): `perchline/chat.go` (`handleSendChat`) parses the request and sets up the SSE stream, then hands the turn to `perchline/chat_session.go` (`chatSession.run` → `runChatTurn`)
 - exposes 14 tools: `list_agents`, `get_agent`, `list_providers`, `get_provider`, `list_secrets`, `get_health`, `list_runs`, `get_run` (read-only) plus `propose_agent_create` / `propose_agent_update` / `propose_agent_delete` / `propose_provider_create` / `propose_provider_update` / `propose_provider_delete` (stage a mutation — **never applied** without an explicit user click)
 - renders streamed replies via `POST /v1/chat/message` (SSE), tool calls as one-line descriptions (expandable for full JSON), assistant messages as markdown via the shared `renderMarkdown` (`frontend/src/lib/markdown.ts`: marked + DOMPurify, GFM tables included)
 - renders staged proposals as cards (description, full body on expand, Apply/Reject) that execute via `POST /v1/chat/approve` → the same validation/side-effects as the corresponding `/v1` HTTP route (`perchline/mutations.go`)
