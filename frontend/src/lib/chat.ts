@@ -1,4 +1,12 @@
 // Typed client for Perchline's AI chat panel (/v2/chat).
+//
+// The requests themselves are not re-implemented here: every call goes through
+// the shared request core in ./api, which owns the headers, the JSON
+// serialization and the "non-OK response → ApiError" translation. This file only
+// owns what is specific to the chat panel: the SSE event stream and the shape of
+// a chat history.
+
+import { request } from './api'
 
 export interface ChatToolCall {
   id: string
@@ -28,18 +36,25 @@ export interface ChatHistory {
   proposals?: Proposal[]
 }
 
-export async function loadChat(): Promise<ChatHistory> {
-  const res = await fetch('/v2/chat', { headers: { Accept: 'application/json' } })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const h = (await res.json()) as ChatHistory
+/**
+ * A history always carries both collections, so a server that omits them answers
+ * with empty ones rather than a shape the panel has to re-check.
+ */
+function normalizeHistory(h: ChatHistory): ChatHistory {
   return { ...h, messages: h.messages ?? [], proposals: h.proposals ?? [] }
 }
 
+/** The history endpoints answer with a JSON `ChatHistory`. */
+async function history(res: Response): Promise<ChatHistory> {
+  return normalizeHistory((await res.json()) as ChatHistory)
+}
+
+export async function loadChat(): Promise<ChatHistory> {
+  return request<ChatHistory>('/v2/chat', {}, history)
+}
+
 export async function resetChat(): Promise<ChatHistory> {
-  const res = await fetch('/v2/chat/reset', { method: 'POST', headers: { Accept: 'application/json' } })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const h = (await res.json()) as ChatHistory
-  return { ...h, messages: h.messages ?? [], proposals: h.proposals ?? [] }
+  return request<ChatHistory>('/v2/chat/reset', { method: 'POST' }, history)
 }
 
 export type ChatEvent =
@@ -91,26 +106,23 @@ export async function sendChat(opts: {
   signal?: AbortSignal
   onEvent: (ev: ChatEvent) => void
 }): Promise<void> {
-  const res = await fetch('/v2/chat/message', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({
-      provider: opts.provider,
-      model: opts.model,
-      content: opts.content,
-      page: opts.page,
-    }),
-    signal: opts.signal,
-  })
-  if (!res.ok) {
-    let message = `HTTP ${res.status}`
-    try {
-      const b = await res.json()
-      if (b?.error?.message) message = b.error.message
-    } catch { /* keep status */ }
-    throw new Error(message)
-  }
-  await parseSSE(res, opts.onEvent)
+  await request(
+    '/v2/chat/message',
+    {
+      method: 'POST',
+      accept: 'text/event-stream',
+      body: {
+        provider: opts.provider,
+        model: opts.model,
+        content: opts.content,
+        page: opts.page,
+      },
+      signal: opts.signal,
+    },
+    async (res) => {
+      await parseSSE(res, opts.onEvent)
+    },
+  )
 }
 
 export interface Proposal {
@@ -124,12 +136,12 @@ export interface Proposal {
   error?: string
 }
 
-export async function approveProposal(proposalId: string, action: 'apply' | 'reject'): Promise<{ proposal: Proposal; result?: any; error?: string }> {
-  const res = await fetch('/v2/chat/approve', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ proposal_id: proposalId, action }),
-  })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return await res.json()
+type ApprovalResult = { proposal: Proposal; result?: any; error?: string }
+
+export async function approveProposal(proposalId: string, action: 'apply' | 'reject'): Promise<ApprovalResult> {
+  return request<ApprovalResult>(
+    '/v2/chat/approve',
+    { method: 'POST', body: { proposal_id: proposalId, action } },
+    async (res) => (await res.json()) as ApprovalResult,
+  )
 }

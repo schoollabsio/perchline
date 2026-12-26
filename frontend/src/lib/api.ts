@@ -1,4 +1,9 @@
 // Typed fetch wrapper for Perchline's /v2 JSON API.
+//
+// One request core (`request` below) owns the whole contract: the headers, the
+// JSON serialization, the "non-OK response → ApiError" translation and the
+// empty-body cases. Every endpoint declared here — and lib/chat.ts — goes
+// through it, so a change to error handling happens in one place.
 
 export interface OperatorView {
   id: string
@@ -64,29 +69,6 @@ export interface ProviderModel {
   max_tokens?: number
 }
 
-// Secret metadata — never the value. Values are stored server-side and
-// never returned by any route.
-export interface Secret {
-  name: string
-  has_env: boolean
-  has_manual: boolean
-  updated_at: string
-}
-
-async function delJson<T>(path: string): Promise<T | null> {
-  const res = await fetch(path, { method: 'DELETE', headers: { Accept: 'application/json' } })
-  if (res.status === 204) return null
-  let message = `HTTP ${res.status}`
-  try {
-    const b = await res.json()
-    if (b?.error?.message) message = b.error.message
-  } catch {
-    // keep the HTTP status as the message
-  }
-  if (!res.ok) throw new ApiError(res.status, message)
-  return (await res.json()) as T
-}
-
 export interface Provider {
   name: string
   base_url: string
@@ -97,6 +79,15 @@ export interface Provider {
   in_use_by?: string[]
 }
 
+// Secret metadata — never the value. Values are stored server-side and
+// never returned by any route.
+export interface Secret {
+  name: string
+  has_env: boolean
+  has_manual: boolean
+  updated_at: string
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -105,76 +96,74 @@ export class ApiError extends Error {
   }
 }
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(path, { headers: { Accept: 'application/json' } })
-  if (!res.ok) {
-    let message = `HTTP ${res.status}`
-    try {
-      const body = await res.json()
-      if (body?.error?.message) message = body.error.message
-    } catch {
-      // keep the HTTP status as the message
-    }
-    throw new ApiError(res.status, message)
-  }
-  return (await res.json()) as T
+export interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  body?: unknown
+  accept?: string
+  signal?: AbortSignal
 }
 
-async function put<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method: 'PUT',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) {
-    let message = `HTTP ${res.status}`
-    try {
-      const b = await res.json()
-      if (b?.error?.message) message = b.error.message
-    } catch {
-      // keep the HTTP status as the message
-    }
-    throw new ApiError(res.status, message)
-  }
-  return (await res.json()) as T
-}
-
-async function del(path: string): Promise<void> {
-  const res = await fetch(path, { method: 'DELETE', headers: { Accept: 'application/json' } })
-  if (res.status === 204) return
-  let message = `HTTP ${res.status}`
+/**
+ * Translate a failed response into an ApiError: the server's own
+ * `{ error: { message } }` envelope when the body carries one, the bare status
+ * otherwise.
+ */
+async function errorFrom(res: Response): Promise<ApiError> {
   try {
     const b = await res.json()
-    if (b?.error?.message) message = b.error.message
+    if (b?.error?.message) return new ApiError(res.status, b.error.message)
   } catch {
-    // keep the HTTP status as the message
+    // unreadable body — keep the HTTP status as the message
   }
-  throw new ApiError(res.status, message)
+  return new ApiError(res.status, `HTTP ${res.status}`)
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) {
-    let message = `HTTP ${res.status}`
-    try {
-      const b = await res.json()
-      if (b?.error?.message) message = b.error.message
-    } catch {
-      // keep the HTTP status as the message
-    }
-    throw new ApiError(res.status, message)
+/**
+ * The single request core. It sends the request with the /v2 headers, turns a
+ * non-OK response into an ApiError, and hands the response to `decode`, which is
+ * where a caller's own response shape lives: a JSON document for every endpoint
+ * declared below, an SSE stream for the chat panel (see lib/chat.ts).
+ */
+export async function request<T>(
+  path: string,
+  opts: RequestOptions,
+  decode: (res: Response) => Promise<T>,
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: opts.accept ?? 'application/json' }
+  const init: RequestInit = { method: opts.method ?? 'GET', headers, signal: opts.signal }
+  if (opts.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    init.body = JSON.stringify(opts.body)
   }
-  return (await res.json()) as T
+  const res = await fetch(path, init)
+  if (!res.ok) throw await errorFrom(res)
+  return decode(res)
+}
+
+/** Read a JSON document out of the response body. */
+async function jsonBody<T>(res: Response): Promise<T> {
+  return res.json() as Promise<T>
+}
+
+// The two delete helpers differ only in what they do with the (empty) response
+// body a 204 leaves behind.
+
+/** DELETE that reads nothing back. */
+async function del(path: string): Promise<void> {
+  await request<null>(path, { method: 'DELETE' }, async () => null)
+}
+
+/** DELETE that decodes the response document, when there is one. */
+async function delJson<T>(path: string): Promise<T | null> {
+  return request<T | null>(path, { method: 'DELETE' }, async (res) =>
+    res.status === 204 ? null : jsonBody<T>(res),
+  )
 }
 
 export const api = {
-  health: () => get<Health>('/v2/health'),
-  operators: () => get<OperatorView[]>('/v2/operators'),
-  operator: (id: string) => get<OperatorView>(`/v2/operators/${encodeURIComponent(id)}`),
+  health: () => request<Health>('/v2/health', {}, jsonBody),
+  operators: () => request<OperatorView[]>('/v2/operators', {}, jsonBody),
+  operator: (id: string) => request<OperatorView>(`/v2/operators/${encodeURIComponent(id)}`, {}, jsonBody),
   // Paginate the runs list: newest first. `before` is an RFC 3339 (or date-only)
   // cutoff — only runs started strictly before it are returned.
   runs: (opts: { limit?: number; before?: string } = {}) => {
@@ -182,38 +171,39 @@ export const api = {
     if (opts.limit !== undefined) params.set('limit', String(opts.limit))
     if (opts.before) params.set('before', opts.before)
     const qs = params.toString()
-    return get<Run[]>(`/v2/runs${qs ? `?${qs}` : ''}`)
+    return request<Run[]>(`/v2/runs${qs ? `?${qs}` : ''}`, {}, jsonBody)
   },
-  run: (id: string) => get<Run>(`/v2/runs/${encodeURIComponent(id)}`),
-  events: (id: string) => get<RunEvent[]>(`/v2/runs/${encodeURIComponent(id)}/events`),
+  run: (id: string) => request<Run>(`/v2/runs/${encodeURIComponent(id)}`, {}, jsonBody),
+  events: (id: string) => request<RunEvent[]>(`/v2/runs/${encodeURIComponent(id)}/events`, {}, jsonBody),
   // Invoke an operator from the UI (trigger "http"); returns the reserved run id.
   invoke: (operatorId: string, input: string) =>
-    post<{ run_id: string }>(`/v2/operators/${encodeURIComponent(operatorId)}/invoke`, { input }),
+    request<{ run_id: string }>(`/v2/operators/${encodeURIComponent(operatorId)}/invoke`, { method: 'POST', body: { input } }, jsonBody),
   // Stop a pending or running run (POST /v2/runs/{id}/stop). Returns the updated run.
-  stop: (id: string) => post<Run>(`/v2/runs/${encodeURIComponent(id)}/stop`, {}),
+  stop: (id: string) => request<Run>(`/v2/runs/${encodeURIComponent(id)}/stop`, { method: 'POST', body: {} }, jsonBody),
   // Hot-patch update (PUT /v2/operators/{id}). Presence-based merge: any field present
   // in the body overwrites the stored value; absent fields are preserved.
   // Schedule is special: an object sets it, null or an empty object clears it.
   // The server owns id/source and re-stamps updated_at + re-arms schedules.
-  update: (id: string, body: unknown) => put<OperatorView>(`/v2/operators/${encodeURIComponent(id)}`, body),
+  update: (id: string, body: unknown) =>
+    request<OperatorView>(`/v2/operators/${encodeURIComponent(id)}`, { method: 'PUT', body }, jsonBody),
   // Create or update an operator by id (POST /v2/operators). The server owns id/source
   // and re-arms schedules. 201 when the id is new; 200 when it already exists.
-  create: (body: unknown) => post<OperatorView>('/v2/operators', body),
+  create: (body: unknown) => request<OperatorView>('/v2/operators', { method: 'POST', body }, jsonBody),
   // Soft-delete an operator (DELETE /v2/operators/{id}): the record and its runs
   // survive in the store, but the operator is hidden from the UI and the API. 204.
   delete: (id: string) => del(`/v2/operators/${encodeURIComponent(id)}`),
   // Shared custom-provider registry (/v2/providers). The list endpoint wraps the array.
-  providers: () => get<{ providers: Provider[] }>('/v2/providers').then((r) => r.providers),
-  provider: (name: string) => get<Provider>(`/v2/providers/${encodeURIComponent(name)}`),
+  providers: () => request<{ providers: Provider[] }>('/v2/providers', {}, jsonBody).then((r) => r.providers),
+  provider: (name: string) => request<Provider>(`/v2/providers/${encodeURIComponent(name)}`, {}, jsonBody),
   createProvider: (body: { name: string; base_url: string; api: string; auth_header?: boolean; api_key_env: string; models: ProviderModel[] }) =>
-    post<Provider>('/v2/providers', body),
+    request<Provider>('/v2/providers', { method: 'POST', body }, jsonBody),
   updateProvider: (name: string, body: unknown) =>
-    put<Provider>(`/v2/providers/${encodeURIComponent(name)}`, body),
+    request<Provider>(`/v2/providers/${encodeURIComponent(name)}`, { method: 'PUT', body }, jsonBody),
   deleteProvider: (name: string) => del(`/v2/providers/${encodeURIComponent(name)}`),
   // Secrets: one-way. The list returns metadata only; PUT sets the manual
   // override (never the value); DELETE clears it (falling back to env).
-  secrets: () => get<{ secrets: Secret[] }>('/v2/secrets').then((r) => r.secrets),
+  secrets: () => request<{ secrets: Secret[] }>('/v2/secrets', {}, jsonBody).then((r) => r.secrets),
   setSecret: (name: string, value: string) =>
-    put<Secret>(`/v2/secrets/${encodeURIComponent(name)}`, { value }),
+    request<Secret>(`/v2/secrets/${encodeURIComponent(name)}`, { method: 'PUT', body: { value } }, jsonBody),
   deleteSecret: (name: string) => delJson<Secret>(`/v2/secrets/${encodeURIComponent(name)}`),
 }
