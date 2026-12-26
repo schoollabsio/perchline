@@ -9,7 +9,7 @@ import (
 // knobs, the least-privilege provider key, and the absence of any host-env
 // leakage or privilege escalation.
 func TestDockerRunArgs(t *testing.T) {
-	spec := RunSpec{Agent: &Agent{ID: "a1"}, Run: &Run{ID: "r1"}}
+	spec := RunSpec{Operator: &Operator{ID: "a1"}, Run: &Run{ID: "r1"}}
 	cfg := ContainerConfig{
 		Image:      "perchline-base:latest",
 		Memory:     "512m",
@@ -91,15 +91,15 @@ func TestProviderEnvForModel(t *testing.T) {
 // inferred from the model string.
 func TestProviderEnv(t *testing.T) {
 	// Explicit provider wins over the model.
-	if got, ok := providerEnv(&Agent{Provider: "openai"}); !ok || got != "OPENAI_API_KEY" {
+	if got, ok := providerEnv(&Operator{Provider: "openai"}); !ok || got != "OPENAI_API_KEY" {
 		t.Fatalf("providerEnv(explicit) = (%q,%v), want (OPENAI_API_KEY,true)", got, ok)
 	}
 	// Inferred from the model when provider is empty.
-	if got, ok := providerEnv(&Agent{Model: "anthropic/claude-sonnet-4-6"}); !ok || got != "ANTHROPIC_API_KEY" {
+	if got, ok := providerEnv(&Operator{Model: "anthropic/claude-sonnet-4-6"}); !ok || got != "ANTHROPIC_API_KEY" {
 		t.Fatalf("providerEnv(infer) = (%q,%v), want (ANTHROPIC_API_KEY,true)", got, ok)
 	}
 	// Unknown provider resolves to not-ok.
-	if _, ok := providerEnv(&Agent{Model: "weird/x"}); ok {
+	if _, ok := providerEnv(&Operator{Model: "weird/x"}); ok {
 		t.Fatal("providerEnv(unknown) = true, want false")
 	}
 }

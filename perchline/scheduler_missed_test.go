@@ -22,9 +22,9 @@ func newIdleServer(t *testing.T, st perchline.Store) *perchline.Server {
 	return srv
 }
 
-// TestSchedulerFireMissedUnknownAgent verifies fire() records no run for an
-// agent that does not exist (missed-run policy: no backfill).
-func TestSchedulerFireMissedUnknownAgent(t *testing.T) {
+// TestSchedulerFireMissedUnknownOperator verifies fire() records no run for an
+// operator that does not exist (missed-run policy: no backfill).
+func TestSchedulerFireMissedUnknownOperator(t *testing.T) {
 	srv := newIdleServer(t, store.NewMemory())
 	ctx := context.Background()
 	srv.FireForTest("nope", "")
@@ -37,12 +37,12 @@ func TestSchedulerFireMissedUnknownAgent(t *testing.T) {
 	}
 }
 
-// TestSchedulerFireMissedDisabledAgent verifies fire() records no run for a
-// disabled agent at fire time.
-func TestSchedulerFireMissedDisabledAgent(t *testing.T) {
+// TestSchedulerFireMissedDisabledOperator verifies fire() records no run for a
+// disabled operator at fire time.
+func TestSchedulerFireMissedDisabledOperator(t *testing.T) {
 	srv := newIdleServer(t, store.NewMemory())
 	ctx := context.Background()
-	if err := srv.Store().CreateAgent(ctx, &perchline.Agent{ID: "d", Enabled: false, Prompt: "p"}); err != nil {
+	if err := srv.Store().CreateOperator(ctx, &perchline.Operator{ID: "d", Enabled: false, Prompt: "p"}); err != nil {
 		t.Fatal(err)
 	}
 	srv.FireForTest("d", "")
@@ -51,7 +51,7 @@ func TestSchedulerFireMissedDisabledAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(runs) != 0 {
-		t.Fatalf("expected no runs for disabled agent, got %d", len(runs))
+		t.Fatalf("expected no runs for disabled operator, got %d", len(runs))
 	}
 }
 
@@ -60,7 +60,7 @@ func TestSchedulerFireMissedDisabledAgent(t *testing.T) {
 func TestSchedulerFireMissedQueueFull(t *testing.T) {
 	srv := newIdleServer(t, store.NewMemory())
 	ctx := context.Background()
-	if err := srv.Store().CreateAgent(ctx, &perchline.Agent{ID: "f", Enabled: true, Prompt: "p"}); err != nil {
+	if err := srv.Store().CreateOperator(ctx, &perchline.Operator{ID: "f", Enabled: true, Prompt: "p"}); err != nil {
 		t.Fatal(err)
 	}
 	// Fill the job queue until Invoke reports it full (no workers running).

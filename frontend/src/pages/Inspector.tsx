@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type AgentView, type Run } from '../lib/api'
+import { api, type OperatorView, type Run } from '../lib/api'
 import { Badge, statusToBadge } from '../components/Badge'
 import { Panel } from '../components/Panel'
 import { navigate } from '../lib/router'
@@ -33,7 +33,7 @@ function mergeRuns(prev: Run[], page: Run[]): Run[] {
  * disturbing the scroll position. Clicking a run navigates to its detail page.
  */
 export function Inspector() {
-  const [agents, setAgents] = useState<AgentView[] | null>(null)
+  const [operators, setOperators] = useState<OperatorView[] | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
   const [error, setError] = useState<string | null>(null)
   const [loadingInitial, setLoadingInitial] = useState(true)
@@ -45,8 +45,8 @@ export function Inspector() {
   // periodic refresh — both are id-deduped merges, so overlap is harmless.
   const load = useCallback(async () => {
     try {
-      const [a, page] = await Promise.all([api.agents(), api.runs({ limit: PAGE_SIZE })])
-      setAgents(a)
+      const [a, page] = await Promise.all([api.operators(), api.runs({ limit: PAGE_SIZE })])
+      setOperators(a)
       setRuns((prev) => mergeRuns(prev, page))
       setError(null)
     } catch (e) {
@@ -96,7 +96,7 @@ export function Inspector() {
     return () => obs.disconnect()
   }, [loadMore])
 
-  const agentById = new Map(agents?.map((a) => [a.id, a]) ?? [])
+  const operatorById = new Map(operators?.map((a) => [a.id, a]) ?? [])
 
   const right =
     runs.length === 0 ? '…' : loadingMore ? 'loading…' : exhausted ? `${runs.length} · all runs` : `${runs.length} loaded`
@@ -109,9 +109,9 @@ export function Inspector() {
         {!loadingInitial && runs.length === 0 && !error && <div className="empty">no runs yet</div>}
         <div className="tl-rail">
           {runs.map((r) => {
-            const agent = agentById.get(r.agent_id)
+            const operator = operatorById.get(r.operator_id)
             const b = statusToBadge(r.status)
-            const [bg, fg] = avatarPalette(r.agent_id)
+            const [bg, fg] = avatarPalette(r.operator_id)
             return (
               <button
                 key={r.id}
@@ -122,8 +122,8 @@ export function Inspector() {
               >
                 <span className="tl-time">{dayTimeOf(r.started_at)}</span>
                 <span className="tl-body">
-                  <Avatar letter={avatarLetter(agent?.name ?? r.agent_id)} color={bg} fg={fg} size="md" />
-                  <span className="tl-t1">{agent?.name ?? r.agent_id}</span>
+                  <Avatar letter={avatarLetter(operator?.name ?? r.operator_id)} color={bg} fg={fg} size="md" />
+                  <span className="tl-t1">{operator?.name ?? r.operator_id}</span>
                   <span className="tl-rmeta">
                     <Badge kind={b.kind}>{b.label}</Badge>
                     <span className="tl-ago">{durationOf(r.duration_ms)}</span>

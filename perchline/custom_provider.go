@@ -10,7 +10,7 @@ import (
 
 // CustomModel is one model definition inside a CustomProvider. It is compiled
 // into pi's models.json at launch. Uses snake_case for config consistency with
-// the rest of the Agent; Perchline serializes it to camelCase when writing the file.
+// the rest of the Operator; Perchline serializes it to camelCase when writing the file.
 type CustomModel struct {
 	ID            string `json:"id" yaml:"id"`
 	Name          string `json:"name,omitempty" yaml:"name,omitempty"`
@@ -25,7 +25,7 @@ type CustomModel struct {
 // Perchline's own environment: Perchline passes the value to pi at launch and never
 // persists it — the generated models.json references it as "$<NAME>".
 //
-// Custom providers live in the shared registry (keyed by name); agents
+// Custom providers live in the shared registry (keyed by name); operators
 // reference one by name via their provider field.
 type CustomProvider struct {
 	BaseURL    string        `json:"base_url" yaml:"base_url"`
@@ -104,10 +104,10 @@ func ModelsJSON(registry map[string]CustomProvider, providerName string) ([]byte
 	return json.Marshal(file)
 }
 
-// resolveProviderForAgent is the single place provider resolution is defined
+// resolveProviderForOperator is the single place provider resolution is defined
 // for validation and launch: explicit provider wins, otherwise the provider is
 // inferred from the model string (first path segment).
-func resolveProviderForAgent(provider, model string) string {
+func resolveProviderForOperator(provider, model string) string {
 	if p := strings.TrimSpace(provider); p != "" {
 		return p
 	}
@@ -118,15 +118,15 @@ func resolveProviderForAgent(provider, model string) string {
 	return m
 }
 
-// resolveCustomProvider is the single place an agent's provider is resolved
+// resolveCustomProvider is the single place an operator's provider is resolved
 // for launch: explicit provider wins, otherwise the provider is inferred from
 // the model string (first path segment). Returns "" when nothing custom is
 // involved (empty/built-in name).
-func resolveCustomProvider(a *Agent) string {
+func resolveCustomProvider(a *Operator) string {
 	if a == nil {
 		return ""
 	}
-	provider := resolveProviderForAgent(a.Provider, a.Model)
+	provider := resolveProviderForOperator(a.Provider, a.Model)
 	if provider == "" {
 		return ""
 	}
@@ -138,7 +138,7 @@ func resolveCustomProvider(a *Agent) string {
 
 // ProviderEntryProblems validates one registry entry (shape + the optional
 // model check). Pass model == "" to skip the model-membership check (e.g.
-// when creating/editing a provider without an agent in mind).
+// when creating/editing a provider without an operator in mind).
 func ProviderEntryProblems(provider string, p CustomProvider, model string) []string {
 	var problems []string
 
@@ -180,10 +180,10 @@ func ProviderEntryProblems(provider string, p CustomProvider, model string) []st
 }
 
 // ProviderProblems returns human-readable problems with the custom provider
-// layer for an agent. Only the agent's resolved provider is checked — the
-// registry could carry many providers in use by other agents.
+// layer for an operator. Only the operator's resolved provider is checked — the
+// registry could carry many providers in use by other operators.
 func ProviderProblems(registry map[string]CustomProvider, provider, model string) []string {
-	provider = resolveProviderForAgent(provider, model)
+	provider = resolveProviderForOperator(provider, model)
 	if provider == "" {
 		return nil
 	}
@@ -234,10 +234,10 @@ func resolveSecretValue(ctx context.Context, store Store, name string) (string, 
 	return "", false
 }
 
-// providersForAgent returns a minimal providers snapshot for one agent: just
+// providersForOperator returns a minimal providers snapshot for one operator: just
 // the registry entry (if any) it resolves to. Used to build the RunSpec for a
 // container launch, which must not carry the whole registry.
-func providersForAgent(a *Agent, registry map[string]CustomProvider) map[string]CustomProvider {
+func providersForOperator(a *Operator, registry map[string]CustomProvider) map[string]CustomProvider {
 	provider := resolveCustomProvider(a)
 	if provider == "" {
 		return nil

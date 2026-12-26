@@ -1,5 +1,5 @@
-// Package perchline is the core of Agent Traffic Control. It loads agent
-// definitions, spawns pi to execute each agent, records runs and events,
+// Package perchline is the core of Agent Traffic Control. It loads operator
+// definitions, spawns pi to execute each operator, records runs and events,
 // and exposes an HTTP API and a scheduler on top. See the project
 // specification for the full design.
 package perchline
@@ -14,7 +14,7 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-// Source marks where an agent definition came from.
+// Source marks where an operator definition came from.
 const (
 	SourceYAML = "yaml"
 	SourceAPI  = "api"
@@ -31,8 +31,8 @@ const (
 	StatusCancelled = "cancelled"
 )
 
-// Agent is a fully-resolved runtime agent (what the API and store use).
-type Agent struct {
+// Operator is a fully-resolved runtime operator (what the API and store use).
+type Operator struct {
 	ID            string            `json:"id"`
 	Name          string            `json:"name"`
 	Description   string            `json:"description"`
@@ -50,19 +50,19 @@ type Agent struct {
 	Source        string            `json:"source"` // "yaml" | "api"
 	CreatedAt     time.Time         `json:"created_at"`
 	UpdatedAt     time.Time         `json:"updated_at"`
-	// DeletedAt marks a soft-deleted agent: the record (and its runs) survive in
-	// the store, but the agent is hidden from the UI and the API.
-	// DelegateTargets lists the agents this one may hand tasks to (agent →
-	// agent invoke). Empty means delegation is disabled: no delegate extension
-	// is injected and the delegate route is inert for this agent.
+	// DeletedAt marks a soft-deleted operator: the record (and its runs) survive in
+	// the store, but the operator is hidden from the UI and the API.
+	// DelegateTargets lists the operators this one may hand tasks to (operator →
+	// operator invoke). Empty means delegation is disabled: no delegate extension
+	// is injected and the delegate route is inert for this operator.
 	DelegateTargets []string   `json:"delegate_targets,omitempty"`
 	DeletedAt       *time.Time `json:"deleted_at,omitempty"`
 }
 
-// Deleted reports whether the agent is soft-deleted.
-func (a *Agent) Deleted() bool { return a != nil && a.DeletedAt != nil }
+// Deleted reports whether the operator is soft-deleted.
+func (a *Operator) Deleted() bool { return a != nil && a.DeletedAt != nil }
 
-// ModelOpts holds optional LLM tuning for an agent.
+// ModelOpts holds optional LLM tuning for an operator.
 type ModelOpts struct {
 	Temperature *float64 `json:"temperature,omitempty"`
 	MaxTokens   *int     `json:"max_tokens,omitempty"`
@@ -78,17 +78,17 @@ type Perms struct {
 }
 
 // DenoFlags renders the permissions as Deno --allow-* flags. read/write
-// paths are resolved relative to agentDir.
-func (p Perms) DenoFlags(agentDir string) []string {
+// paths are resolved relative to operatorDir.
+func (p Perms) DenoFlags(operatorDir string) []string {
 	var flags []string
 	if len(p.Net) > 0 {
 		flags = append(flags, "--allow-net="+strings.Join(p.Net, ","))
 	}
 	for _, path := range p.Read {
-		flags = append(flags, "--allow-read="+filepath.Join(agentDir, path))
+		flags = append(flags, "--allow-read="+filepath.Join(operatorDir, path))
 	}
 	for _, path := range p.Write {
-		flags = append(flags, "--allow-write="+filepath.Join(agentDir, path))
+		flags = append(flags, "--allow-write="+filepath.Join(operatorDir, path))
 	}
 	if len(p.Env) > 0 {
 		flags = append(flags, "--allow-env="+strings.Join(p.Env, ","))
@@ -140,12 +140,12 @@ func (s *Schedule) IsEmpty() bool {
 	return s == nil || (s.Cron == "" && s.Interval == "")
 }
 
-// AgentDir returns the on-disk directory for an agent under dataDir.
-func AgentDir(dataDir, id string) string {
+// OperatorDir returns the on-disk directory for an operator under dataDir.
+func OperatorDir(dataDir, id string) string {
 	return filepath.Join(dataDir, "agents", id)
 }
 
-// PiDir returns the agent's isolated pi config dir (.pi).
+// PiDir returns the operator's isolated pi config dir (.pi).
 func PiDir(dataDir, id string) string {
-	return filepath.Join(AgentDir(dataDir, id), ".pi")
+	return filepath.Join(OperatorDir(dataDir, id), ".pi")
 }

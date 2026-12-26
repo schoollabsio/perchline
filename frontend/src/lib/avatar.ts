@@ -1,4 +1,4 @@
-// Avatar palette — deterministic color pairs per agent id (same id, same color).
+// Avatar palette — deterministic color pairs per operator id (same id, same color).
 const PALETTES: [string, string][] = [
   ['#6CA9A8', '#11211c'], // teal
   ['#E8C07A', '#3a2a06'], // warm

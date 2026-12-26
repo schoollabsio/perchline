@@ -1,4 +1,4 @@
-// Typed client for Perchline's AI chat panel (/v1/chat).
+// Typed client for Perchline's AI chat panel (/v2/chat).
 
 export interface ChatToolCall {
   id: string
@@ -29,14 +29,14 @@ export interface ChatHistory {
 }
 
 export async function loadChat(): Promise<ChatHistory> {
-  const res = await fetch('/v1/chat', { headers: { Accept: 'application/json' } })
+  const res = await fetch('/v2/chat', { headers: { Accept: 'application/json' } })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const h = (await res.json()) as ChatHistory
   return { ...h, messages: h.messages ?? [], proposals: h.proposals ?? [] }
 }
 
 export async function resetChat(): Promise<ChatHistory> {
-  const res = await fetch('/v1/chat/reset', { method: 'POST', headers: { Accept: 'application/json' } })
+  const res = await fetch('/v2/chat/reset', { method: 'POST', headers: { Accept: 'application/json' } })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const h = (await res.json()) as ChatHistory
   return { ...h, messages: h.messages ?? [], proposals: h.proposals ?? [] }
@@ -91,7 +91,7 @@ export async function sendChat(opts: {
   signal?: AbortSignal
   onEvent: (ev: ChatEvent) => void
 }): Promise<void> {
-  const res = await fetch('/v1/chat/message', {
+  const res = await fetch('/v2/chat/message', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify({
@@ -115,7 +115,7 @@ export async function sendChat(opts: {
 
 export interface Proposal {
   id: string
-  kind: 'agent_create' | 'agent_update' | 'agent_delete' | 'provider_create' | 'provider_update' | 'provider_delete'
+  kind: 'operator_create' | 'operator_update' | 'operator_delete' | 'provider_create' | 'provider_update' | 'provider_delete'
   target: string
   description: string
   body: any
@@ -125,7 +125,7 @@ export interface Proposal {
 }
 
 export async function approveProposal(proposalId: string, action: 'apply' | 'reject'): Promise<{ proposal: Proposal; result?: any; error?: string }> {
-  const res = await fetch('/v1/chat/approve', {
+  const res = await fetch('/v2/chat/approve', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ proposal_id: proposalId, action }),

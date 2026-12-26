@@ -91,7 +91,7 @@ func TestExecuteFakepiEndToEnd(t *testing.T) {
 
 	dataDir := t.TempDir()
 	st := store.NewMemory()
-	agent := &perchline.Agent{
+	operator := &perchline.Operator{
 		ID:         "email-digest",
 		Name:       "Email Digest",
 		Prompt:     "Summarize the inbox",
@@ -101,7 +101,7 @@ func TestExecuteFakepiEndToEnd(t *testing.T) {
 		Enabled:    true,
 		Source:     perchline.SourceYAML,
 	}
-	if err := st.CreateAgent(context.Background(), agent); err != nil {
+	if err := st.CreateOperator(context.Background(), operator); err != nil {
 		t.Fatal(err)
 	}
 
@@ -163,7 +163,7 @@ func TestExecuteFakepiEndToEnd(t *testing.T) {
 		t.Fatalf("no text event recorded; got %d events", len(events))
 	}
 
-	// prepareAgent wrote the pi config + extension into the agent dir.
+	// prepareOperator wrote the pi config + extension into the operator dir.
 	cfgPath := filepath.Join(dataDir, "agents", "email-digest", ".pi", "config.json")
 	if _, err := os.Stat(cfgPath); err != nil {
 		t.Fatalf("pi config not written: %v", err)

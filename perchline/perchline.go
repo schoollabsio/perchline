@@ -68,10 +68,10 @@ type Server struct {
 
 // Job is one unit of work enqueued for a worker.
 type Job struct {
-	RunID   string
-	AgentID string
-	Input   string
-	Trigger string
+	RunID      string
+	OperatorID string
+	Input      string
+	Trigger    string
 }
 
 // sortedKeys returns the keys of a map in ascending order (for deterministic
@@ -87,15 +87,15 @@ func sortedKeys[V any](m map[string]V) []string {
 
 // InitResult reports what a boot-time config seed did (or did not do).
 type InitResult struct {
-	Seeded  int  // agents created from the file
+	Seeded  int  // operators created from the file
 	SeededP int  // registry entries created from the file
-	Skipped bool // the store already held agents — the file was not applied
+	Skipped bool // the store already held operators — the file was not applied
 }
 
-// ReloadResult reports what a manual reload did. Agent content is never
+// ReloadResult reports what a manual reload did. Operator content is never
 // reconciled from the file — the file is derived FROM the store.
 type ReloadResult struct {
-	Loaded  int  `json:"loaded"`  // agents written to the canonical snapshot
+	Loaded  int  `json:"loaded"`  // operators written to the canonical snapshot
 	Synced  bool `json:"synced"`  // the snapshot file was written
 	Skipped bool `json:"skipped"` // snapshot write was refused (e.g. resolved imports)
 }
@@ -282,32 +282,32 @@ func (s *Server) unregisterCancel(runID string) {
 	delete(s.cancels, runID)
 }
 
-// Invoke enqueues an agent invocation and returns the reserved run id.
-func (s *Server) Invoke(ctx context.Context, agentID, input, trigger string) (*Run, error) {
-	a, err := s.store.GetAgent(ctx, agentID)
+// Invoke enqueues an operator invocation and returns the reserved run id.
+func (s *Server) Invoke(ctx context.Context, operatorID, input, trigger string) (*Run, error) {
+	a, err := s.store.GetOperator(ctx, operatorID)
 	if err != nil {
 		return nil, err
 	}
 	if a.Deleted() {
-		return nil, ErrAgentNotFound
+		return nil, ErrOperatorNotFound
 	}
 	if !a.Enabled {
-		return nil, ErrAgentDisabled
+		return nil, ErrOperatorDisabled
 	}
 	now := time.Now().UTC()
 	r := &Run{
-		ID:        newID(),
-		AgentID:   agentID,
-		Trigger:   trigger,
-		Input:     input,
-		Status:    StatusPending,
-		StartedAt: &now,
+		ID:         newID(),
+		OperatorID: operatorID,
+		Trigger:    trigger,
+		Input:      input,
+		Status:     StatusPending,
+		StartedAt:  &now,
 	}
 	if err := s.store.InsertRun(ctx, r); err != nil {
 		return nil, err
 	}
 	select {
-	case s.jobs <- Job{RunID: r.ID, AgentID: agentID, Input: input, Trigger: trigger}:
+	case s.jobs <- Job{RunID: r.ID, OperatorID: operatorID, Input: input, Trigger: trigger}:
 		s.queued.Add(1)
 	default:
 		return nil, ErrQueueFull
@@ -318,7 +318,7 @@ func (s *Server) Invoke(ctx context.Context, agentID, input, trigger string) (*R
 // InitFromConfig seeds the store from the passed YAML config file. It is the
 // ONLY time the file is applied: the passed YAML is an init source, never
 // re-applied after boot — the store is authoritative afterward. If the store
-// already holds agents, the file is not applied.
+// already holds operators, the file is not applied.
 func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 	if s.configPath == "" {
 		return &InitResult{}, nil
@@ -330,7 +330,7 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 	if cfg.Strict {
 		logf("perchline: ignoring strict: true — the store is authoritative; the file is never reconciled (init source only)")
 	}
-	existing, err := s.store.ListAgents(ctx, ListOpts{})
+	existing, err := s.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
 		return nil, err
 	}
@@ -348,12 +348,12 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 		}
 		res.SeededP++
 	}
-	for i := range cfg.Agents {
-		def := cfg.Agents[i]
+	for i := range cfg.Operators {
+		def := cfg.Operators[i]
 		a := def.Resolve(cfg.Defaults, cfg.Libraries, s.opts.DataDir)
 		a.CreatedAt = time.Now().UTC()
 		a.UpdatedAt = a.CreatedAt
-		if err := s.store.CreateAgent(ctx, a); err != nil {
+		if err := s.store.CreateOperator(ctx, a); err != nil {
 			return nil, err
 		}
 		res.Seeded++
@@ -362,14 +362,14 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 	return res, nil
 }
 
-// SyncAgentsFile writes the store's current (non-deleted) agents as the
+// SyncOperatorsFile writes the store's current (non-deleted) operators as the
 // canonical YAML snapshot at <dataDir>/agents.yaml. Returns the number of
-// agents written, or an error. Callers must not fail a mutation when this
+// operators written, or an error. Callers must not fail a mutation when this
 // fails — the file is a convenience mirror of the store.
-func (s *Server) SyncAgentsFile(ctx context.Context) (int, error) {
+func (s *Server) SyncOperatorsFile(ctx context.Context) (int, error) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
-	agents, err := s.store.ListAgents(ctx, ListOpts{})
+	operators, err := s.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
 		return 0, err
 	}
@@ -377,7 +377,7 @@ func (s *Server) SyncAgentsFile(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	cfg, err := ConfigFromAgents(agents, providers)
+	cfg, err := ConfigFromOperators(operators, providers)
 	if err != nil {
 		return 0, err
 	}
@@ -385,14 +385,14 @@ func (s *Server) SyncAgentsFile(ctx context.Context) (int, error) {
 	if err := WriteConfigYAML(path, cfg); err != nil {
 		return 0, err
 	}
-	return len(cfg.Agents), nil
+	return len(cfg.Operators), nil
 }
 
 // Reload writes the canonical YAML snapshot from the store and re-arms
 // schedules. It never reconciles the file back into the store.
 func (s *Server) Reload(ctx context.Context) (*ReloadResult, error) {
 	res := &ReloadResult{}
-	synced, err := s.SyncAgentsFile(ctx)
+	synced, err := s.SyncOperatorsFile(ctx)
 	if err != nil {
 		// A write failure is reported but must not fail the reload.
 		res.Skipped = true

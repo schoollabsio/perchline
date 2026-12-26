@@ -13,7 +13,7 @@ import (
 	"github.com/schoollabsio/perchline/piadapter"
 )
 
-// executor runs a single agent against pi. It owns workspace prep, pi
+// executor runs a single operator against pi. It owns workspace prep, pi
 // config/env building, spawn, event collection, and run recording.
 type executor struct {
 	dataDir    string
@@ -27,28 +27,28 @@ type executor struct {
 	baseURL string
 }
 
-// extensionFile is the .pi/extensions/ file to load for this agent:
-// delegate.ts when the agent may delegate, deno_run.ts otherwise.
-func (a *Agent) extensionFile() string {
+// extensionFile is the .pi/extensions/ file to load for this operator:
+// delegate.ts when the operator may delegate, deno_run.ts otherwise.
+func (a *Operator) extensionFile() string {
 	if len(a.DelegateTargets) > 0 {
 		return "delegate.ts"
 	}
 	return "deno_run.ts"
 }
 
-// extensionSource is the embedded source for the agent's chosen extension.
-func (a *Agent) extensionSource() string {
+// extensionSource is the embedded source for the operator's chosen extension.
+func (a *Operator) extensionSource() string {
 	if len(a.DelegateTargets) > 0 {
 		return delegateTS
 	}
 	return denoRunTS
 }
 
-// executeAgentRun runs one already-reserved agent invocation end-to-end and
+// executeOperatorRun runs one already-reserved operator invocation end-to-end and
 // records the outcome on r: each event is persisted to the store and fanned
 // out over the SSE hub, and the final run is written back. It delegates the
 // pi-driving to drive, supplying store+hub sinks.
-func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
+func (e *executor) executeOperatorRun(ctx context.Context, r *Run, a *Operator) {
 	// Load the shared provider registry at launch time so CRUD changes apply
 	// immediately to every run.
 	registry, err := e.store.ListProviders(ctx)
@@ -67,12 +67,12 @@ func (e *executor) executeAgentRun(ctx context.Context, r *Run, a *Agent) {
 	)
 }
 
-// drive runs one agent invocation against pi end-to-end. It prepares the
+// drive runs one operator invocation against pi end-to-end. It prepares the
 // workspace, spawns pi, sends the task, and reports each event through emit
 // and the terminal result through finish. It performs no persistence itself:
-// callers supply store+hub+SSE behavior (executeAgentRun) or a JSONL stream
-// (the container runner, via RunAgent). settle runs exactly once.
-func (e *executor) drive(ctx context.Context, a *Agent, r *Run, providers map[string]CustomProvider,
+// callers supply store+hub+SSE behavior (executeOperatorRun) or a JSONL stream
+// (the container runner, via RunOperator). settle runs exactly once.
+func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map[string]CustomProvider,
 	emit func(*RunEvent), finish func(*Run)) {
 
 	if a.MaxRuntime != "" {
@@ -96,7 +96,7 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run, providers map[st
 	}
 
 	// Prepare workspace + pi config.
-	if err := e.prepareAgent(a, providers); err != nil {
+	if err := e.prepareOperator(a, providers); err != nil {
 		settle(StatusError, "", err.Error(), 0, 0, 0)
 		e.logError("prepare %s: %v", a.ID, err)
 		return
@@ -236,10 +236,10 @@ func (e *executor) drive(ctx context.Context, a *Agent, r *Run, providers map[st
 	_ = client.Wait() // reap (idempotent)
 }
 
-// prepareAgent ensures the agent's on-disk layout exists and writes its pi
+// prepareOperator ensures the operator's on-disk layout exists and writes its pi
 // config and the deno_run.ts extension into .pi/.
-func (e *executor) prepareAgent(a *Agent, providers map[string]CustomProvider) error {
-	dir := AgentDir(e.dataDir, a.ID)
+func (e *executor) prepareOperator(a *Operator, providers map[string]CustomProvider) error {
+	dir := OperatorDir(e.dataDir, a.ID)
 	for _, sub := range []string{"workspace", "out", filepath.Join(".pi", "extensions"), filepath.Join(".pi", "agent")} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			return err
@@ -254,7 +254,7 @@ func (e *executor) prepareAgent(a *Agent, providers map[string]CustomProvider) e
 	cfg := piConfig{
 		Model:      a.Model,
 		ModelOpts:  a.ModelOpts,
-		System:     agentSystemPrompt(a),
+		System:     operatorSystemPrompt(a),
 		Extensions: []string{a.extensionFile()},
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
@@ -264,7 +264,7 @@ func (e *executor) prepareAgent(a *Agent, providers map[string]CustomProvider) e
 	if err := os.WriteFile(filepath.Join(dir, ".pi", "config.json"), b, 0o644); err != nil {
 		return err
 	}
-	// Write pi's models.json when the agent carries a custom provider. This
+	// Write pi's models.json when the operator carries a custom provider. This
 	// file carries no secrets — apiKey is the "$<ENV_VAR>" reference pi
 	// resolves from its own environment at request time.
 	customProvider := resolveCustomProvider(a)
@@ -281,8 +281,8 @@ func (e *executor) prepareAgent(a *Agent, providers map[string]CustomProvider) e
 }
 
 // spawnPi builds the launch env and starts pi.
-func (e *executor) spawnPi(ctx context.Context, a *Agent, providers map[string]CustomProvider) (*piadapter.Client, *exec.Cmd, error) {
-	dir := AgentDir(e.dataDir, a.ID)
+func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[string]CustomProvider) (*piadapter.Client, *exec.Cmd, error) {
+	dir := OperatorDir(e.dataDir, a.ID)
 	extPath := filepath.Join(dir, ".pi", "extensions", a.extensionFile())
 
 	allowFlags := a.Permissions.DenoFlags(dir)
@@ -292,13 +292,13 @@ func (e *executor) spawnPi(ctx context.Context, a *Agent, providers map[string]C
 	}
 
 	env := DenoEnvArgs(allowFlags, imports, e.denoBinary)
-	env = append(env, e.agentEnv(ctx, a)...)
+	env = append(env, e.operatorEnv(ctx, a)...)
 	env = append(env, e.providerKeys(ctx)...)
 	env = append(env, CustomProviderEnv(ctx, e.store, providers, resolveCustomProvider(a))...)
 	// pi reads its agent dir (where models.json lives) from PI_CODING_AGENT_DIR.
 	env = append(env, "PI_CODING_AGENT_DIR="+filepath.Join(dir, ".pi", "agent"))
-	// Delegate agents get the server base URL + whitelist so the delegate
-	// extension can call /v1/agents/{id}/delegate. In container mode these
+	// Delegate operators get the server base URL + whitelist so the delegate
+	// extension can call /v2/operators/{id}/delegate. In container mode these
 	// come from the container env (docker -e), so nothing to set here.
 	if len(a.DelegateTargets) > 0 && e.baseURL != "" {
 		env = append(env, "PERCHLINE_BASE_URL="+e.baseURL)
@@ -306,7 +306,7 @@ func (e *executor) spawnPi(ctx context.Context, a *Agent, providers map[string]C
 	}
 
 	// Resolve the provider explicitly so pi routes to the right backend.
-	provider := resolveProviderForAgent(a.Provider, a.Model)
+	provider := resolveProviderForOperator(a.Provider, a.Model)
 
 	cfg := piadapter.LaunchConfig{
 		Binary:       e.piBinary,
@@ -315,15 +315,15 @@ func (e *executor) spawnPi(ctx context.Context, a *Agent, providers map[string]C
 		SessionDir:   filepath.Join(dir, ".pi"),
 		Provider:     provider,
 		Model:        a.Model,
-		SystemPrompt: agentSystemPrompt(a),
+		SystemPrompt: operatorSystemPrompt(a),
 		Env:          env,
 	}
 	return piadapter.StartProcess(cfg)
 }
 
-// agentEnv passes through the agent's allowed env vars, resolved from the
+// operatorEnv passes through the operator's allowed env vars, resolved from the
 // shared secret store (default-deny: only vars listed in Permissions.Env).
-func (e *executor) agentEnv(ctx context.Context, a *Agent) []string {
+func (e *executor) operatorEnv(ctx context.Context, a *Operator) []string {
 	var out []string
 	for _, name := range a.Permissions.Env {
 		if v, ok := resolveSecretValue(ctx, e.store, name); ok && v != "" {
@@ -368,7 +368,7 @@ func (e *executor) logError(format string, args ...any) {
 	}
 }
 
-// piConfig is the subset of pi's config Perchline writes per agent.
+// piConfig is the subset of pi's config Perchline writes per operator.
 type piConfig struct {
 	Model      string    `json:"model,omitempty"`
 	ModelOpts  ModelOpts `json:"model_opts,omitempty"`
@@ -398,9 +398,9 @@ func DenoEnvArgs(allowFlags []string, imports map[string]string, denoBinary stri
 
 // --- event extraction helpers ---
 
-// agentSystemPrompt combines the agent's instruction prompt with any
+// operatorSystemPrompt combines the operator's instruction prompt with any
 // additional model_opts.system into pi's single system prompt.
-func agentSystemPrompt(a *Agent) string {
+func operatorSystemPrompt(a *Operator) string {
 	var sb strings.Builder
 	if p := strings.TrimSpace(a.Prompt); p != "" {
 		sb.WriteString(p)

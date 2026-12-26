@@ -125,7 +125,7 @@ func TestProviderProblems(t *testing.T) {
 		{"no models", "radiance", entryRegistry(withModels(base, nil)), "inkling-2-mini", true},
 		{"model not in models", "radiance", entryRegistry(base), "not-in-catalog", true},
 		{"built-in provider not validated", "openrouter", map[string]perchline.CustomProvider{}, "thinkingmachines/inkling-2-small:low", false},
-		{"empty agent not validated", "", map[string]perchline.CustomProvider{}, "", false},
+		{"empty operator not validated", "", map[string]perchline.CustomProvider{}, "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

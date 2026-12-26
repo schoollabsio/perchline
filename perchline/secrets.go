@@ -26,7 +26,7 @@ func validSecretName(name string) bool {
 }
 
 // standardSecretEnvVars are the API-key env vars Perchline passes through to pi
-// for the built-in providers, regardless of which agent uses them.
+// for the built-in providers, regardless of which operator uses them.
 var standardSecretEnvVars = []string{
 	"ANTHROPIC_API_KEY",
 	"OPENAI_API_KEY",
@@ -35,7 +35,7 @@ var standardSecretEnvVars = []string{
 }
 
 // knownSecretNames returns the union of every secret name Perchline manages:
-// the api_key_env of every shared provider, every agent's declared
+// the api_key_env of every shared provider, every operator's declared
 // Permissions.Env, the API-key env var of every built-in provider in use,
 // and the standard provider keys.
 func (s *Server) knownSecretNames(ctx context.Context) ([]string, error) {
@@ -51,11 +51,11 @@ func (s *Server) knownSecretNames(ctx context.Context) ([]string, error) {
 		}
 	}
 
-	agents, err := s.store.ListAgents(ctx, ListOpts{})
+	operators, err := s.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range agents {
+	for _, a := range operators {
 		for _, name := range a.Permissions.Env {
 			if name = strings.TrimSpace(name); name != "" {
 				names[name] = true
@@ -67,7 +67,7 @@ func (s *Server) knownSecretNames(ctx context.Context) ([]string, error) {
 	}
 
 	// The four standard built-in provider keys are always manageable, even
-	// if no agent currently uses them.
+	// if no operator currently uses them.
 	for _, name := range standardSecretEnvVars {
 		names[name] = true
 	}

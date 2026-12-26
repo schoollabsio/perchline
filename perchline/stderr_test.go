@@ -41,7 +41,7 @@ func TestDockerLauncherLogsContainerStderr(t *testing.T) {
 		"  exit 0\n" +
 		"fi\n" +
 		"cat >/dev/null\n" +
-		"echo '{\"kind\":\"finish\",\"run\":{\"id\":\"run-42\",\"agent_id\":\"agent\",\"trigger\":\"http\",\"status\":\"ok\"}}'\n" +
+		"echo '{\"kind\":\"finish\",\"run\":{\"id\":\"run-42\",\"operator_id\":\"operator\",\"trigger\":\"http\",\"status\":\"ok\"}}'\n" +
 		"echo 'the real pi error' >&2\n" +
 		"exit 0\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {

@@ -33,7 +33,7 @@ func seedChatProposal(t *testing.T, dataDir string, p perchline.Proposal) {
 	}
 }
 
-func TestApproveProposalAppliesAgentCreate(t *testing.T) {
+func TestApproveProposalAppliesOperatorCreate(t *testing.T) {
 	dataDir := t.TempDir()
 	st := store.NewMemory()
 	srv, err := perchline.New(perchline.Options{DataDir: dataDir, MaxConc: 2, Store: st})
@@ -51,14 +51,14 @@ func TestApproveProposalAppliesAgentCreate(t *testing.T) {
 	body, _ := json.Marshal(a)
 	seedChatProposal(t, dataDir, perchline.Proposal{
 		ID:          "prop_1",
-		Kind:        "agent_create",
+		Kind:        "operator_create",
 		Target:      "seeded",
-		Description: "Create agent seeded",
+		Description: "Create operator seeded",
 		Body:        json.RawMessage(body),
 		Status:      "pending",
 	})
 
-	status, resp := doJSON(t, ts, http.MethodPost, "/v1/chat/approve", map[string]any{"proposal_id": "prop_1", "action": "apply"})
+	status, resp := doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "prop_1", "action": "apply"})
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", status, resp)
 	}
@@ -66,18 +66,107 @@ func TestApproveProposalAppliesAgentCreate(t *testing.T) {
 		t.Fatalf("response = %s", resp)
 	}
 
-	// Agent was created.
-	if _, err := st.GetAgent(context.Background(), "seeded"); err != nil {
-		t.Fatalf("agent not created: %v", err)
+	// Operator was created.
+	if _, err := st.GetOperator(context.Background(), "seeded"); err != nil {
+		t.Fatalf("operator not created: %v", err)
 	}
 
 	// Idempotent: approving again does not re-apply.
-	status, resp = doJSON(t, ts, http.MethodPost, "/v1/chat/approve", map[string]any{"proposal_id": "prop_1", "action": "apply"})
+	status, resp = doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "prop_1", "action": "apply"})
 	if status != http.StatusOK {
 		t.Fatalf("idempotent status = %d, want 200 (%s)", status, resp)
 	}
 	if !strings.Contains(string(resp), `"applied"`) {
 		t.Fatalf("idempotent response = %s", resp)
+	}
+}
+
+// TestApproveProposalMigratesLegacyOperatorCreate is an upgrade regression
+// test: a chat.json saved by the pre-rename version still contains the old
+// "agent_*" proposal kinds. Approving one of those pending proposals must
+// migrate the kind and apply it, not fail with "unknown proposal kind".
+func TestApproveProposalMigratesLegacyOperatorCreate(t *testing.T) {
+	dataDir := t.TempDir()
+	st := store.NewMemory()
+
+	// A chat.json exactly as written before the rename: pending proposals
+	// carry the legacy "agent_*" kinds.
+	preUpgrade := map[string]any{
+		"messages": []any{},
+		"proposals": []any{map[string]any{
+			"id":          "prop_legacy",
+			"kind":        "agent_create",
+			"target":      "legacy-op",
+			"description": "Create operator legacy-op",
+			"body": map[string]any{
+				"id":      "legacy-op",
+				"name":    "Legacy Op",
+				"prompt":  "Do work",
+				"model":   "anthropic/claude-sonnet-4-6",
+				"enabled": true,
+			},
+			"created_at": "2025-01-01T00:00:00Z",
+			"status":     "pending",
+		}},
+	}
+	preUpgradeJSON, err := json.Marshal(preUpgrade)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "chat.json"), preUpgradeJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := perchline.New(perchline.Options{DataDir: dataDir, MaxConc: 2, Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Stop() })
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// The chat history API must report the migrated kind for the pre-upgrade
+	// proposal, so the drawer shows a pending proposal it can still approve.
+	status, resp := doJSON(t, ts, http.MethodGet, "/v2/chat", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /v2/chat status = %d, want 200 (%s)", status, resp)
+	}
+	if !strings.Contains(string(resp), `"kind":"operator_create"`) {
+		t.Fatalf("chat history does not report the migrated kind: %s", resp)
+	}
+	if strings.Contains(string(resp), `"agent_create"`) {
+		t.Fatalf("chat history still serves the legacy kind: %s", resp)
+	}
+
+	status, resp = doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "prop_legacy", "action": "apply"})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", status, resp)
+	}
+	if strings.Contains(string(resp), "unknown proposal kind") || strings.Contains(string(resp), `"failed"`) {
+		t.Fatalf("legacy proposal kind was not migrated: %s", resp)
+	}
+	if !strings.Contains(string(resp), `"applied"`) {
+		t.Fatalf("response = %s, want status applied", resp)
+	}
+
+	// The operator was created by the migrated proposal.
+	if _, err := st.GetOperator(context.Background(), "legacy-op"); err != nil {
+		t.Fatalf("operator not created: %v", err)
+	}
+
+	// The persisted history now uses the canonical kind.
+	saved, err := os.ReadFile(filepath.Join(dataDir, "chat.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), `"operator_create"`) {
+		t.Fatalf("saved chat history does not use the canonical kind: %s", saved)
+	}
+	if strings.Contains(string(saved), `"agent_create"`) {
+		t.Fatalf("saved chat history still contains the legacy kind: %s", saved)
 	}
 }
 
@@ -98,28 +187,28 @@ func TestApproveProposalRejects(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{"id": "gone", "name": "Gone", "prompt": "Do work", "model": "anthropic/claude-sonnet-4-6"})
 	seedChatProposal(t, dataDir, perchline.Proposal{
 		ID:          "prop_2",
-		Kind:        "agent_create",
+		Kind:        "operator_create",
 		Target:      "gone",
-		Description: "Create agent gone",
+		Description: "Create operator gone",
 		Body:        json.RawMessage(body),
 		Status:      "pending",
 	})
 
-	status, resp := doJSON(t, ts, http.MethodPost, "/v1/chat/approve", map[string]any{"proposal_id": "prop_2", "action": "reject"})
+	status, resp := doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "prop_2", "action": "reject"})
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (%s)", status, resp)
 	}
 	if !strings.Contains(string(resp), `"rejected"`) {
 		t.Fatalf("response = %s", resp)
 	}
-	if _, err := st.GetAgent(context.Background(), "gone"); err == nil {
-		t.Fatal("agent should not be created when rejected")
+	if _, err := st.GetOperator(context.Background(), "gone"); err == nil {
+		t.Fatal("operator should not be created when rejected")
 	}
 }
 
 func TestApproveProposalNotFound(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	status, _ := doJSON(t, ts, http.MethodPost, "/v1/chat/approve", map[string]any{"proposal_id": "nope", "action": "apply"})
+	status, _ := doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "nope", "action": "apply"})
 	if status != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", status)
 	}
@@ -192,7 +281,7 @@ func TestChatCompaction(t *testing.T) {
 
 	payload := map[string]any{"provider": "fake", "model": "tiny", "content": "please continue"}
 	bodyIn, _ := json.Marshal(payload)
-	resp, err := http.Post(ts.URL+"/v1/chat/message", "application/json", strings.NewReader(string(bodyIn)))
+	resp, err := http.Post(ts.URL+"/v2/chat/message", "application/json", strings.NewReader(string(bodyIn)))
 	if err != nil {
 		t.Fatal(err)
 	}
