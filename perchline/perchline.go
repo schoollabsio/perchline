@@ -41,6 +41,8 @@ type Options struct {
 }
 
 // Server is the Perchline control tower: store + executor + job queue + scheduler.
+// The domain logic lives on small collaborators (SecretsManager, ConfigSync)
+// composed here; Server itself stays lifecycle/orchestration only.
 type Server struct {
 	opts       Options
 	store      Store
@@ -49,6 +51,8 @@ type Server struct {
 	denoBinary string
 	configPath string
 
+	secrets      *SecretsManager
+	configSync   *ConfigSync
 	jobs         chan Job
 	maxConc      int
 	sched        *scheduler
@@ -56,7 +60,6 @@ type Server struct {
 	logCloser    io.Closer
 	launcher     ContainerLauncher
 	wg           sync.WaitGroup
-	syncMu       sync.Mutex
 	running      atomic.Int64
 	queued       atomic.Int64
 	cancels      map[string]context.CancelFunc
@@ -196,6 +199,8 @@ func New(opts Options) (*Server, error) {
 		}
 	}
 	s.sched = newScheduler(s)
+	s.secrets = NewSecretsManager(s.store)
+	s.configSync = NewConfigSync(s.store, opts.DataDir, s.sched)
 	return s, nil
 }
 
@@ -207,7 +212,7 @@ func (s *Server) Store() Store { return s.store }
 func (s *Server) Start(ctx context.Context) error {
 	s.startWorkers()
 	s.sched.start()
-	s.rearmSchedules(ctx)
+	s.configSync.rearm(ctx)
 	if s.launcher != nil && s.opts.ReaperInterval > 0 {
 		s.reaperCtx, s.reaperCancel = context.WithCancel(context.Background())
 		go s.reaperLoop(s.reaperCtx)
@@ -358,38 +363,22 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 		}
 		res.Seeded++
 	}
-	s.rearmSchedules(ctx)
+	s.configSync.rearm(ctx)
 	return res, nil
 }
 
-// SyncOperatorsFile writes the store's current (non-deleted) operators as the
-// canonical YAML snapshot at <dataDir>/agents.yaml. Returns the number of
-// operators written, or an error. Callers must not fail a mutation when this
-// fails — the file is a convenience mirror of the store.
+// SyncOperatorsFile is a thin delegation to the ConfigSync collaborator: it
+// writes the store's current (non-deleted) operators as the canonical YAML
+// snapshot at <dataDir>/agents.yaml and returns the number of operators
+// written, or an error. Callers must not fail a mutation when this fails —
+// the file is a convenience mirror of the store.
 func (s *Server) SyncOperatorsFile(ctx context.Context) (int, error) {
-	s.syncMu.Lock()
-	defer s.syncMu.Unlock()
-	operators, err := s.store.ListOperators(ctx, ListOpts{})
-	if err != nil {
-		return 0, err
-	}
-	providers, err := s.store.ListProviders(ctx)
-	if err != nil {
-		return 0, err
-	}
-	cfg, err := ConfigFromOperators(operators, providers)
-	if err != nil {
-		return 0, err
-	}
-	path := filepath.Join(s.opts.DataDir, "agents.yaml")
-	if err := WriteConfigYAML(path, cfg); err != nil {
-		return 0, err
-	}
-	return len(cfg.Operators), nil
+	return s.configSync.OperatorsFile(ctx)
 }
 
 // Reload writes the canonical YAML snapshot from the store and re-arms
-// schedules. It never reconciles the file back into the store.
+// schedules, through the ConfigSync collaborator. It never reconciles the
+// file back into the store.
 func (s *Server) Reload(ctx context.Context) (*ReloadResult, error) {
 	res := &ReloadResult{}
 	synced, err := s.SyncOperatorsFile(ctx)
@@ -400,7 +389,7 @@ func (s *Server) Reload(ctx context.Context) (*ReloadResult, error) {
 		res.Synced = true
 		res.Loaded = synced
 	}
-	s.rearmSchedules(ctx)
+	s.configSync.rearm(ctx)
 	return res, nil
 }
 
