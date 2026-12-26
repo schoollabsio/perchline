@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type Secret } from '../lib/api'
+import { errMessage } from '../lib/errors'
 
 export function SecretForm({
   secret,
@@ -29,7 +30,7 @@ export function SecretForm({
       setValue('')
       onSaved()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     } finally {
       setSaving(false)
     }

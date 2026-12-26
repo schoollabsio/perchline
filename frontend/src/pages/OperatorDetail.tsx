@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
+import { errMessage } from '../lib/errors'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from '../components/library/Avatar'
 import { scheduleLabel } from '../lib/operators'
@@ -28,25 +30,18 @@ function renderPermissions(operator: OperatorView) {
 }
 
 export function OperatorDetail({ operatorId }: { operatorId: string }) {
-  const [operator, setOperator] = useState<OperatorView | null>(null)
   const [operators, setOperators] = useState<OperatorView[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
   const [editing, setEditing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
-      setOperator(await api.operator(operatorId))
-      setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      setOperator(null)
-    }
-  }, [operatorId])
+  const { data: operator, error, reload, setError, setData } = usePollingResource(
+    () => api.operator(operatorId),
+    POLL_INTERVALS.normal,
+    { deps: [operatorId], clearOnError: true },
+  )
 
   useEffect(() => {
-    load()
     api
       .providers()
       .then((p) => setProviders(p))
@@ -55,17 +50,15 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
       .operators()
       .then((a) => setOperators(a))
       .catch(() => setOperators([]))
-    const t = setInterval(load, 4000)
-    return () => clearInterval(t)
-  }, [load])
+  }, [])
 
   const toggleEnable = async () => {
     if (!operator) return
     try {
       const updated = await api.update(operator.id, { enabled: !operator.enabled })
-      setOperator(updated)
+      setData(updated)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     }
   }
 
@@ -78,7 +71,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
       await api.delete(operator.id)
       navigate('/operators')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
       setDeleting(false)
     }
   }
@@ -151,7 +144,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
                 providers={providers}
                 onSaved={() => {
                   setEditing(false)
-                  load()
+                  reload()
                 }}
                 onCancel={() => setEditing(false)}
               />

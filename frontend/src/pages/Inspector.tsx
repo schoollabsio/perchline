@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type OperatorView, type Run } from '../lib/api'
+import { errMessage } from '../lib/errors'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { Badge, statusToBadge } from '../components/Badge'
 import { Panel } from '../components/Panel'
 import { navigate } from '../lib/router'
@@ -8,6 +10,12 @@ import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from '../components/library/Avatar'
 
 const PAGE_SIZE = 25
+
+/** What the timeline renders: the operators it labels runs with, and the runs. */
+interface Timeline {
+  operators: OperatorView[] | null
+  runs: Run[]
+}
 
 /** Newest first; runs without a started_at sink to the bottom. */
 function sortRuns(a: Run, b: Run): number {
@@ -33,34 +41,22 @@ function mergeRuns(prev: Run[], page: Run[]): Run[] {
  * disturbing the scroll position. Clicking a run navigates to its detail page.
  */
 export function Inspector() {
-  const [operators, setOperators] = useState<OperatorView[] | null>(null)
-  const [runs, setRuns] = useState<Run[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [loadingInitial, setLoadingInitial] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [exhausted, setExhausted] = useState(false)
   const sentinelRef = useRef<HTMLDivElement>(null)
 
-  // Fetch the newest page and merge it in. Used for the initial load and the
-  // periodic refresh — both are id-deduped merges, so overlap is harmless.
-  const load = useCallback(async () => {
-    try {
-      const [a, page] = await Promise.all([api.operators(), api.runs({ limit: PAGE_SIZE })])
-      setOperators(a)
-      setRuns((prev) => mergeRuns(prev, page))
-      setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setLoadingInitial(false)
-    }
-  }, [])
+  // A refresh merges the newest page into the list already on screen, so the older
+  // pages the user has scrolled to stay put.
+  const { data, error, setError, setData } = usePollingResource<Timeline>(
+    async (previous) => {
+      const [operators, page] = await Promise.all([api.operators(), api.runs({ limit: PAGE_SIZE })])
+      return { operators, runs: mergeRuns(previous?.runs ?? [], page) }
+    },
+    POLL_INTERVALS.normal,
+  )
 
-  useEffect(() => {
-    void load()
-    const t = setInterval(load, 4000)
-    return () => clearInterval(t)
-  }, [load])
+  const operators = data?.operators ?? null
+  const runs = data?.runs ?? []
 
   // Fetch the next older page. The cutoff is the oldest loaded run's started_at;
   // a run without one (pending) can't be paged past — treat it as the end.
@@ -74,14 +70,14 @@ export function Inspector() {
     setLoadingMore(true)
     try {
       const page = await api.runs({ limit: PAGE_SIZE, before: oldest.started_at })
-      setRuns((prev) => mergeRuns(prev, page))
+      setData((prev) => ({ operators: prev?.operators ?? null, runs: mergeRuns(prev?.runs ?? [], page) }))
       if (page.length < PAGE_SIZE) setExhausted(true)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     } finally {
       setLoadingMore(false)
     }
-  }, [runs, loadingMore, exhausted])
+  }, [runs, loadingMore, exhausted, setData])
 
   useEffect(() => {
     const el = sentinelRef.current
@@ -105,8 +101,8 @@ export function Inspector() {
     <main className="content">
       <Panel title="Timeline" right={right}>
         {error && <div className="empty">{error}</div>}
-        {loadingInitial && runs.length === 0 && <div className="empty">loading runs…</div>}
-        {!loadingInitial && runs.length === 0 && !error && <div className="empty">no runs yet</div>}
+        {data === null && !error && <div className="empty">loading runs…</div>}
+        {data !== null && runs.length === 0 && !error && <div className="empty">no runs yet</div>}
         <div className="tl-rail">
           {runs.map((r) => {
             const operator = operatorById.get(r.operator_id)

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
+import { errMessage } from '../lib/errors'
 
 const BUILTIN_PROVIDERS = ['anthropic', 'openai', 'gemini', 'google', 'openrouter']
 
@@ -193,7 +194,7 @@ export function OperatorForm({
       }
       onSaved()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     } finally {
       setSaving(false)
     }

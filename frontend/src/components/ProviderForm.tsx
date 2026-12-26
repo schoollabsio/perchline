@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type Provider, type ProviderModel } from '../lib/api'
+import { errMessage } from '../lib/errors'
 
 const APIS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
 const BUILTIN_NAMES = new Set(['anthropic', 'openai', 'gemini', 'google', 'openrouter'])
@@ -149,7 +150,7 @@ export function ProviderForm({
       }
       onSaved()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     } finally {
       setSaving(false)
     }

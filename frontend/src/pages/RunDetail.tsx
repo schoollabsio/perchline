@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, type OperatorView, type Run, type RunEvent } from '../lib/api'
+import { useEffect, useState } from 'react'
+import { api, type OperatorView, type Run } from '../lib/api'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { Badge, statusToBadge } from '../components/Badge'
 import { TriggerPill } from '../components/TriggerPill'
 import { SessionCard } from '../components/SessionCard'
@@ -19,34 +20,25 @@ function isActive(run: Run | null): boolean {
  * full chat otherwise.
  */
 export function RunDetail({ runId }: { runId: string }) {
-  const [run, setRun] = useState<Run | null>(null)
-  const [events, setEvents] = useState<RunEvent[] | null>(null)
   const [operators, setOperators] = useState<OperatorView[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [confirmingStop, setConfirmingStop] = useState(false)
 
-  const operator = operators?.find((a) => a.id === run?.operator_id) ?? null
+  const { data, error, reload: load } = usePollingResource(
+    async () => {
+      const [run, events] = await Promise.all([api.run(runId), api.events(runId)])
+      return { run, events }
+    },
+    POLL_INTERVALS.fast,
+    { deps: [runId] },
+  )
 
-  const load = useCallback(async () => {
-    try {
-      const [r, ev] = await Promise.all([api.run(runId), api.events(runId)])
-      setRun(r)
-      setEvents(ev)
-      setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    }
-  }, [runId])
+  const run = data?.run ?? null
+  const events = data?.events ?? null
+  const operator = operators?.find((a) => a.id === run?.operator_id) ?? null
 
   useEffect(() => {
     api.operators().then(setOperators).catch(() => setOperators([]))
   }, [])
-
-  useEffect(() => {
-    load()
-    const t = setInterval(load, 2000)
-    return () => clearInterval(t)
-  }, [load])
 
   // Auto-cancel the stop confirm after a few seconds.
   useEffect(() => {

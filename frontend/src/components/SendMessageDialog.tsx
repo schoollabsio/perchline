@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, ApiError, type OperatorView } from '../lib/api'
+import { api, type OperatorView } from '../lib/api'
+import { errMessage } from '../lib/errors'
 
 interface Props {
   open: boolean
@@ -38,7 +39,7 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
         setOperatorId(first?.id ?? '')
       })
       .catch((e) => {
-        if (alive) setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e))
+        if (alive) setError(errMessage(e))
       })
     return () => {
       alive = false
@@ -71,7 +72,7 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
       const res = await api.invoke(operatorId, input.trim())
       onSent(res.run_id)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
       setSending(false)
     }
   }
