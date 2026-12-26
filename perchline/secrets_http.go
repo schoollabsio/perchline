@@ -24,7 +24,7 @@ type secretsView struct {
 }
 
 // handleListSecrets returns the effective metadata for every known secret
-// name — provider keys, agents' declared Permissions.Env, and the four
+// name — provider keys, operators' declared Permissions.Env, and the four
 // standard built-in keys — with values excluded.
 func (s *Server) handleListSecrets(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
@@ -42,7 +42,7 @@ func (s *Server) handleListSecrets(w http.ResponseWriter, req *http.Request) {
 	for _, m := range stored {
 		byName[m.Name] = m
 	}
-	// Union of known names (provider keys, declared agent env, standard keys)
+	// Union of known names (provider keys, declared operator env, standard keys)
 	// and stored names — a stored-but-unreferenced secret is still managed,
 	// so it must appear (and be deletable) here.
 	names := map[string]bool{}

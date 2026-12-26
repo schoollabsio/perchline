@@ -94,7 +94,7 @@ func TestSPAFallbackServesIndexForUnknownPaths(t *testing.T) {
 
 func TestAPI404StaysPlainText(t *testing.T) {
 	ts := newUIServer(t, false)
-	status, body, _ := getRaw(t, ts, "/v1/nope")
+	status, body, _ := getRaw(t, ts, "/v2/nope")
 	if status != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", status)
 	}

@@ -24,15 +24,15 @@ func openSQLiteTemp(t *testing.T) *store.SQLite {
 	return db
 }
 
-// TestSQLiteAgentRoundTrip exercises the SQLite agents path. It is the
+// TestSQLiteOperatorRoundTrip exercises the SQLite agents path. It is the
 // regression guard for the 16-column vs 15-placeholder INSERT bug, which
 // only surfaced through the real store (the memory store never hit it).
-func TestSQLiteAgentRoundTrip(t *testing.T) {
+func TestSQLiteOperatorRoundTrip(t *testing.T) {
 	db := openSQLiteTemp(t)
 	defer db.Close()
 	ctx := context.Background()
 
-	a := &perchline.Agent{
+	a := &perchline.Operator{
 		ID:         "digest",
 		Name:       "Digest",
 		Prompt:     "Summarize the inbox",
@@ -42,13 +42,13 @@ func TestSQLiteAgentRoundTrip(t *testing.T) {
 		Enabled:    true,
 		Source:     perchline.SourceYAML,
 	}
-	if err := db.CreateAgent(ctx, a); err != nil {
-		t.Fatalf("create agent: %v", err)
+	if err := db.CreateOperator(ctx, a); err != nil {
+		t.Fatalf("create operator: %v", err)
 	}
 
-	got, err := db.GetAgent(ctx, "digest")
+	got, err := db.GetOperator(ctx, "digest")
 	if err != nil {
-		t.Fatalf("get agent: %v", err)
+		t.Fatalf("get operator: %v", err)
 	}
 	if got.ID != "digest" || got.Name != "Digest" || !got.Enabled || got.MaxRounds != 5 {
 		t.Fatalf("round-trip mismatch: %+v", got)
@@ -57,27 +57,27 @@ func TestSQLiteAgentRoundTrip(t *testing.T) {
 	// Update (INSERT OR REPLACE path).
 	got.Enabled = false
 	got.Description = "Inbox summarizer"
-	if err := db.UpdateAgent(ctx, got); err != nil {
-		t.Fatalf("update agent: %v", err)
+	if err := db.UpdateOperator(ctx, got); err != nil {
+		t.Fatalf("update operator: %v", err)
 	}
-	again, err := db.GetAgent(ctx, "digest")
+	again, err := db.GetOperator(ctx, "digest")
 	if err != nil {
 		t.Fatalf("get after update: %v", err)
 	}
 	if again.Enabled {
-		t.Fatalf("agent should be disabled after update")
+		t.Fatalf("operator should be disabled after update")
 	}
 	if again.Description != "Inbox summarizer" {
 		t.Fatalf("description not persisted: %q", again.Description)
 	}
 
 	// List.
-	list, err := db.ListAgents(ctx, perchline.ListOpts{})
+	list, err := db.ListOperators(ctx, perchline.ListOpts{})
 	if err != nil {
-		t.Fatalf("list agents: %v", err)
+		t.Fatalf("list operators: %v", err)
 	}
 	if len(list) != 1 || list[0].ID != "digest" {
-		t.Fatalf("list agents = %+v", list)
+		t.Fatalf("list operators = %+v", list)
 	}
 }
 
@@ -87,11 +87,11 @@ func TestSQLiteRunAndEvents(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 
-	a := &perchline.Agent{ID: "a", Name: "A", Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}
-	if err := db.CreateAgent(ctx, a); err != nil {
+	a := &perchline.Operator{ID: "a", Name: "A", Prompt: "p", Model: "m", Enabled: true, Source: perchline.SourceAPI}
+	if err := db.CreateOperator(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	r := &perchline.Run{ID: "r1", AgentID: "a", Trigger: "http", Status: perchline.StatusRunning}
+	r := &perchline.Run{ID: "r1", OperatorID: "a", Trigger: "http", Status: perchline.StatusRunning}
 	if err := db.InsertRun(ctx, r); err != nil {
 		t.Fatalf("insert run: %v", err)
 	}
@@ -130,21 +130,21 @@ func TestSQLiteRunAndEvents(t *testing.T) {
 	}
 }
 
-// TestSQLiteAgentProviderRoundTrip verifies the explicit provider field is
+// TestSQLiteOperatorProviderRoundTrip verifies the explicit provider field is
 // persisted and read back (create + update paths).
-func TestSQLiteAgentProviderRoundTrip(t *testing.T) {
+func TestSQLiteOperatorProviderRoundTrip(t *testing.T) {
 	db := openSQLiteTemp(t)
 	defer db.Close()
 	ctx := context.Background()
 
-	a := &perchline.Agent{
+	a := &perchline.Operator{
 		ID: "gpt", Name: "GPT", Prompt: "p", Model: "openai/gpt-4o",
 		Provider: "openai", Enabled: true, Source: perchline.SourceAPI,
 	}
-	if err := db.CreateAgent(ctx, a); err != nil {
+	if err := db.CreateOperator(ctx, a); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	got, err := db.GetAgent(ctx, "gpt")
+	got, err := db.GetOperator(ctx, "gpt")
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -154,10 +154,10 @@ func TestSQLiteAgentProviderRoundTrip(t *testing.T) {
 
 	// Update path (INSERT OR REPLACE) preserves provider.
 	got.Provider = "anthropic"
-	if err := db.UpdateAgent(ctx, got); err != nil {
+	if err := db.UpdateOperator(ctx, got); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	again, err := db.GetAgent(ctx, "gpt")
+	again, err := db.GetOperator(ctx, "gpt")
 	if err != nil {
 		t.Fatalf("get after update: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestSQLiteAgentProviderRoundTrip(t *testing.T) {
 
 // TestSQLiteProviderColumnMigration verifies that a database created before the
 // provider column existed is migrated (ALTER TABLE ADD COLUMN) on open, and the
-// legacy agent still reads back.
+// legacy operator still reads back.
 func TestSQLiteProviderColumnMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	ctx := context.Background()
@@ -202,12 +202,12 @@ func TestSQLiteProviderColumnMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	got, err := db.GetAgent(ctx, "old")
+	got, err := db.GetOperator(ctx, "old")
 	if err != nil {
 		t.Fatalf("get after migration: %v", err)
 	}
 	if got.Provider != "" {
-		t.Fatalf("legacy agent provider = %q, want empty", got.Provider)
+		t.Fatalf("legacy operator provider = %q, want empty", got.Provider)
 	}
 }
 
@@ -286,7 +286,7 @@ func TestSQLiteProviderRoundTrip(t *testing.T) {
 
 // TestSQLiteInlineProviderMigration verifies that a database created before the
 // registry existed (with providers inline on agents) migrates: the entries land
-// in custom_providers, the providers column is dropped, and the agent reads back.
+// in custom_providers, the providers column is dropped, and the operator reads back.
 func TestSQLiteInlineProviderMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	ctx := context.Background()
@@ -322,13 +322,13 @@ func TestSQLiteInlineProviderMigration(t *testing.T) {
 	}
 	defer db.Close()
 
-	// The agent still reads back (with the column dropped).
-	got, err := db.GetAgent(ctx, "old")
+	// The operator still reads back (with the column dropped).
+	got, err := db.GetOperator(ctx, "old")
 	if err != nil {
 		t.Fatalf("get after migration: %v", err)
 	}
 	if got.ID != "old" {
-		t.Fatalf("agent id = %q, want old", got.ID)
+		t.Fatalf("operator id = %q, want old", got.ID)
 	}
 
 	// The registry gained the entry.
@@ -350,28 +350,28 @@ func TestSQLiteDelegateTargetsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 
 	// Create with a whitelist.
-	a := &perchline.Agent{
+	a := &perchline.Operator{
 		ID: "dispatcher", Name: "Dispatcher", Prompt: "p", Model: "anthropic/x",
 		MaxRuntime: "30s", Enabled: true, Source: perchline.SourceAPI,
-		DelegateTargets: []string{"builder", "cocnut-product-agent"},
+		DelegateTargets: []string{"builder", "cocnut-product-operator"},
 	}
-	if err := db.CreateAgent(ctx, a); err != nil {
-		t.Fatalf("create agent: %v", err)
+	if err := db.CreateOperator(ctx, a); err != nil {
+		t.Fatalf("create operator: %v", err)
 	}
-	got, err := db.GetAgent(ctx, "dispatcher")
+	got, err := db.GetOperator(ctx, "dispatcher")
 	if err != nil {
-		t.Fatalf("get agent: %v", err)
+		t.Fatalf("get operator: %v", err)
 	}
-	if len(got.DelegateTargets) != 2 || got.DelegateTargets[0] != "builder" || got.DelegateTargets[1] != "cocnut-product-agent" {
+	if len(got.DelegateTargets) != 2 || got.DelegateTargets[0] != "builder" || got.DelegateTargets[1] != "cocnut-product-operator" {
 		t.Fatalf("delegate targets = %+v", got.DelegateTargets)
 	}
 
 	// Update with an empty whitelist (the empty list, not nil).
 	got.DelegateTargets = []string{}
-	if err := db.UpdateAgent(ctx, got); err != nil {
-		t.Fatalf("update agent: %v", err)
+	if err := db.UpdateOperator(ctx, got); err != nil {
+		t.Fatalf("update operator: %v", err)
 	}
-	again, err := db.GetAgent(ctx, "dispatcher")
+	again, err := db.GetOperator(ctx, "dispatcher")
 	if err != nil {
 		t.Fatalf("get after update: %v", err)
 	}

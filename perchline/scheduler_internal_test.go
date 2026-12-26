@@ -9,12 +9,12 @@ import (
 
 // TestIntervalStaggerChecks the hash-based de-phasing of interval schedules:
 // offsets stay within [0, interval), are stable across calls, and actually
-// spread distinct agents apart so identically-intervalled agents never fire
+// spread distinct operators apart so identically-intervalled operators never fire
 // in the same instant.
 func TestIntervalStagger(t *testing.T) {
 	interval := 5 * time.Minute
 	ids := []string{
-		"builder", "cocnut-product-agent", "alpha", "beta", "gamma",
+		"builder", "cocnut-product-operator", "alpha", "beta", "gamma",
 		"delta", "epsilon", "zeta", "eta", "theta",
 	}
 	seen := map[time.Duration]bool{}
@@ -29,13 +29,13 @@ func TestIntervalStagger(t *testing.T) {
 		}
 		seen[off] = true
 	}
-	// The two agents scheduled together in the reference config must de-phase.
-	if intervalStagger("builder", interval) == intervalStagger("cocnut-product-agent", interval) {
-		t.Fatal("builder and cocnut-product-agent share the same stagger offset")
+	// The two operators scheduled together in the reference config must de-phase.
+	if intervalStagger("builder", interval) == intervalStagger("cocnut-product-operator", interval) {
+		t.Fatal("builder and cocnut-product-operator share the same stagger offset")
 	}
-	// Offsets are spread, not constant, across distinct agents.
+	// Offsets are spread, not constant, across distinct operators.
 	if len(seen) < 2 {
-		t.Fatalf("stagger offsets do not spread agents: %v", seen)
+		t.Fatalf("stagger offsets do not spread operators: %v", seen)
 	}
 	// Degenerate intervals produce no offset.
 	if off := intervalStagger("builder", 0); off != 0 {
@@ -47,24 +47,24 @@ func TestIntervalStagger(t *testing.T) {
 }
 
 // lifecycleStoreStub is a minimal in-package Store that always reports the
-// agent as missing, so the scheduler's ticker path can be exercised without
-// the (perchline-importing) real store. It counts GetAgent visits so the test can
+// operator as missing, so the scheduler's ticker path can be exercised without
+// the (perchline-importing) real store. It counts GetOperator visits so the test can
 // observe that the ticker fired.
 type lifecycleStoreStub struct {
 	mu     sync.Mutex
 	visits int
 }
 
-func (s *lifecycleStoreStub) CreateAgent(ctx context.Context, a *Agent) error { return nil }
-func (s *lifecycleStoreStub) GetAgent(ctx context.Context, id string) (*Agent, error) {
+func (s *lifecycleStoreStub) CreateOperator(ctx context.Context, a *Operator) error { return nil }
+func (s *lifecycleStoreStub) GetOperator(ctx context.Context, id string) (*Operator, error) {
 	s.mu.Lock()
 	s.visits++
 	s.mu.Unlock()
-	return nil, ErrAgentNotFound
+	return nil, ErrOperatorNotFound
 }
-func (s *lifecycleStoreStub) UpdateAgent(ctx context.Context, a *Agent) error  { return nil }
-func (s *lifecycleStoreStub) DeleteAgent(ctx context.Context, id string) error { return nil }
-func (s *lifecycleStoreStub) ListAgents(ctx context.Context, opts ListOpts) ([]*Agent, error) {
+func (s *lifecycleStoreStub) UpdateOperator(ctx context.Context, a *Operator) error { return nil }
+func (s *lifecycleStoreStub) DeleteOperator(ctx context.Context, id string) error   { return nil }
+func (s *lifecycleStoreStub) ListOperators(ctx context.Context, opts ListOpts) ([]*Operator, error) {
 	return nil, nil
 }
 func (s *lifecycleStoreStub) ListProviders(ctx context.Context) (map[string]CustomProvider, error) {
@@ -106,7 +106,7 @@ func (s *lifecycleStoreStub) SeedSecret(ctx context.Context, name, value string)
 func (s *lifecycleStoreStub) SetSecret(ctx context.Context, name, value string) error  { return nil }
 func (s *lifecycleStoreStub) DeleteSecret(ctx context.Context, name string) error      { return nil }
 
-// TestIntervalTickerLifecycle registers an interval agent on a real scheduler
+// TestIntervalTickerLifecycle registers an interval operator on a real scheduler
 // (with a short interval) and verifies the ticker goroutine starts, fires,
 // and tears down cleanly on unregister.
 func TestIntervalTickerLifecycle(t *testing.T) {
@@ -115,20 +115,20 @@ func TestIntervalTickerLifecycle(t *testing.T) {
 	sched := newScheduler(srv)
 	defer sched.stop()
 
-	agent := &Agent{
-		ID:       "lifecycle-agent",
+	operator := &Operator{
+		ID:       "lifecycle-operator",
 		Name:     "Lifecycle",
 		Prompt:   "p",
 		Model:    "m",
 		Enabled:  true,
 		Schedule: &Schedule{Interval: "2ms"},
 	}
-	sched.register(agent)
+	sched.register(operator)
 
 	live := func() *time.Ticker {
 		sched.mu.Lock()
 		defer sched.mu.Unlock()
-		return sched.ticks["lifecycle-agent"]
+		return sched.ticks["lifecycle-operator"]
 	}
 
 	// The ticker is created asynchronously (after the hash-derived stagger).
@@ -140,7 +140,7 @@ func TestIntervalTickerLifecycle(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
-	// The ticker fires: the stub store observes GetAgent calls.
+	// The ticker fires: the stub store observes GetOperator calls.
 	deadline = time.Now().Add(2 * time.Second)
 	for {
 		st.mu.Lock()
@@ -150,14 +150,14 @@ func TestIntervalTickerLifecycle(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("scheduled agent did not fire")
+			t.Fatal("scheduled operator did not fire")
 		}
 		time.Sleep(time.Millisecond)
 	}
 
 	// unregister tears the registration down; the goroutine's defer removes
 	// the ticker and unregister closes the done channel.
-	sched.unregister("lifecycle-agent")
+	sched.unregister("lifecycle-operator")
 	deadline = time.Now().Add(2 * time.Second)
 	for live() != nil {
 		if time.Now().After(deadline) {
@@ -166,7 +166,7 @@ func TestIntervalTickerLifecycle(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	sched.mu.Lock()
-	_, leaked := sched.done["lifecycle-agent"]
+	_, leaked := sched.done["lifecycle-operator"]
 	sched.mu.Unlock()
 	if leaked {
 		t.Fatal("done channel leaked after unregister")

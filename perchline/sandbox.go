@@ -9,16 +9,16 @@ import (
 	"strings"
 )
 
-// RunSpec is the full description of one agent invocation, serialized to the
+// RunSpec is the full description of one operator invocation, serialized to the
 // container runner on stdin. It is the transport contract between Perchline (the
 // control plane) and the sandbox runner (the execution plane): it carries the
-// resolved agent and the run metadata the runner needs to drive pi. It holds
+// resolved operator and the run metadata the runner needs to drive pi. It holds
 // no secrets; provider keys are passed to the container as environment
 // variables by Perchline.
 type RunSpec struct {
-	Agent *Agent `json:"agent"`
-	Run   *Run   `json:"run"`
-	// Providers carries the registry entries the agent resolves to (almost
+	Operator *Operator `json:"operator"`
+	Run      *Run      `json:"run"`
+	// Providers carries the registry entries the operator resolves to (almost
 	// always one). It is the snapshot of custom providers this run needs —
 	// no secrets (api keys travel as env vars, not in the spec).
 	Providers map[string]CustomProvider `json:"providers,omitempty"`
@@ -32,13 +32,13 @@ type StreamRecord struct {
 	Run   *Run      `json:"run,omitempty"`
 }
 
-// RunAgent drives one agent invocation against pi and reports each event and
+// RunOperator drives one operator invocation against pi and reports each event and
 // the terminal result through emit and finish. It performs no persistence, so
 // it needs no store or hub; it is the entry point for the container runner
 // (cmd/sandbox), which streams events to stdout. dataDir is where the runner
-// writes the per-agent workspace and pi config inside the container. It
+// writes the per-operator workspace and pi config inside the container. It
 // returns the terminal run (also delivered via finish).
-func RunAgent(ctx context.Context, dataDir, piBinary, denoBinary string, a *Agent, r *Run,
+func RunOperator(ctx context.Context, dataDir, piBinary, denoBinary string, a *Operator, r *Run,
 	providers map[string]CustomProvider,
 	emit func(*RunEvent), finish func(*Run)) *Run {
 	var final *Run
@@ -59,18 +59,18 @@ func RunStream(ctx context.Context, in io.Reader, out io.Writer, dataDir, piBina
 	if err := dec.Decode(&spec); err != nil {
 		return fmt.Errorf("decode run spec: %w", err)
 	}
-	if spec.Run == nil || spec.Agent == nil {
-		return fmt.Errorf("run spec requires both run and agent")
+	if spec.Run == nil || spec.Operator == nil {
+		return fmt.Errorf("run spec requires both run and operator")
 	}
 	w := json.NewEncoder(out)
 	emit := func(ev *RunEvent) { _ = w.Encode(StreamRecord{Kind: "event", Event: ev}) }
 	finish := func(r *Run) { _ = w.Encode(StreamRecord{Kind: "finish", Run: r}) }
-	RunAgent(ctx, dataDir, piBinary, denoBinary, spec.Agent, spec.Run, spec.Providers, emit, finish)
+	RunOperator(ctx, dataDir, piBinary, denoBinary, spec.Operator, spec.Run, spec.Providers, emit, finish)
 	return nil
 }
 
 // ProviderEnvVar maps a provider name to the environment variable pi reads for
-// its API key. Perchline uses it to supply only the key an agent declares (least
+// its API key. Perchline uses it to supply only the key an operator declares (least
 // privilege); the runner relies on Perchline having passed that variable in.
 func ProviderEnvVar(provider string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
@@ -87,10 +87,10 @@ func ProviderEnvVar(provider string) (string, bool) {
 	}
 }
 
-// providerEnv resolves the API-key env var for an agent: an explicit Provider
+// providerEnv resolves the API-key env var for an operator: an explicit Provider
 // field wins; otherwise the provider is inferred from the model string
 // (e.g. "anthropic/claude-..." -> "anthropic").
-func providerEnv(a *Agent) (string, bool) {
+func providerEnv(a *Operator) (string, bool) {
 	if p := strings.TrimSpace(a.Provider); p != "" {
 		return ProviderEnvVar(p)
 	}

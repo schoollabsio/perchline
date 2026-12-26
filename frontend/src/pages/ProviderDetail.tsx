@@ -36,7 +36,7 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
 
   const deleteProvider = async () => {
     if (!provider || inUse.length > 0) return
-    if (!window.confirm(`Delete provider "${provider.name}"? Agents referencing it will fail to launch.`)) return
+    if (!window.confirm(`Delete provider "${provider.name}"? Operators referencing it will fail to launch.`)) return
     setDeleting(true)
     setError(null)
     try {
@@ -157,7 +157,7 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
                 {inUse.length > 0 && (
                   <>
                     <div className="trace-card-head">
-                      <span className="t">In use by agents</span>
+                      <span className="t">In use by operators</span>
                       <span className="ct">{inUse.length}</span>
                     </div>
                     <div className="agent-perms">

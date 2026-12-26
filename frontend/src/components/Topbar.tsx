@@ -26,7 +26,7 @@ export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?:
   }, [])
 
   const inspectorActive = path === '/'
-  const agentsActive = path === '/agents'
+  const operatorsActive = path === '/operators'
   const providersActive = path === '/providers'
   const secretsActive = path === '/secrets'
 
@@ -49,8 +49,8 @@ export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?:
         <button type="button" className={`tab ${inspectorActive ? 'active' : ''}`} onClick={() => navigate('/')}>
           Inspector
         </button>
-        <button type="button" className={`tab ${agentsActive ? 'active' : ''}`} onClick={() => navigate('/agents')}>
-          Agents
+        <button type="button" className={`tab ${operatorsActive ? 'active' : ''}`} onClick={() => navigate('/operators')}>
+          Operators
         </button>
         <button type="button" className={`tab ${providersActive ? 'active' : ''}`} onClick={() => navigate('/providers')}>
           Providers

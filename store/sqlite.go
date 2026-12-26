@@ -39,7 +39,7 @@ func OpenSQLite(path string) (*SQLite, error) {
 	// modernc.org/sqlite pragma wiring via DSN query params.
 	// Busy timeout is set via the DSN so every pooled connection waits
 	// instead of failing immediately with SQLITE_BUSY under concurrent writes
-	// (e.g. two interval agents firing at the same instant).
+	// (e.g. two interval operators firing at the same instant).
 	if _, err := db.Exec("PRAGMA journal_mode=WAL;"); err != nil {
 		db.Close()
 		return nil, err
@@ -93,16 +93,16 @@ func (s *SQLite) Close() error { return s.db.Close() }
 
 // --- agents ---
 
-// agentCols is the canonical agents column list, in scanAgent's expected order.
-// An explicit list (not SELECT *) keeps scanAgent correct whether the provider
+// operatorCols is the canonical agents column list, in scanOperator's expected order.
+// An explicit list (not SELECT *) keeps scanOperator correct whether the provider
 // column was created in place (fresh schema) or appended by the migration.
-const agentCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets"
+const operatorCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets"
 
-func (s *SQLite) CreateAgent(ctx context.Context, a *perchline.Agent) error {
-	return s.upsertAgent(ctx, a, false)
+func (s *SQLite) CreateOperator(ctx context.Context, a *perchline.Operator) error {
+	return s.upsertOperator(ctx, a, false)
 }
 
-func (s *SQLite) upsertAgent(ctx context.Context, a *perchline.Agent, replace bool) error {
+func (s *SQLite) upsertOperator(ctx context.Context, a *perchline.Operator, replace bool) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	created := a.CreatedAt
 	if created.IsZero() {
@@ -120,11 +120,11 @@ func (s *SQLite) upsertAgent(ctx context.Context, a *perchline.Agent, replace bo
 	return err
 }
 
-func (s *SQLite) GetAgent(ctx context.Context, id string) (*perchline.Agent, error) {
-	row := s.db.QueryRowContext(ctx, "SELECT "+agentCols+" FROM agents WHERE id=?", id)
-	a, err := scanAgent(row)
+func (s *SQLite) GetOperator(ctx context.Context, id string) (*perchline.Operator, error) {
+	row := s.db.QueryRowContext(ctx, "SELECT "+operatorCols+" FROM agents WHERE id=?", id)
+	a, err := scanOperator(row)
 	if err == sql.ErrNoRows {
-		return nil, perchline.ErrAgentNotFound
+		return nil, perchline.ErrOperatorNotFound
 	}
 	if err != nil {
 		return nil, err
@@ -136,7 +136,7 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanAgent(r rowScanner) (*perchline.Agent, error) {
+func scanOperator(r rowScanner) (*perchline.Operator, error) {
 	var (
 		n                                   string
 		name, desc, prompt                  string
@@ -155,7 +155,7 @@ func scanAgent(r rowScanner) (*perchline.Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &perchline.Agent{
+	a := &perchline.Operator{
 		ID: n, Name: name, Description: desc, Prompt: prompt, Model: model, Provider: provider,
 		MaxRuntime: maxRuntime, MaxRounds: maxRounds, Enabled: enabled != 0,
 		Source: source, WebhookSecret: secret.String,
@@ -186,13 +186,13 @@ func scanAgent(r rowScanner) (*perchline.Agent, error) {
 	return a, nil
 }
 
-func (s *SQLite) UpdateAgent(ctx context.Context, a *perchline.Agent) error {
+func (s *SQLite) UpdateOperator(ctx context.Context, a *perchline.Operator) error {
 	a.UpdatedAt = time.Now().UTC()
-	return s.upsertAgent(ctx, a, true)
+	return s.upsertOperator(ctx, a, true)
 }
 
-func (s *SQLite) DeleteAgent(ctx context.Context, id string) error {
-	// Soft delete: the agent record stays (runs included) but is marked deleted
+func (s *SQLite) DeleteOperator(ctx context.Context, id string) error {
+	// Soft delete: the operator record stays (runs included) but is marked deleted
 	// and hidden from the UI and the API.
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := s.db.ExecContext(ctx, "UPDATE agents SET deleted_at=?, updated_at=? WHERE id=? AND deleted_at IS NULL", now, now, id)
@@ -201,13 +201,13 @@ func (s *SQLite) DeleteAgent(ctx context.Context, id string) error {
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return perchline.ErrAgentNotFound
+		return perchline.ErrOperatorNotFound
 	}
 	return nil
 }
 
-func (s *SQLite) ListAgents(ctx context.Context, opts perchline.ListOpts) ([]*perchline.Agent, error) {
-	query := "SELECT " + agentCols + " FROM agents WHERE deleted_at IS NULL"
+func (s *SQLite) ListOperators(ctx context.Context, opts perchline.ListOpts) ([]*perchline.Operator, error) {
+	query := "SELECT " + operatorCols + " FROM agents WHERE deleted_at IS NULL"
 	var args []any
 	var where []string
 	if opts.Enabled != nil {
@@ -230,13 +230,13 @@ func (s *SQLite) ListAgents(ctx context.Context, opts perchline.ListOpts) ([]*pe
 		return nil, err
 	}
 	defer rows.Close()
-	return scanAgents(rows)
+	return scanOperators(rows)
 }
 
-func scanAgents(rows *sql.Rows) ([]*perchline.Agent, error) {
-	var out []*perchline.Agent
+func scanOperators(rows *sql.Rows) ([]*perchline.Operator, error) {
+	var out []*perchline.Operator
 	for rows.Next() {
-		a, err := scanAgent(rows)
+		a, err := scanOperator(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -353,7 +353,7 @@ func (s *SQLite) upsertRun(ctx context.Context, r *perchline.Run, replace bool) 
 		// recorded. SetContainerID clears/sets explicitly for the reaper.
 		query = "INSERT OR REPLACE INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms,container_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(NULLIF(?,''), (SELECT container_id FROM runs WHERE id=?)))"
 	}
-	args := []any{r.ID, r.AgentID, r.Trigger, r.Input,
+	args := []any{r.ID, r.OperatorID, r.Trigger, r.Input,
 		r.Status, r.Output, r.Error, r.TokensIn, r.TokensOut, r.CostUSD,
 		ptrTime(r.StartedAt), ptrTime(r.EndedAt), r.DurationMs, r.ContainerID}
 	if replace {
@@ -389,9 +389,9 @@ func (s *SQLite) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 	var args []any
 	var where []string
 	where = append(where, "agents.deleted_at IS NULL")
-	if q.AgentID != "" {
+	if q.OperatorID != "" {
 		where = append(where, "agent_id=?")
-		args = append(args, q.AgentID)
+		args = append(args, q.OperatorID)
 	}
 	if q.HasContainerID {
 		where = append(where, "container_id != ''")
@@ -434,20 +434,20 @@ func (s *SQLite) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 
 func scanRun(r rowScanner) (*perchline.Run, error) {
 	var (
-		n, agentID, trigger, status, output, errStr sql.NullString
-		input                                       string
-		containerID                                 string
-		tin, tout                                   int
-		cost                                        float64
-		dur                                         sql.NullInt64
-		started, ended                              sql.NullString
+		n, operatorID, trigger, status, output, errStr sql.NullString
+		input                                          string
+		containerID                                    string
+		tin, tout                                      int
+		cost                                           float64
+		dur                                            sql.NullInt64
+		started, ended                                 sql.NullString
 	)
-	err := r.Scan(&n, &agentID, &trigger, &input, &status, &output, &errStr, &tin, &tout, &cost, &started, &ended, &dur, &containerID)
+	err := r.Scan(&n, &operatorID, &trigger, &input, &status, &output, &errStr, &tin, &tout, &cost, &started, &ended, &dur, &containerID)
 	if err != nil {
 		return nil, err
 	}
 	return &perchline.Run{
-		ID: n.String, AgentID: agentID.String, Trigger: trigger.String, Input: input,
+		ID: n.String, OperatorID: operatorID.String, Trigger: trigger.String, Input: input,
 		Status: status.String, Output: output.String, Error: errStr.String,
 		TokensIn: tin, TokensOut: tout, CostUSD: cost, DurationMs: int64(dur.Int64),
 		StartedAt: nullTime(started), EndedAt: nullTime(ended), ContainerID: containerID,
@@ -525,7 +525,7 @@ func scheduleJSON(s *perchline.Schedule) sql.NullString {
 
 // --- migrations ---
 
-// migrateInlineProviders moves each agent's legacy inline providers into the
+// migrateInlineProviders moves each operator's legacy inline providers into the
 // shared registry (custom_providers, keyed by name), then drops the column
 // from agents. It is idempotent — a no-op once the column is gone.
 func migrateInlineProviders(db *sql.DB) error {
@@ -537,7 +537,7 @@ func migrateInlineProviders(db *sql.DB) error {
 	if _, ok := cols["providers"]; !ok {
 		return nil
 	}
-	// Read each agent's inline providers.
+	// Read each operator's inline providers.
 	rows, err := db.Query("SELECT id, providers FROM agents WHERE providers IS NOT NULL AND providers != '' AND providers != '{}'")
 	if err != nil {
 		return err
@@ -553,7 +553,7 @@ func migrateInlineProviders(db *sql.DB) error {
 		var p map[string]perchline.CustomProvider
 		if err := jsonUnmarshalStrict(raw, &p); err != nil {
 			rows.Close()
-			return fmt.Errorf("legacy providers for agent %s: %w", id, err)
+			return fmt.Errorf("legacy providers for operator %s: %w", id, err)
 		}
 		if len(p) > 0 {
 			legacy[id] = p

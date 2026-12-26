@@ -5,10 +5,10 @@ import (
 	"time"
 )
 
-// Run is one execution of an agent.
+// Run is one execution of an operator.
 type Run struct {
 	ID          string     `json:"id"`
-	AgentID     string     `json:"agent_id"`
+	OperatorID  string     `json:"operator_id"`
 	Trigger     string     `json:"trigger"`
 	Input       string     `json:"input,omitempty"`
 	Status      string     `json:"status"`
@@ -43,15 +43,15 @@ const (
 	EventMissed     = "missed" // scheduled run dropped (disabled, queue full, or server down)
 )
 
-// ListOpts filters ListAgents.
+// ListOpts filters ListOperators.
 type ListOpts struct {
 	Enabled   *bool // nil = no filter
-	Scheduled *bool // non-nil: only agents with a non-nil Schedule
+	Scheduled *bool // non-nil: only operators with a non-nil Schedule
 }
 
 // RunQuery filters ListRuns.
 type RunQuery struct {
-	AgentID        string
+	OperatorID     string
 	Status         string // empty = any
 	Limit          int    // 0 = default (100)
 	Since          string // RFC3339 date or date-only, optional
@@ -59,15 +59,15 @@ type RunQuery struct {
 	HasContainerID bool   // only runs with a container ID set
 }
 
-// Store persists agents, runs, events, and the shared custom-provider
+// Store persists operators, runs, events, and the shared custom-provider
 // registry. Implemented by the SQLite and in-memory stores; injectable for
 // tests.
 type Store interface {
-	CreateAgent(ctx context.Context, a *Agent) error
-	GetAgent(ctx context.Context, id string) (*Agent, error)
-	UpdateAgent(ctx context.Context, a *Agent) error
-	DeleteAgent(ctx context.Context, id string) error
-	ListAgents(ctx context.Context, opts ListOpts) ([]*Agent, error)
+	CreateOperator(ctx context.Context, a *Operator) error
+	GetOperator(ctx context.Context, id string) (*Operator, error)
+	UpdateOperator(ctx context.Context, a *Operator) error
+	DeleteOperator(ctx context.Context, id string) error
+	ListOperators(ctx context.Context, opts ListOpts) ([]*Operator, error)
 
 	ListProviders(ctx context.Context) (map[string]CustomProvider, error)
 	GetProvider(ctx context.Context, name string) (*CustomProvider, error)
@@ -97,13 +97,13 @@ type Store interface {
 	DeleteSecret(ctx context.Context, name string) error
 }
 
-// GetAgentOrNotFound returns an agent or ErrAgentNotFound.
-func GetAgentOrNotFound(a *Agent, err error) (*Agent, error) {
+// GetOperatorOrNotFound returns an operator or ErrOperatorNotFound.
+func GetOperatorOrNotFound(a *Operator, err error) (*Operator, error) {
 	if err != nil {
 		return nil, err
 	}
 	if a == nil {
-		return nil, ErrAgentNotFound
+		return nil, ErrOperatorNotFound
 	}
 	return a, nil
 }

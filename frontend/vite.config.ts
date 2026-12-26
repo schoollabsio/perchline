@@ -11,8 +11,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      // The Go backend serves /v1 + the SPA; the dev server proxies API calls.
-      '/v1': 'http://localhost:8080',
+      // The Go backend serves /v2 + the SPA; the dev server proxies API calls.
+      '/v2': 'http://localhost:8080',
     },
   },
 })

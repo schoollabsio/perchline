@@ -164,7 +164,7 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
         )}
         {messages.length === 0 && (
           <div className="chat-empty">
-            <p>Ask me anything about the app — agents, providers, secrets, runs, or the page you're on.</p>
+            <p>Ask me anything about the app — operators, providers, secrets, runs, or the page you're on.</p>
             <p className="chat-empty-hint">I can read the app and propose changes (you apply them per-proposal). I can never see secret values.</p>
           </div>
         )}
@@ -192,7 +192,7 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
       <footer className="chat-composer">
         <textarea
           className="chat-input"
-          placeholder="Ask about agents, config, runs…"
+          placeholder="Ask about operators, config, runs…"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {

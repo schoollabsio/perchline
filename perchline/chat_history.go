@@ -66,6 +66,9 @@ func loadChatHistory(dataDir string) ChatHistory {
 	if h.Messages == nil {
 		h.Messages = []ChatMessage{}
 	}
+	// Proposals saved by an older version may use the pre-rename kinds
+	// (agent_*); normalize them so they can still be applied.
+	migrateProposalKinds(&h)
 	return h
 }
 

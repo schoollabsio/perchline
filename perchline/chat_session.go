@@ -266,7 +266,7 @@ func (cs *chatSession) maybeCompactHistory(ctx context.Context, history *ChatHis
 		}
 	}
 	summaryMsgs := []openAIMessage{
-		{Role: "system", Content: "You summarize a conversation between a user and an AI assistant working in Perchline. Produce a compact summary (under 400 words) that captures: the user's goals, the state of the app as understood (agents/providers/secrets/runs discussed), any staged proposals and their status, and pending decisions. Keep it plain, factual, and skimmable. Return ONLY the summary."},
+		{Role: "system", Content: "You summarize a conversation between a user and an AI assistant working in Perchline. Produce a compact summary (under 400 words) that captures: the user's goals, the state of the app as understood (operators/providers/secrets/runs discussed), any staged proposals and their status, and pending decisions. Keep it plain, factual, and skimmable. Return ONLY the summary."},
 		{Role: "user", Content: sb.String()},
 	}
 	resp, err := callChatCompletion(ctx, tgt.provider, tgt.key, tgt.model.ID, summaryMsgs, nil)

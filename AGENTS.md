@@ -1,12 +1,12 @@
 # AGENTS.md
 
 Starting point for agents working on **Perchline** — a single
-Go binary that manages, schedules, and executes AI agents by driving `pi` (which
+Go binary that manages, schedules, and executes AI operators by driving `pi` (which
 runs sandboxed Deno code). Read this before editing.
 
 ## One-line model
 
-`perchline serve` is a control tower: it loads agents from YAML, exposes a `/v1` HTTP
+`perchline serve` is a control tower: it loads operators from YAML, exposes a `/v2` HTTP
 API, schedules recurring runs, and dispatches each run to a bounded worker pool.
 Each worker drives one `pi` sidecar (in-process) **or** one ephemeral Docker
 container (container mode). `pi` talks to the LLM provider and to Deno for tools.
@@ -23,9 +23,18 @@ invoke flow, container contract, scheduler, package layout, and data model.
 
 ## API spec
 
-**`docs/api.md` is the HTTP API reference.** It documents every `/v1` route, request/response shape, the data models (Agent / Run / RunEvent), event types, run-status lifecycle, and `perchline serve` flags.
+**`docs/api.md` is the HTTP API reference.** It documents every `/v2` route, request/response shape, the data models (Operator / Run / RunEvent), event types, run-status lifecycle, and `perchline serve` flags.
 
 > **RULE: keep `docs/api.md` up to date.** Every change to a route, field, status code, event type, or response shape must update the matching section and be noted in the commit message. Stale API docs are a bug here.
+
+## Domain glossary
+
+**`docs/glossary.md` is the domain vocabulary reference.** It pins down the
+Perchline → Line → Operator → Run → Agent ladder, the manufacturing metaphor behind
+the terms, and the rule for when a grouping earns its own level.
+
+> **RULE: keep `docs/glossary.md` in sync.** Domain terms change as the product grows —
+> update the glossary and note it in the commit message.
 
 ## Quickstart
 
@@ -66,7 +75,7 @@ go test -race ./...
 - **Cost comes from pi, not a table.** `pi` reports cumulative
   `message_update.usage.cost.total`; that becomes `Run.CostUSD`. There is deliberately
   no price lookup.
-- **Least privilege.** The container sees only what Perchline passes: the agent's provider
+- **Least privilege.** The container sees only what Perchline passes: the operator's provider
   key (`leastPrivilegeEnv`) plus declared `Permissions.Env`. The `RunSpec` carries no
   secrets. Never mount host paths into the sandbox.
 - **Secret values are one-way.** Every managed secret resolves through the shared
@@ -77,7 +86,7 @@ go test -race ./...
   its value are **separate** slice entries (`"--tmpfs", "/perchline:mode=1777,exec"`, `"-e", "K=V"`).
   Joining them into one space-containing string makes `exec` pass a single argv token
   that docker rejects — `--tmpfs` and `-e` are then silently dropped. (This bit us.)
-- **Missed runs are not backfilled.** Disabled / unknown agent or a full queue at fire
+- **Missed runs are not backfilled.** Disabled / unknown operator or a full queue at fire
   time records the run as `missed` and does not retry.
 - **Status is set once.** `settle` / `ensureTerminal` never overwrite an already
   terminal run (`ok` | `error` | `timeout` | `max_rounds`).
@@ -95,6 +104,7 @@ go test -race ./...
 - pi wrapper: `piadapter/` · config: `perchline/config.go`, `perchline/agent.go`
 - Frontend: `frontend/` (React + Vite + Tailwind 4; `frontend/README.md`) · UI serving: `perchline/ui.go`
 - Persistence: `store/` (SQLite `modernc`, WAL) · Deno extension: `tools/deno_run.ts`
+- Domain vocabulary: `docs/glossary.md`
 - Container image: `Dockerfile` (`node:22` base, pi via npm, non-root `sandbox`)
 
 ## Test seams (use these; don't shell out in tests)

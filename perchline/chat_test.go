@@ -19,7 +19,7 @@ import (
 // so none of them need an http.ResponseWriter.
 
 // chatTestStore is a Store that implements the read lookups the chat tools
-// perform (agents, providers, secrets, runs). Writes and event appending are
+// perform (operators, providers, secrets, runs). Writes and event appending are
 // out of scope: the embedded nil interface makes those calls fail loudly
 // instead of silently returning nothing.
 type chatTestStore struct {
@@ -45,12 +45,12 @@ func (s chatTestStore) ResolveSecret(ctx context.Context, name string) (string, 
 	return v, ok && v != ""
 }
 
-func (s chatTestStore) ListAgents(ctx context.Context, _ ListOpts) ([]*Agent, error) {
+func (s chatTestStore) ListOperators(ctx context.Context, _ ListOpts) ([]*Operator, error) {
 	return nil, nil
 }
 
-func (s chatTestStore) GetAgent(ctx context.Context, id string) (*Agent, error) {
-	return nil, ErrAgentNotFound
+func (s chatTestStore) GetOperator(ctx context.Context, id string) (*Operator, error) {
+	return nil, ErrOperatorNotFound
 }
 
 func (s chatTestStore) ListSecrets(ctx context.Context) ([]SecretMeta, error) {
@@ -127,7 +127,7 @@ func TestChatHistoryPersistence(t *testing.T) {
 		Messages:  []ChatMessage{{Role: "user", Content: "hello", CreatedAt: time.Now()}},
 		Provider:  "fake",
 		Model:     "tiny",
-		Proposals: []Proposal{{ID: "prop_1", Kind: ProposalAgentCreate, Status: ProposalStatusPending}},
+		Proposals: []Proposal{{ID: "prop_1", Kind: ProposalOperatorCreate, Status: ProposalStatusPending}},
 	}
 	if err := saveChatHistory(dir, h); err != nil {
 		t.Fatal(err)
@@ -165,10 +165,10 @@ func TestTokenBudgetHelpers(t *testing.T) {
 		m.ToolCalls = []openAIToolCall{{
 			ID:       "call_1",
 			Type:     "function",
-			Function: openAIFunction{Name: "list_agents", Arguments: strings.Repeat("c", 40)},
+			Function: openAIFunction{Name: "list_operators", Arguments: strings.Repeat("c", 40)},
 		}}
-		// 18 for the body, plus 11/4 + 40/4 + 8 = 20 for the call: 38 total.
-		if want := 38; estimateMessageTokens(m) != want {
+		// 18 for the body, plus 14/4 + 40/4 + 8 = 21 for the call: 39 total.
+		if want := 39; estimateMessageTokens(m) != want {
 			t.Fatalf("estimateMessageTokens = %d, want %d", estimateMessageTokens(m), want)
 		}
 	})
