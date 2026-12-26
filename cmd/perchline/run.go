@@ -11,12 +11,6 @@ import (
 	"github.com/schoollabsio/perchline/store"
 )
 
-// terminal statuses mean the run is done; we stop polling on any of these.
-var terminal = map[string]bool{
-	perchline.StatusOK: true, perchline.StatusError: true, perchline.StatusTimeout: true,
-	perchline.StatusMaxRounds: true,
-}
-
 func cmdRun(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	cf := &commonFlags{}
@@ -79,7 +73,7 @@ func cmdRun(args []string) error {
 		if err != nil {
 			return err
 		}
-		if terminal[r.Status] {
+		if perchline.IsTerminalStatus(r.Status) {
 			if r.Output != "" {
 				fmt.Print(r.Output)
 				if len(r.Output) > 0 && r.Output[len(r.Output)-1] != '\n' {
