@@ -10,6 +10,7 @@ import { Pill } from '../components/library/Pill'
 import { Switch } from '../components/library/Switch'
 import { Stat } from '../components/library/Stat'
 import { Field, TextInput, TextArea, Select } from '../components/library/Inputs'
+import { BUILTIN_PROVIDERS } from '../lib/providers'
 
 /* ---- Perchline component library (dev-only /components) ----
  * A design-system gallery: every primitive is a live React component used across the app.
@@ -210,7 +211,7 @@ export function Components() {
                 <TextInput label="Cron" mono placeholder="0 9 * * *" defaultValue="0 9 * * *" />
               </div>
               <div style={{ marginTop: 14 }}>
-                <Select label="Provider" options={['anthropic', 'openai', 'gemini', 'google', 'openrouter']} />
+                <Select label="Provider" options={BUILTIN_PROVIDERS} />
               </div>
               <div style={{ marginTop: 14 }}>
                 <TextArea label="System prompt" placeholder="Describe the operator's posture…" defaultValue="Summarize 12 days of incident notes. Group by severity; list sev-1s first." />

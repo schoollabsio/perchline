@@ -25,15 +25,6 @@ func validSecretName(name string) bool {
 	return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`).MatchString(name)
 }
 
-// standardSecretEnvVars are the API-key env vars Perchline passes through to pi
-// for the built-in providers, regardless of which operator uses them.
-var standardSecretEnvVars = []string{
-	"ANTHROPIC_API_KEY",
-	"OPENAI_API_KEY",
-	"GEMINI_API_KEY",
-	"OPENROUTER_API_KEY",
-}
-
 // knownSecretNames returns the union of every secret name Perchline manages:
 // the api_key_env of every shared provider, every operator's declared
 // Permissions.Env, the API-key env var of every built-in provider in use,
