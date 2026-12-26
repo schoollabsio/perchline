@@ -7,10 +7,16 @@ import (
 )
 
 // ConfigSync owns the on-disk mirrors of the config: it writes the canonical
-// agents.yaml snapshot from the store and re-arms the scheduler. Mutation
-// paths (HTTP handlers and the proposal executor) call AfterMutation once
-// instead of repeating the re-arm + snapshot pair by hand, so the two
-// side effects cannot drift apart.
+// agents.yaml snapshot from the store and, when a mutation can change which
+// operators exist, re-arms the scheduler. Mutation paths (HTTP handlers and
+// the proposal executor) call one of the two entry points below — AfterMutation
+// for operator mutations, SyncSnapshot for provider mutations — instead of
+// repeating the snapshot write by hand, so the side effects cannot drift apart.
+//
+// The rule is "a provider change must not touch the scheduler": a provider
+// edit cannot add, remove, or re-schedule an operator, so re-arming on that
+// path would only unregister and recreate cron entries and interval tickers,
+// delaying or skipping scheduled runs for no benefit.
 type ConfigSync struct {
 	store   Store
 	dataDir string
@@ -50,6 +56,15 @@ func (c *ConfigSync) OperatorsFile(ctx context.Context) (int, error) {
 	return len(cfg.Operators), nil
 }
 
+// SyncSnapshot is the snapshot-only mutation side effect: it rewrites the
+// canonical agents.yaml mirror from the store and leaves the scheduler
+// untouched. Provider mutations call it, because the set of operators and
+// their schedules are unchanged by a provider write. Failures are logged and
+// never returned — a mirror write must not fail the mutation that triggered it.
+func (c *ConfigSync) SyncSnapshot(ctx context.Context) {
+	c.snapshot(ctx)
+}
+
 // snapshot rewrites the canonical agents.yaml snapshot after a mutation.
 // Failures are logged and never fail the API write — the file is a
 // convenience mirror of the store.
@@ -80,10 +95,11 @@ func (c *ConfigSync) rearm(ctx context.Context) {
 	c.sched.prune(keep)
 }
 
-// AfterMutation is the single entry point mutation paths call after changing
-// the store: it re-arms the schedules and rewrites the YAML snapshot exactly
-// once. Failures are logged, never returned — a mirror write must not fail
-// the mutation that triggered it.
+// AfterMutation is the entry point operator mutations call after changing the
+// store: it re-arms the schedules and rewrites the YAML snapshot exactly once.
+// Provider mutations use SyncSnapshot instead, since they cannot change the
+// scheduled operator set. Failures are logged, never returned — a mirror write
+// must not fail the mutation that triggered it.
 func (c *ConfigSync) AfterMutation(ctx context.Context) {
 	c.rearm(ctx)
 	c.snapshot(ctx)

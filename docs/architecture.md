@@ -310,7 +310,10 @@ applied. After every successful mutation
 (POST/PUT/DELETE `/v2/operators`, and `POST /v2/reload`) Perchline rewrites
 `<data-dir>/agents.yaml` from the store and re-arms the scheduler in one
 choreography, owned by the `ConfigSync` collaborator (`perchline/config_sync.go`,
-`AfterMutation`) — atomically (`.tmp` + rename, `0600`),
+`AfterMutation`). Provider mutations (`/v2/providers`) rewrite the same file
+without re-arming — a provider entry cannot change which operators exist or how
+they are scheduled, so the scheduler is left alone (`ConfigSync.SyncSnapshot`).
+The file is written atomically (`.tmp` + rename, `0600`),
 with fully-resolved values (no `defaults`/`libraries` sections needed) — including
 the registry. The file
 carries webhook secrets in plaintext and is intentionally not committed. Operators

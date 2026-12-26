@@ -452,7 +452,7 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, in.Name)
 		return
 	}
-	s.configSync.AfterMutation(req.Context())
+	s.configSync.SyncSnapshot(req.Context())
 	writeJSON(w, http.StatusCreated, providerViewFor(in.Name, p, operators))
 }
 func (s *Server) handleGetProvider(w http.ResponseWriter, req *http.Request) {
@@ -504,7 +504,7 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, name)
 		return
 	}
-	s.configSync.AfterMutation(ctx)
+	s.configSync.SyncSnapshot(ctx)
 	writeJSON(w, http.StatusOK, providerViewFor(name, *merged, operators))
 }
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) {
@@ -517,7 +517,7 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, name)
 		return
 	}
-	s.configSync.AfterMutation(ctx)
+	s.configSync.SyncSnapshot(ctx)
 	w.WriteHeader(http.StatusNoContent)
 }
 func (s *Server) handleDeleteOperator(w http.ResponseWriter, req *http.Request) {
