@@ -5,13 +5,7 @@ import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
 import { SecretForm } from '../components/SecretForm'
 import { Badge, type BadgeKind } from '../components/Badge'
-
-function formatUpdated(iso: string): string {
-  if (!iso || iso.startsWith('0001-01-01')) return 'never'
-  const t = new Date(iso)
-  if (Number.isNaN(t.getTime())) return iso
-  return t.toLocaleString()
-}
+import { stampOf } from '../lib/format'
 
 export function SecretDetail({ secretName }: { secretName: string }) {
   const [secret, setSecret] = useState<Secret | null>(null)
@@ -88,7 +82,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
               <h1 className="detail-title mono" style={{ marginBottom: 2, fontFamily: 'var(--font-mono)', fontSize: 18, letterSpacing: '0.02em' }}>
                 {secret.name}
               </h1>
-              <div className="agent-id-line">last updated {formatUpdated(secret.updated_at)}</div>
+              <div className="agent-id-line">last updated {stampOf(secret.updated_at)}</div>
             </div>
             <div className="detail-actions">
               <div className="hero-actions">
@@ -161,7 +155,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                 </div>
                 <div className="fact">
                   <div className="k">Last updated</div>
-                  <div className="v">{formatUpdated(secret.updated_at)}</div>
+                  <div className="v">{stampOf(secret.updated_at)}</div>
                 </div>
               </aside>
               <div className="agent-main">
