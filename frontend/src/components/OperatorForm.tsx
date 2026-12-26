@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
-
-const BUILTIN_PROVIDERS = ['anthropic', 'openai', 'gemini', 'google', 'openrouter']
+import { BUILTIN_PROVIDERS } from '../lib/providers'
 
 interface FormState {
   id: string

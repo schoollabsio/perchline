@@ -1,8 +1,6 @@
 import { useState } from 'react'
 import { api, type Provider, type ProviderModel } from '../lib/api'
-
-const APIS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
-const BUILTIN_NAMES = new Set(['anthropic', 'openai', 'gemini', 'google', 'openrouter'])
+import { BUILTIN_PROVIDERS, MODEL_APIS, DEFAULT_MODEL_API } from '../lib/providers'
 
 interface ModelDraft {
   id: string
@@ -24,7 +22,7 @@ function defaultForm(): FormState {
   return {
     name: '',
     base_url: '',
-    api: 'openai-completions',
+    api: DEFAULT_MODEL_API,
     auth_header: false,
     api_key_env: '',
     models: [{ id: '', name: '', context_window: '', max_tokens: '' }],
@@ -35,7 +33,7 @@ function formFrom(p: Provider): FormState {
   return {
     name: p.name,
     base_url: p.base_url ?? '',
-    api: p.api ?? 'openai-completions',
+    api: p.api ?? DEFAULT_MODEL_API,
     auth_header: !!p.auth_header,
     api_key_env: p.api_key_env ?? '',
     models: p.models.map((m) => ({
@@ -71,14 +69,14 @@ function validateForm(f: FormState, isCreate: boolean): string | null {
     if (name.length > 64) return 'Name must be 64 characters or fewer'
     if (!/^[a-z0-9._-]+$/.test(name))
       return 'Name must be lowercase letters, digits, dots, dashes or underscores'
-    if (BUILTIN_NAMES.has(name)) return `"${name}" is a built-in provider — the registry is for custom providers`
+    if (BUILTIN_PROVIDERS.includes(name)) return `"${name}" is a built-in provider — the registry is for custom providers`
   }
   const baseURL = f.base_url.trim()
   if (!baseURL) return 'Base URL is required'
   if (!/^https?:\/\//i.test(baseURL)) return 'Base URL must start with http:// or https://'
   const api = f.api.trim()
   if (!api) return 'API type is required'
-  if (!APIS.includes(api)) return `Unknown API type "${api}"`
+  if (!MODEL_APIS.includes(api)) return `Unknown API type "${api}"`
   const env = f.api_key_env.trim()
   if (!env) return 'API key env var name is required'
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(env))
@@ -171,7 +169,7 @@ export function ProviderForm({
         <label>
           API
           <select value={form.api} onChange={(e) => set('api', e.target.value)}>
-            {APIS.map((a) => (
+            {MODEL_APIS.map((a) => (
               <option key={a} value={a}>
                 {a}
               </option>
