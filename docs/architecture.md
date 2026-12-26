@@ -305,7 +305,9 @@ The file carries a top-level `providers:` section holding the shared custom-prov
 registry; agents reference entries by name. On a non-empty store the file is not
 applied. After every successful mutation
 (POST/PUT/DELETE `/v1/agents`, and `POST /v1/reload`) Perchline rewrites
-`<data-dir>/agents.yaml` from the store — atomically (`.tmp` + rename, `0600`),
+`<data-dir>/agents.yaml` from the store and re-arms the scheduler in one
+choreography, owned by the `ConfigSync` collaborator (`perchline/config_sync.go`,
+`AfterMutation`) — atomically (`.tmp` + rename, `0600`),
 with fully-resolved values (no `defaults`/`libraries` sections needed) — including
 the registry. The file
 carries webhook secrets in plaintext and is intentionally not committed. Agents
@@ -371,10 +373,11 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | Container entrypoint       | `cmd/sandbox/main.go` (`perchline.RunStream`)             |
 | Worker pool                | `perchline/worker.go`                                     |
 | Scheduler                  | `perchline/scheduler.go`                                  |
+| YAML snapshot + re-arm     | `perchline/config_sync.go` (`ConfigSync`)                |
 | SSE hub                    | `perchline/hub.go`                                        |
 | YAML config model          | `perchline/config.go`, `perchline/agent.go`                     |
 | Custom providers (registry)| `perchline/custom_provider.go`, `perchline/snapshot.go`        |
-| Secrets                    | `perchline/secrets.go`, `perchline/secrets_http.go`, `store/secrets.go` |
+| Secrets                    | `perchline/secrets.go`, `perchline/secrets_manager.go`, `perchline/secrets_http.go`, `store/secrets.go` |
 | Persistence                | `store/{sqlite,memory}.go`, `store/{secrets}.go`, `store/schema.sql` |
 | Deno extension (embedded)  | `tools/deno_run.ts`, `tools/delegate.ts`, `perchline/extension_embed.go` |
 | Container image            | `Dockerfile` (`perchline-base:latest`)                    |
@@ -400,7 +403,9 @@ Perchline manages a small set of environment secrets **globally by name** — th
 env vars of every shared provider, the `Permissions.Env` vars of every agent, the
 built-in key env var for agents on built-ins, plus the four standard built-in
 keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
-`OPENROUTER_API_KEY`). The environment is read **once at boot** (`SeedSecrets`):
+`OPENROUTER_API_KEY`). The policy lives on the `SecretsManager` collaborator
+(`perchline/secrets_manager.go`), which owns the known names, boot seeding,
+and presence metadata. The environment is read **once at boot** (`SecretsManager.Seed`):
 names with no stored row are seeded, names with a stored row are left alone —
 stored values always win. Agents receive a secret only when they declare it
 (provider key + `Permissions.Env`); nothing else leaks in (least privilege,

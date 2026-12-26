@@ -206,8 +206,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.rearmSchedules(ctx)
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.AfterMutation(ctx)
 		return map[string]any{"created": created, "agent": agentResponse(&in.Agent)}, nil
 
 	case ProposalAgentUpdate:
@@ -219,16 +218,14 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.rearmSchedules(ctx)
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.AfterMutation(ctx)
 		return map[string]any{"agent": agentResponse(a)}, nil
 
 	case ProposalAgentDelete:
 		if err := s.deleteAgent(ctx, p.Target); err != nil {
 			return nil, err
 		}
-		s.rearmSchedules(ctx)
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.AfterMutation(ctx)
 		return map[string]any{"deleted": p.Target}, nil
 
 	case ProposalProviderCreate:
@@ -240,7 +237,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err := s.createProvider(ctx, in.Name, pv); err != nil {
 			return nil, err
 		}
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.AfterMutation(ctx)
 		agents, _ := s.store.ListAgents(ctx, ListOpts{})
 		return map[string]any{"provider": providerViewFor(in.Name, pv, agents)}, nil
 
@@ -253,7 +250,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.AfterMutation(ctx)
 		agents, _ := s.store.ListAgents(ctx, ListOpts{})
 		return map[string]any{"provider": providerViewFor(p.Target, *merged, agents)}, nil
 
@@ -261,7 +258,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err := s.deleteProvider(ctx, p.Target); err != nil {
 			return nil, err
 		}
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.AfterMutation(ctx)
 		return map[string]any{"deleted": p.Target}, nil
 	}
 	return nil, fmt.Errorf("unknown proposal kind %q", p.Kind)

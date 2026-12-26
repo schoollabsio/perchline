@@ -227,25 +227,9 @@ func (sc *scheduler) fire(agentID, input string) {
 	}
 }
 
-// rearmSchedules (re)arms the schedule for every scheduled agent, and prunes
-// stale schedules for agents that no longer exist (e.g. soft-deleted) so stale
-// cron jobs and tickers do not keep firing. Used on startup (resume) and after
-// a YAML reload so cron/interval arms stay in sync with the persisted agent set.
-func (s *Server) rearmSchedules(ctx context.Context) {
-	agents, err := s.store.ListAgents(ctx, ListOpts{})
-	if err != nil {
-		logf("perchline: scheduler: rearm: list agents: %v", err)
-		return
-	}
-	keep := make(map[string]bool, len(agents))
-	for i := range agents {
-		keep[agents[i].ID] = true
-		if agents[i].Schedule != nil {
-			s.sched.register(agents[i])
-		}
-	}
-	s.sched.prune(keep)
-}
+// The re-arm choreography lives on ConfigSync (config_sync.go): the scheduler
+// arming and the YAML snapshot write are one side effect, owned by the
+// collaborator.
 
 // prune unregisters schedules for agents that are no longer present (e.g.
 // soft-deleted) so stale cron jobs and tickers do not keep firing.
