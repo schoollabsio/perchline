@@ -377,7 +377,7 @@ func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
 // secret store — the environment-seeded value or a manual override) plus any
 // env vars the operator declares in Permissions.Env (same source, default-deny).
 // Nothing else leaks in.
-func leastPrivilegeEnv(ctx context.Context, store Store, a *Operator, registry map[string]CustomProvider) []string {
+func leastPrivilegeEnv(ctx context.Context, store SecretStore, a *Operator, registry map[string]CustomProvider) []string {
 	var env []string
 	if name, ok := providerEnv(a); ok {
 		if v, ok := store.ResolveSecret(ctx, name); ok && v != "" {
