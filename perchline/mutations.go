@@ -15,6 +15,11 @@ import (
 // These are the same operations the /v2 HTTP routes perform, factored into
 // plain functions so the chat approval path (and tests) can reuse them
 // without duplicating validation or side effects.
+//
+// The request-body → stored-shape merge and the entry validation live here
+// exactly once: the REST routes (createProvider/updateProvider/...) and the
+// proposal path (validateProposal/executeProposal) call the same helpers, so
+// staging and execution always see byte-identical merge and validation.
 
 // ValidationError marks an input-validation failure (bad schedule, bad
 // provider reference, bad delegate targets, ...). Callers map it to HTTP 400.
@@ -27,6 +32,52 @@ func validationErrAt(err error) error {
 		return nil
 	}
 	return &ValidationError{Msg: err.Error()}
+}
+
+// newCustomProvider builds a CustomProvider from a create request body. The
+// provider name travels alongside (in providerIn.Name / the URL), not inside
+// the struct.
+func newCustomProvider(in providerIn) CustomProvider {
+	return CustomProvider{
+		BaseURL:    in.BaseURL,
+		API:        in.API,
+		AuthHeader: in.AuthHeader,
+		APIKeyEnv:  in.APIKeyEnv,
+		Models:     in.Models,
+	}
+}
+
+// mergeProviderUpdate applies a providerUpdate hot-patch to a stored entry:
+// fields present in the patch overwrite the stored value; absent keys (a nil
+// pointer in the body) preserve it. It does not write to the store or
+// validate — see providerValidationError and the callers.
+func mergeProviderUpdate(existing *CustomProvider, in providerUpdate) CustomProvider {
+	merged := *existing
+	if in.BaseURL != nil {
+		merged.BaseURL = *in.BaseURL
+	}
+	if in.API != nil {
+		merged.API = *in.API
+	}
+	if in.AuthHeader != nil {
+		merged.AuthHeader = *in.AuthHeader
+	}
+	if in.APIKeyEnv != nil {
+		merged.APIKeyEnv = *in.APIKeyEnv
+	}
+	if in.Models != nil {
+		merged.Models = *in.Models
+	}
+	return merged
+}
+
+// providerValidationError validates one provider entry and returns the joined
+// problems as a *ValidationError, or nil when the entry is valid.
+func providerValidationError(name string, p CustomProvider) error {
+	if problems := ProviderEntryProblems(name, p, ""); len(problems) > 0 {
+		return &ValidationError{Msg: strings.Join(problems, "; ")}
+	}
+	return nil
 }
 
 // createOperator applies a create-or-update: validates (schedule, provider,
@@ -45,12 +96,8 @@ func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool,
 			a.Schedule = nil
 		}
 	}
-	registry, err := s.registryFor(ctx)
-	if err != nil {
+	if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
 		return false, err
-	}
-	if problems := ProviderProblems(registry, a.Provider, a.Model); len(problems) > 0 {
-		return false, &ValidationError{Msg: strings.Join(problems, "; ")}
 	}
 	a.Source = SourceAPI
 	if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
@@ -81,17 +128,29 @@ func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool,
 	return false, nil
 }
 
-// updateOperator applies a hot-patch to an existing operator. rawBody is the exact
-// request body (needed to distinguish "schedule absent" from "schedule null").
-func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdate, rawBody []byte) (*Operator, error) {
-	existing, err := s.store.GetOperator(ctx, id)
+// checkOperatorProviderModel verifies an operator's provider/model pair against
+// the shared registry, returning the joined problems as a *ValidationError
+// (or a registry-load error), or nil when the pair is valid.
+func (s *Server) checkOperatorProviderModel(ctx context.Context, provider, model string) error {
+	registry, err := s.registryFor(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if existing.Deleted() {
-		return nil, ErrOperatorNotFound
+	if problems := ProviderProblems(registry, provider, model); len(problems) > 0 {
+		return &ValidationError{Msg: strings.Join(problems, "; ")}
 	}
+	return nil
+}
 
+// mergeOperatorUpdate applies an operatorUpdate hot-patch to a stored
+// operator: fields present in the patch overwrite the stored value; absent
+// keys are preserved. rawBody is the exact request body, needed to
+// distinguish a "schedule" key that is absent from one that is explicitly
+// null (null clears the schedule; an absent key preserves it). Returns a
+// *ValidationError when the patch carries an invalid schedule. It does not
+// write to the store.
+func mergeOperatorUpdate(existing *Operator, in operatorUpdate, rawBody []byte) (*Operator, error) {
+	a := *existing
 	var probe map[string]any
 	_ = json.Unmarshal(rawBody, &probe)
 	schedulePresent := false
@@ -101,7 +160,6 @@ func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdat
 		scheduleIsNull = v == nil
 	}
 
-	a := *existing
 	if in.Name != nil {
 		a.Name = *in.Name
 	}
@@ -158,13 +216,25 @@ func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdat
 	if in.WebhookSecret != nil {
 		a.WebhookSecret = *in.WebhookSecret
 	}
+	return &a, nil
+}
 
-	registry, err := s.registryFor(ctx)
+// updateOperator applies a hot-patch to an existing operator. rawBody is the exact
+// request body (needed to distinguish "schedule absent" from "schedule null").
+func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdate, rawBody []byte) (*Operator, error) {
+	existing, err := s.store.GetOperator(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if problems := ProviderProblems(registry, a.Provider, a.Model); len(problems) > 0 {
-		return nil, &ValidationError{Msg: strings.Join(problems, "; ")}
+	if existing.Deleted() {
+		return nil, ErrOperatorNotFound
+	}
+	a, err := mergeOperatorUpdate(existing, in, rawBody)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
+		return nil, err
 	}
 	if err := s.validateDelegateTargets(ctx, id, a.DelegateTargets); err != nil {
 		return nil, validationErrAt(err)
@@ -173,10 +243,10 @@ func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdat
 	a.Source = SourceAPI
 	a.UpdatedAt = time.Now().UTC()
 
-	if err := s.store.UpdateOperator(ctx, &a); err != nil {
+	if err := s.store.UpdateOperator(ctx, a); err != nil {
 		return nil, err
 	}
-	return &a, nil
+	return a, nil
 }
 
 // deleteOperator soft-deletes one operator.
@@ -189,8 +259,8 @@ func (s *Server) createProvider(ctx context.Context, name string, p CustomProvid
 	if err := validProviderName(name); err != nil {
 		return validationErrAt(err)
 	}
-	if problems := ProviderEntryProblems(name, p, ""); len(problems) > 0 {
-		return &ValidationError{Msg: strings.Join(problems, "; ")}
+	if err := providerValidationError(name, p); err != nil {
+		return err
 	}
 	return s.store.CreateProvider(ctx, name, p)
 }
@@ -201,24 +271,9 @@ func (s *Server) updateProvider(ctx context.Context, name string, in providerUpd
 	if err != nil {
 		return nil, err
 	}
-	merged := *existing
-	if in.BaseURL != nil {
-		merged.BaseURL = *in.BaseURL
-	}
-	if in.API != nil {
-		merged.API = *in.API
-	}
-	if in.AuthHeader != nil {
-		merged.AuthHeader = *in.AuthHeader
-	}
-	if in.APIKeyEnv != nil {
-		merged.APIKeyEnv = *in.APIKeyEnv
-	}
-	if in.Models != nil {
-		merged.Models = *in.Models
-	}
-	if problems := ProviderEntryProblems(name, merged, ""); len(problems) > 0 {
-		return nil, &ValidationError{Msg: strings.Join(problems, "; ")}
+	merged := mergeProviderUpdate(existing, in)
+	if err := providerValidationError(name, merged); err != nil {
+		return nil, err
 	}
 	if err := s.store.UpdateProvider(ctx, name, merged); err != nil {
 		return nil, err

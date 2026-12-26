@@ -95,12 +95,8 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 				return err
 			}
 		}
-		registry, err := s.registryFor(ctx)
-		if err != nil {
+		if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
 			return err
-		}
-		if problems := ProviderProblems(registry, a.Provider, a.Model); len(problems) > 0 {
-			return errors.New(strings.Join(problems, "; "))
 		}
 		if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
 			return err
@@ -124,24 +120,15 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
-		if in.Schedule != nil {
-			if err := ValidateSchedule(in.Schedule); err != nil {
-				return err
-			}
-		}
-		merged := *a
-		if in.Provider != nil {
-			merged.Provider = *in.Provider
-		}
-		if in.Model != nil {
-			merged.Model = *in.Model
-		}
-		registry, err := s.registryFor(ctx)
+		// The merge is owned by mergeOperatorUpdate (including the schedule
+		// absent/null probe and its validation) so staging and execution see
+		// byte-identical logic.
+		merged, err := mergeOperatorUpdate(a, in, p.Body)
 		if err != nil {
 			return err
 		}
-		if problems := ProviderProblems(registry, merged.Provider, merged.Model); len(problems) > 0 {
-			return errors.New(strings.Join(problems, "; "))
+		if err := s.checkOperatorProviderModel(ctx, merged.Provider, merged.Model); err != nil {
+			return err
 		}
 		if in.DelegateTargets != nil {
 			if err := s.validateDelegateTargets(ctx, p.Target, *in.DelegateTargets); err != nil {
@@ -169,9 +156,8 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		if err := validProviderName(in.Name); err != nil {
 			return err
 		}
-		p := CustomProvider{BaseURL: in.BaseURL, API: in.API, AuthHeader: in.AuthHeader, APIKeyEnv: in.APIKeyEnv, Models: in.Models}
-		if problems := ProviderEntryProblems(in.Name, p, ""); len(problems) > 0 {
-			return errors.New(strings.Join(problems, "; "))
+		if err := providerValidationError(in.Name, newCustomProvider(in)); err != nil {
+			return err
 		}
 		return nil
 
@@ -184,24 +170,9 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
-		merged := *existing
-		if in.BaseURL != nil {
-			merged.BaseURL = *in.BaseURL
-		}
-		if in.API != nil {
-			merged.API = *in.API
-		}
-		if in.AuthHeader != nil {
-			merged.AuthHeader = *in.AuthHeader
-		}
-		if in.APIKeyEnv != nil {
-			merged.APIKeyEnv = *in.APIKeyEnv
-		}
-		if in.Models != nil {
-			merged.Models = *in.Models
-		}
-		if problems := ProviderEntryProblems(p.Target, merged, ""); len(problems) > 0 {
-			return errors.New(strings.Join(problems, "; "))
+		merged := mergeProviderUpdate(existing, in)
+		if err := providerValidationError(p.Target, merged); err != nil {
+			return err
 		}
 		return nil
 
@@ -257,7 +228,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return nil, err
 		}
-		pv := CustomProvider{BaseURL: in.BaseURL, API: in.API, AuthHeader: in.AuthHeader, APIKeyEnv: in.APIKeyEnv, Models: in.Models}
+		pv := newCustomProvider(in)
 		if err := s.createProvider(ctx, in.Name, pv); err != nil {
 			return nil, err
 		}
