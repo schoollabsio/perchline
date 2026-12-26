@@ -49,9 +49,8 @@ dev server inherently serves it (it isn't gated by the Go gate).
 - `src/lib/api.ts` — typed `/v2` fetch wrapper
 - `src/lib/router.ts` — tiny pathname router (`navigate` / `usePathname`)
 - `src/lib/format.ts` — durations, costs, ids
-- `src/lib/events.ts` — raw pi event → inspectable trace row
 - `src/pages/Operators.tsx` — the operators configuration screen (inline edit → `PUT /v2/operators/{id}` hot-patch); schedule is editable right on the card (None / Cron / Interval + run input); **Add** a new operator via a create card (`POST /v2/operators`) and **Delete** one per card (`DELETE /v2/operators/{id}` — soft delete, confirmation dialog; the record and its runs survive but are hidden)
-- `src/components/` — Topbar, Panel, Badge, StatusDot, GhostButton, Toggle, EventRow,
+- `src/components/` — Topbar, Panel, Badge, StatusDot, GhostButton, Toggle,
   TriggerPill, SendMessageDialog
 - `src/pages/` — Inspector, Operators, Components
 - `src/styles/index.css` — design tokens + component classes (the storyboard's
