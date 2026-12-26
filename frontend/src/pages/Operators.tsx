@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type AgentView, type Provider } from '../lib/api'
-import { AgentsGrid } from '../components/AgentsGrid'
-import { AgentForm } from '../components/AgentForm'
+import { api, type OperatorView, type Provider } from '../lib/api'
+import { OperatorsGrid } from '../components/OperatorsGrid'
+import { OperatorForm } from '../components/OperatorForm'
 import { navigate } from '../lib/router'
 
-/** Agents — every agent on one page, editable in place. */
-export function Agents() {
-  const [agents, setAgents] = useState<AgentView[] | null>(null)
+/** Operators — every operator on one page, editable in place. */
+export function Operators() {
+  const [operators, setOperators] = useState<OperatorView[] | null>(null)
   const [providers, setProviders] = useState<Provider[]>([])
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
 
-  const loadAgents = useCallback(async () => {
+  const loadOperators = useCallback(async () => {
     try {
-      setAgents(await api.agents())
+      setOperators(await api.operators())
       setError(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -28,20 +28,20 @@ export function Agents() {
   }, [])
 
   useEffect(() => {
-    loadAgents()
-    const t = setInterval(loadAgents, 4000)
+    loadOperators()
+    const t = setInterval(loadOperators, 4000)
     return () => clearInterval(t)
-  }, [loadAgents])
+  }, [loadOperators])
 
   return (
     <main className="content">
       <header className="agents-head">
-        <h1>Agents</h1>
+        <h1>Operators</h1>
         <span className="agents-sub">
-          {agents ? `${agents.length} agent${agents.length === 1 ? '' : 's'} · effective config` : 'effective config'}
+          {operators ? `${operators.length} operator${operators.length === 1 ? '' : 's'} · effective config` : 'effective config'}
         </span>
         <button type="button" className="btn-primary agents-add-btn" onClick={() => setCreating(true)}>
-          + Add agent
+          + Add operator
         </button>
       </header>
       {error && (
@@ -51,20 +51,20 @@ export function Agents() {
       )}
       {creating && (
         <section className="agents-create-card">
-          <AgentForm
+          <OperatorForm
             providers={providers}
             onSaved={() => {
               setCreating(false)
-              loadAgents()
+              loadOperators()
             }}
             onCancel={() => setCreating(false)}
           />
         </section>
       )}
-      {agents === null && <div className="agents-loading">loading agents…</div>}
-      {agents?.length === 0 && !creating && <div className="agents-loading">no agents configured</div>}
-      {agents && agents.length > 0 && (
-        <AgentsGrid agents={agents} onOpen={(id) => navigate(`/agents/${encodeURIComponent(id)}`)} />
+      {operators === null && <div className="agents-loading">loading operators…</div>}
+      {operators?.length === 0 && !creating && <div className="agents-loading">no operators configured</div>}
+      {operators && operators.length > 0 && (
+        <OperatorsGrid operators={operators} onOpen={(id) => navigate(`/operators/${encodeURIComponent(id)}`)} />
       )}
     </main>
   )

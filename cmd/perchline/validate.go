@@ -29,7 +29,7 @@ func cmdValidate(args []string) error {
 	}
 	problems := validateConfig(cfg, *cf.dataDir)
 	if len(problems) == 0 {
-		fmt.Printf("OK: %d agent(s) in %s\n", len(cfg.Agents), cfgPath)
+		fmt.Printf("OK: %d operator(s) in %s\n", len(cfg.Operators), cfgPath)
 		return nil
 	}
 	fmt.Fprintf(os.Stderr, "INVALID: %d problem(s) in %s\n", len(problems), cfgPath)
@@ -56,11 +56,11 @@ func validateConfig(cfg *perchline.Config, dataDir string) []string {
 			problems = append(problems, p2)
 		}
 	}
-	for i := range cfg.Agents {
-		d := cfg.Agents[i]
-		prefix := "agent"
+	for i := range cfg.Operators {
+		d := cfg.Operators[i]
+		prefix := "operator"
 		if d.ID != "" {
-			prefix = "agent " + d.ID
+			prefix = "operator " + d.ID
 		}
 		if d.ID == "" {
 			problems = append(problems, prefix+": missing id")
@@ -104,7 +104,7 @@ func validateConfig(cfg *perchline.Config, dataDir string) []string {
 			}
 		}
 		// custom providers. The model is resolved the same way Resolve and
-		// the launch path resolve it: the agent's model, else the config default.
+		// the launch path resolve it: the operator's model, else the config default.
 		model := d.Model
 		if model == "" {
 			model = cfg.Defaults.Model
@@ -116,7 +116,7 @@ func validateConfig(cfg *perchline.Config, dataDir string) []string {
 	return problems
 }
 
-func firstNonEmptyOrMaxRuntime(d perchline.AgentDef) string {
+func firstNonEmptyOrMaxRuntime(d perchline.OperatorDef) string {
 	if d.MaxRuntime != "" {
 		return d.MaxRuntime
 	}

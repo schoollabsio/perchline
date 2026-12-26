@@ -82,7 +82,7 @@ func cmdServe(args []string) error {
 		} else if res.Skipped {
 			fmt.Printf("perchline serve: store already initialized — ignoring %s\n", cfgPath)
 		} else {
-			fmt.Printf("perchline serve: initialized %d agent(s) from %s\n", res.Seeded, cfgPath)
+			fmt.Printf("perchline serve: initialized %d operator(s) from %s\n", res.Seeded, cfgPath)
 		}
 	}
 	// Seed the secrets table from Perchline's environment. This only covers names
@@ -92,7 +92,7 @@ func cmdServe(args []string) error {
 		fmt.Fprintln(os.Stderr, "perchline serve: seed secrets: "+err.Error())
 	}
 	// Keep the data dir's canonical snapshot current (it may not exist yet).
-	if _, err := srv.SyncAgentsFile(context.Background()); err != nil {
+	if _, err := srv.SyncOperatorsFile(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, "perchline serve: sync agents.yaml: "+err.Error())
 	}
 

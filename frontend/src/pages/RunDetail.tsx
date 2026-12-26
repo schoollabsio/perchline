@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type AgentView, type Run, type RunEvent } from '../lib/api'
+import { api, type OperatorView, type Run, type RunEvent } from '../lib/api'
 import { Badge, statusToBadge } from '../components/Badge'
 import { TriggerPill } from '../components/TriggerPill'
 import { SessionCard } from '../components/SessionCard'
@@ -13,19 +13,19 @@ function isActive(run: Run | null): boolean {
 }
 
 /**
- * Run detail — one page for one run: banner (agent · meta · actions), a fact
- * strip (status · trigger · events · duration · cost · agent), then the session
+ * Run detail — one page for one run: banner (operator · meta · actions), a fact
+ * strip (status · trigger · events · duration · cost · operator), then the session
  * rendered as a document — the final assistant message for completed runs, the
  * full chat otherwise.
  */
 export function RunDetail({ runId }: { runId: string }) {
   const [run, setRun] = useState<Run | null>(null)
   const [events, setEvents] = useState<RunEvent[] | null>(null)
-  const [agents, setAgents] = useState<AgentView[] | null>(null)
+  const [operators, setOperators] = useState<OperatorView[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirmingStop, setConfirmingStop] = useState(false)
 
-  const agent = agents?.find((a) => a.id === run?.agent_id) ?? null
+  const operator = operators?.find((a) => a.id === run?.operator_id) ?? null
 
   const load = useCallback(async () => {
     try {
@@ -39,7 +39,7 @@ export function RunDetail({ runId }: { runId: string }) {
   }, [runId])
 
   useEffect(() => {
-    api.agents().then(setAgents).catch(() => setAgents([]))
+    api.operators().then(setOperators).catch(() => setOperators([]))
   }, [])
 
   useEffect(() => {
@@ -71,7 +71,7 @@ export function RunDetail({ runId }: { runId: string }) {
 
   const active = isActive(run)
   const badge = statusToBadge(run?.status)
-  const [bg, fg] = avatarPalette(agent?.id ?? run?.agent_id ?? '?')
+  const [bg, fg] = avatarPalette(operator?.id ?? run?.operator_id ?? '?')
 
   if (!run) {
     return (
@@ -106,13 +106,13 @@ export function RunDetail({ runId }: { runId: string }) {
 
       <section className="detail-head">
         <div className="detail-banner">
-          <Avatar letter={avatarLetter(agent?.name ?? run.agent_id)} color={bg} fg={fg} size="lg" />
+          <Avatar letter={avatarLetter(operator?.name ?? run.operator_id)} color={bg} fg={fg} size="lg" />
           <div className="detail-main">
             <div className="detail-kicker">{active ? 'running' : run.status}</div>
-            <div className="detail-title">{agent?.name ?? run.agent_id}</div>
+            <div className="detail-title">{operator?.name ?? run.operator_id}</div>
             <div className="detail-meta">
-              <span><b>model</b> {agent?.model ?? '—'}</span>
-              <span><b>provider</b> {agent?.provider ?? '—'}</span>
+              <span><b>model</b> {operator?.model ?? '—'}</span>
+              <span><b>provider</b> {operator?.provider ?? '—'}</span>
               <span><b>started</b> {timeOf(run.started_at) || '—'}</span>
               <span><b>duration</b> {durationOf(run.duration_ms)}</span>
             </div>
@@ -122,7 +122,7 @@ export function RunDetail({ runId }: { runId: string }) {
             <div className="hero-actions">
               <a
                 className="btn-dl"
-                href={`/v1/runs/${encodeURIComponent(run.id)}/session.jsonl`}
+                href={`/v2/runs/${encodeURIComponent(run.id)}/session.jsonl`}
                 download={`${run.id}.session.jsonl`}
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -167,8 +167,8 @@ export function RunDetail({ runId }: { runId: string }) {
             <div className="v mono">{costOf(run.cost_usd)}</div>
           </div>
           <div className="fact">
-            <div className="k">Agent</div>
-            <div className="v">{agent?.name ?? run.agent_id}</div>
+            <div className="k">Operator</div>
+            <div className="v">{operator?.name ?? run.operator_id}</div>
           </div>
         </div>
       </section>

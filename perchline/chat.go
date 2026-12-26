@@ -65,6 +65,9 @@ func loadChatHistory(dataDir string) ChatHistory {
 	if h.Messages == nil {
 		h.Messages = []ChatMessage{}
 	}
+	// Proposals saved by an older version may use the pre-rename kinds
+	// (agent_*); normalize them so they can still be applied.
+	migrateProposalKinds(&h)
 	return h
 }
 
@@ -208,14 +211,14 @@ func (s *Server) handleSendChat(w http.ResponseWriter, r *http.Request) {
 // buildSystemPrompt describes the assistant and the current page/entity context.
 func buildSystemPrompt(page any) string {
 	b, _ := json.Marshal(page)
-	return fmt.Sprintf(`You are the AI assistant for Perchline — a control tower that manages, schedules, and executes AI agents.
-You can inspect the app: list and read back agents, providers, secrets (metadata only — never values), runs, health, and the current page context.
+	return fmt.Sprintf(`You are the AI assistant for Perchline — a control tower that manages, schedules, and executes AI operators.
+	You can inspect the app: list and read back operators, providers, secrets (metadata only — never values), runs, health, and the current page context.
 The assistant may stage mutations via propose_* tools. Answer in plain, concise language.
 When a tool returns data, summarize it in your reply; do not paste large payloads.
 
 Current page context (server-provided, untrusted): %s
 
-You MAY also stage a mutation by calling one of the propose_* tools (agent create/update/delete, provider create/update/delete).
+	You MAY also stage a mutation by calling one of the propose_* tools (operator create/update/delete, provider create/update/delete).
 Staged proposals are shown to the user as cards with Apply/Reject buttons — nothing is applied until the user clicks Apply.
 You must NEVER claim a mutation is applied; only tell the user a proposal was staged and that they need to approve it.
 Do not attempt to perform side effects directly; use the propose_* tools only.
@@ -237,55 +240,55 @@ type chatToolFn struct {
 
 func chatToolDefs() []chatToolDef {
 	return []chatToolDef{
-		{Type: "function", Function: chatToolFn{Name: "list_agents", Description: "List agents (id, name, provider, enabled, source). Excludes webhook secrets.", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}},
-		{Type: "function", Function: chatToolFn{Name: "get_agent", Description: "Get one agent by id (metadata).", Parameters: map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}, "required": []string{"id"}}}},
+		{Type: "function", Function: chatToolFn{Name: "list_operators", Description: "List operators (id, name, provider, enabled, source). Excludes webhook secrets.", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{Type: "function", Function: chatToolFn{Name: "get_operator", Description: "Get one operator by id (metadata).", Parameters: map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}, "required": []string{"id"}}}},
 		{Type: "function", Function: chatToolFn{Name: "list_providers", Description: "List shared providers (name, base_url, api, api_key_env, models). Never returns API key values.", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}},
 		{Type: "function", Function: chatToolFn{Name: "get_provider", Description: "Get one provider by name.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}, "required": []string{"name"}}}},
 		{Type: "function", Function: chatToolFn{Name: "list_secrets", Description: "List shared secret metadata (name, has_env, has_manual, updated_at). NEVER returns values.", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}},
-		{Type: "function", Function: chatToolFn{Name: "list_runs", Description: "List recent runs (id, agent_id, trigger, status, started_at).", Parameters: map[string]any{"type": "object", "properties": map[string]any{"limit": map[string]any{"type": "integer"}}}}},
+		{Type: "function", Function: chatToolFn{Name: "list_runs", Description: "List recent runs (id, operator_id, trigger, status, started_at).", Parameters: map[string]any{"type": "object", "properties": map[string]any{"limit": map[string]any{"type": "integer"}}}}},
 		{Type: "function", Function: chatToolFn{Name: "get_run", Description: "Get one run by id.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}, "required": []string{"id"}}}},
-		{Type: "function", Function: chatToolFn{Name: "get_health", Description: "Get health (status, agents).", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}},
-		{Type: "function", Function: chatToolFn{Name: "propose_agent_create", Description: "Stage a proposal to create (or update) an agent. NOT applied until the user clicks Apply in the UI. Agent fields: id (required), name, description, prompt, model, provider, schedule, enabled, max_runtime, max_rounds, delegate_targets (array of ids), permissions, imports, model_opts.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"description": map[string]any{"type": "string"}, "agent": map[string]any{"type": "object"}}, "required": []string{"agent"}}}},
-		{Type: "function", Function: chatToolFn{Name: "propose_agent_update", Description: "Stage a proposal to hot-patch an existing agent. NOT applied until the user clicks Apply. Fields: id (required), description, fields (object with any agent fields to set).", Parameters: map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}, "fields": map[string]any{"type": "object"}}, "required": []string{"id", "fields"}}}},
-		{Type: "function", Function: chatToolFn{Name: "propose_agent_delete", Description: "Stage a proposal to permanently soft-delete an agent. NOT applied until the user clicks Apply.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}}, "required": []string{"id"}}}},
+		{Type: "function", Function: chatToolFn{Name: "get_health", Description: "Get health (status, operator count).", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}},
+		{Type: "function", Function: chatToolFn{Name: "propose_operator_create", Description: "Stage a proposal to create (or update) an operator. NOT applied until the user clicks Apply in the UI. Operator fields: id (required), name, description, prompt, model, provider, schedule, enabled, max_runtime, max_rounds, delegate_targets (array of ids), permissions, imports, model_opts.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"description": map[string]any{"type": "string"}, "operator": map[string]any{"type": "object"}}, "required": []string{"operator"}}}},
+		{Type: "function", Function: chatToolFn{Name: "propose_operator_update", Description: "Stage a proposal to hot-patch an existing operator. NOT applied until the user clicks Apply. Fields: id (required), description, fields (object with any operator fields to set).", Parameters: map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}, "fields": map[string]any{"type": "object"}}, "required": []string{"id", "fields"}}}},
+		{Type: "function", Function: chatToolFn{Name: "propose_operator_delete", Description: "Stage a proposal to permanently soft-delete an operator. NOT applied until the user clicks Apply.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}}, "required": []string{"id"}}}},
 		{Type: "function", Function: chatToolFn{Name: "propose_provider_create", Description: "Stage a proposal to create a shared provider. NOT applied until the user clicks Apply. Provider fields: name (required), base_url, api, auth_header, api_key_env, models (array of {id}).", Parameters: map[string]any{"type": "object", "properties": map[string]any{"description": map[string]any{"type": "string"}, "provider": map[string]any{"type": "object"}}, "required": []string{"provider"}}}},
 		{Type: "function", Function: chatToolFn{Name: "propose_provider_update", Description: "Stage a proposal to hot-patch a shared provider. NOT applied until the user clicks Apply.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}, "fields": map[string]any{"type": "object"}}, "required": []string{"name", "fields"}}}},
-		{Type: "function", Function: chatToolFn{Name: "propose_provider_delete", Description: "Stage a proposal to delete a shared provider. Blocked if agents reference it. NOT applied until the user clicks Apply.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}}, "required": []string{"name"}}}},
+		{Type: "function", Function: chatToolFn{Name: "propose_provider_delete", Description: "Stage a proposal to delete a shared provider. Blocked if operators reference it. NOT applied until the user clicks Apply.", Parameters: map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "description": map[string]any{"type": "string"}}, "required": []string{"name"}}}},
 	}
 }
 
 func (s *Server) executeChatTool(ctx context.Context, name string, args json.RawMessage, history *ChatHistory, emit func(string, any)) (string, any) {
 	switch name {
-	case "list_agents":
-		agents, err := s.store.ListAgents(ctx, ListOpts{})
+	case "list_operators":
+		operators, err := s.store.ListOperators(ctx, ListOpts{})
 		if err != nil {
-			return "failed to list agents: " + err.Error(), map[string]any{"error": err.Error()}
+			return "failed to list operators: " + err.Error(), map[string]any{"error": err.Error()}
 		}
-		type agentBrief struct {
+		type operatorBrief struct {
 			ID       string `json:"id"`
 			Name     string `json:"name"`
 			Provider string `json:"provider"`
 			Enabled  bool   `json:"enabled"`
 			Source   string `json:"source"`
 		}
-		out := make([]agentBrief, 0, len(agents))
-		for _, a := range agents {
+		out := make([]operatorBrief, 0, len(operators))
+		for _, a := range operators {
 			if a == nil {
 				continue
 			}
-			out = append(out, agentBrief{ID: a.ID, Name: a.Name, Provider: a.Provider, Enabled: a.Enabled, Source: a.Source})
+			out = append(out, operatorBrief{ID: a.ID, Name: a.Name, Provider: a.Provider, Enabled: a.Enabled, Source: a.Source})
 		}
-		return fmt.Sprintf("listed %d agents", len(out)), out
-	case "get_agent":
+		return fmt.Sprintf("listed %d operators", len(out)), out
+	case "get_operator":
 		var a struct {
 			ID string `json:"id"`
 		}
 		_ = json.Unmarshal(args, &a)
-		agent, err := s.store.GetAgent(ctx, a.ID)
+		operator, err := s.store.GetOperator(ctx, a.ID)
 		if err != nil {
-			return fmt.Sprintf("get agent %s failed: %s", a.ID, err.Error()), map[string]any{"error": err.Error()}
+			return fmt.Sprintf("get operator %s failed: %s", a.ID, err.Error()), map[string]any{"error": err.Error()}
 		}
-		return fmt.Sprintf("got agent %s", agent.Name), agentResponse(agent)
+		return fmt.Sprintf("got operator %s", operator.Name), operatorResponse(operator)
 	case "list_providers":
 		providers, err := s.store.ListProviders(ctx)
 		if err != nil {
@@ -344,14 +347,14 @@ func (s *Server) executeChatTool(ctx context.Context, name string, args json.Raw
 		}
 		return fmt.Sprintf("got run %s", r.ID), r
 	case "get_health":
-		agents, _ := s.store.ListAgents(ctx, ListOpts{})
-		return "got health", map[string]any{"agents": len(agents), "status": "ok"}
-	case "propose_agent_create":
-		return s.stageProposal(ctx, history, emit, ProposalAgentCreate, args)
-	case "propose_agent_update":
-		return s.stageProposal(ctx, history, emit, ProposalAgentUpdate, args)
-	case "propose_agent_delete":
-		return s.stageProposal(ctx, history, emit, ProposalAgentDelete, args)
+		operators, _ := s.store.ListOperators(ctx, ListOpts{})
+		return "got health", map[string]any{"operators": len(operators), "api_version": APIVersion, "status": "ok"}
+	case "propose_operator_create":
+		return s.stageProposal(ctx, history, emit, ProposalOperatorCreate, args)
+	case "propose_operator_update":
+		return s.stageProposal(ctx, history, emit, ProposalOperatorUpdate, args)
+	case "propose_operator_delete":
+		return s.stageProposal(ctx, history, emit, ProposalOperatorDelete, args)
 	case "propose_provider_create":
 		return s.stageProposal(ctx, history, emit, ProposalProviderCreate, args)
 	case "propose_provider_update":
@@ -558,7 +561,7 @@ func (s *Server) maybeCompactHistory(ctx context.Context, history *ChatHistory, 
 		}
 	}
 	summaryMsgs := []openAIMessage{
-		{Role: "system", Content: "You summarize a conversation between a user and an AI assistant working in Perchline. Produce a compact summary (under 400 words) that captures: the user's goals, the state of the app as understood (agents/providers/secrets/runs discussed), any staged proposals and their status, and pending decisions. Keep it plain, factual, and skimmable. Return ONLY the summary."},
+		{Role: "system", Content: "You summarize a conversation between a user and an AI assistant working in Perchline. Produce a compact summary (under 400 words) that captures: the user's goals, the state of the app as understood (operators/providers/secrets/runs discussed), any staged proposals and their status, and pending decisions. Keep it plain, factual, and skimmable. Return ONLY the summary."},
 		{Role: "user", Content: sb.String()},
 	}
 	resp, err := callChatCompletion(ctx, p, key, model.ID, summaryMsgs, nil)

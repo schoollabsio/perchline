@@ -24,7 +24,7 @@ type secretsView struct {
 }
 
 // handleListSecrets returns the effective metadata for every known secret
-// name — provider keys, agents' declared Permissions.Env, and the four
+// name — provider keys, operators' declared Permissions.Env, and the four
 // standard built-in keys — with values excluded.
 func (s *Server) handleListSecrets(w http.ResponseWriter, req *http.Request) {
 	out, err := s.secrets.List(req.Context())

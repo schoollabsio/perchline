@@ -57,13 +57,13 @@ func TestScheduleIsEmpty(t *testing.T) {
 	}
 }
 
-// TestAPIAgentSchedulePatch pins the schedule half of the PUT contract:
+// TestAPIOperatorSchedulePatch pins the schedule half of the PUT contract:
 // absent preserves, null clears, {} clears, object sets (validated).
-func TestAPIAgentSchedulePatch(t *testing.T) {
+func TestAPIOperatorSchedulePatch(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
 
 	// Create (no schedule).
-	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", map[string]any{
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
 		"id":          "sched",
 		"name":        "Sched",
 		"prompt":      "Summarize",
@@ -78,13 +78,13 @@ func TestAPIAgentSchedulePatch(t *testing.T) {
 	}
 
 	// Set a partial schedule body — sets it.
-	status, body = doJSON(t, ts, http.MethodPut, "/v1/agents/sched", map[string]any{
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/operators/sched", map[string]any{
 		"schedule": map[string]any{"interval": "5m", "input": "digest"},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("set schedule status = %d (%s)", status, body)
 	}
-	var a perchline.Agent
+	var a perchline.Operator
 	if err := json.Unmarshal(body, &a); err != nil {
 		t.Fatal(err)
 	}
@@ -93,11 +93,11 @@ func TestAPIAgentSchedulePatch(t *testing.T) {
 	}
 
 	// An unrelated field must preserve the schedule (hot-patch).
-	status, _ = doJSON(t, ts, http.MethodPut, "/v1/agents/sched", map[string]any{"enabled": false})
+	status, _ = doJSON(t, ts, http.MethodPut, "/v2/operators/sched", map[string]any{"enabled": false})
 	if status != http.StatusOK {
 		t.Fatalf("partial PUT status = %d, want 200", status)
 	}
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents/sched", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/operators/sched", nil)
 	if err := json.Unmarshal(body, &a); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestAPIAgentSchedulePatch(t *testing.T) {
 	}
 
 	// Explicit null clears the schedule.
-	status, body = doJSON(t, ts, http.MethodPut, "/v1/agents/sched", map[string]any{"schedule": nil})
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/operators/sched", map[string]any{"schedule": nil})
 	if status != http.StatusOK {
 		t.Fatalf("clear schedule status = %d (%s)", status, body)
 	}
@@ -118,7 +118,7 @@ func TestAPIAgentSchedulePatch(t *testing.T) {
 	}
 
 	// Empty object also clears.
-	status, body = doJSON(t, ts, http.MethodPut, "/v1/agents/sched", map[string]any{"schedule": map[string]any{}})
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/operators/sched", map[string]any{"schedule": map[string]any{}})
 	if status != http.StatusOK {
 		t.Fatalf("empty schedule status = %d (%s)", status, body)
 	}
@@ -130,7 +130,7 @@ func TestAPIAgentSchedulePatch(t *testing.T) {
 	}
 
 	// A full cron schedule sets cleanly.
-	status, body = doJSON(t, ts, http.MethodPut, "/v1/agents/sched", map[string]any{
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/operators/sched", map[string]any{
 		"schedule": map[string]any{"cron": "0 0 * * *"},
 	})
 	if status != http.StatusOK {
@@ -151,12 +151,12 @@ func TestAPIAgentSchedulePatch(t *testing.T) {
 		{"schedule": map[string]any{"interval": "0s"}},
 		{"schedule": map[string]any{"interval": "not-a-duration"}},
 	} {
-		status, _ = doJSON(t, ts, http.MethodPut, "/v1/agents/sched", bad)
+		status, _ = doJSON(t, ts, http.MethodPut, "/v2/operators/sched", bad)
 		if status != http.StatusBadRequest {
 			t.Fatalf("bad schedule %v -> status = %d, want 400", bad, status)
 		}
 	}
-	status, body = doJSON(t, ts, http.MethodGet, "/v1/agents/sched", nil)
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/operators/sched", nil)
 	if err := json.Unmarshal(body, &a); err != nil {
 		t.Fatal(err)
 	}
@@ -165,11 +165,11 @@ func TestAPIAgentSchedulePatch(t *testing.T) {
 	}
 }
 
-// TestAPIAgentScheduleCreateInvalid verifies POST rejects a bad schedule and
-// does not create the agent.
-func TestAPIAgentScheduleCreateInvalid(t *testing.T) {
+// TestAPIOperatorScheduleCreateInvalid verifies POST rejects a bad schedule and
+// does not create the operator.
+func TestAPIOperatorScheduleCreateInvalid(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
-	status, body := doJSON(t, ts, http.MethodPost, "/v1/agents", map[string]any{
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
 		"id":          "bad",
 		"name":        "Bad",
 		"prompt":      "p",
@@ -181,8 +181,8 @@ func TestAPIAgentScheduleCreateInvalid(t *testing.T) {
 	if status != http.StatusBadRequest {
 		t.Fatalf("create status = %d, want 400 (%s)", status, body)
 	}
-	status, _ = doJSON(t, ts, http.MethodGet, "/v1/agents/bad", nil)
+	status, _ = doJSON(t, ts, http.MethodGet, "/v2/operators/bad", nil)
 	if status != http.StatusNotFound {
-		t.Fatalf("agent should not exist after rejected create, status = %d", status)
+		t.Fatalf("operator should not exist after rejected create, status = %d", status)
 	}
 }

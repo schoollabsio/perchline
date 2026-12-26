@@ -37,7 +37,7 @@ function ToolMarker({ state }: { state: 'pending' | 'error' | 'ok' }) {
  * full markdown; tool calls and system events are clearly denoted non-model rows.
  * Every row carries its timestamp in a left gutter.
  *
- * A completed run shows the agent's final assistant message (run.output) with a
+ * A completed run shows the operator's final assistant message (run.output) with a
  * "Show full session" toggle that expands the whole chat. Active runs stream the
  * chat directly.
  */
@@ -182,7 +182,7 @@ export function SessionCard({ run, events }: { run: Run; events: RunEvent[] | nu
             <span className="session-time">{timeOf(run.started_at)}</span>
             <div className="session-row-body">
               <div className="chat-msg user">
-                <div className="chat-msg-body">{(run.input ?? '').trim() || '(agent prompt)'}</div>
+                <div className="chat-msg-body">{(run.input ?? '').trim() || '(operator prompt)'}</div>
               </div>
             </div>
           </div>

@@ -24,14 +24,14 @@ func NewConfigSync(store Store, dataDir string, sched *scheduler) *ConfigSync {
 	return &ConfigSync{store: store, dataDir: dataDir, sched: sched}
 }
 
-// AgentsFile writes the store's current (non-deleted) agents as the canonical
-// YAML snapshot at <dataDir>/agents.yaml. Returns the number of agents
-// written, or an error. Callers must not fail a mutation when this fails —
-// the file is a convenience mirror of the store.
-func (c *ConfigSync) AgentsFile(ctx context.Context) (int, error) {
+// OperatorsFile writes the store's current (non-deleted) operators as the
+// canonical YAML snapshot at <dataDir>/agents.yaml. Returns the number of
+// operators written, or an error. Callers must not fail a mutation when this
+// fails — the file is a convenience mirror of the store.
+func (c *ConfigSync) OperatorsFile(ctx context.Context) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	agents, err := c.store.ListAgents(ctx, ListOpts{})
+	operators, err := c.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
 		return 0, err
 	}
@@ -39,7 +39,7 @@ func (c *ConfigSync) AgentsFile(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	cfg, err := ConfigFromAgents(agents, providers)
+	cfg, err := ConfigFromOperators(operators, providers)
 	if err != nil {
 		return 0, err
 	}
@@ -47,33 +47,34 @@ func (c *ConfigSync) AgentsFile(ctx context.Context) (int, error) {
 	if err := WriteConfigYAML(path, cfg); err != nil {
 		return 0, err
 	}
-	return len(cfg.Agents), nil
+	return len(cfg.Operators), nil
 }
 
 // snapshot rewrites the canonical agents.yaml snapshot after a mutation.
 // Failures are logged and never fail the API write — the file is a
 // convenience mirror of the store.
 func (c *ConfigSync) snapshot(ctx context.Context) {
-	if _, err := c.AgentsFile(ctx); err != nil {
+	if _, err := c.OperatorsFile(ctx); err != nil {
 		logfErr("perchline: agents.yaml sync failed: %v", err)
 	}
 }
 
-// rearm (re)arms the schedule for every scheduled agent, and prunes
-// stale schedules for agents that no longer exist (e.g. soft-deleted) so stale
-// cron jobs and tickers do not keep firing. Used on startup (resume) and after
-// a YAML reload so cron/interval arms stay in sync with the persisted agent set.
+// rearm (re)arms the schedule for every scheduled operator, and prunes
+// stale schedules for operators that no longer exist (e.g. soft-deleted) so
+// stale cron jobs and tickers do not keep firing. Used on startup (resume)
+// and after a YAML reload so cron/interval arms stay in sync with the
+// persisted operator set.
 func (c *ConfigSync) rearm(ctx context.Context) {
-	agents, err := c.store.ListAgents(ctx, ListOpts{})
+	operators, err := c.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
-		logfErr("perchline: scheduler: rearm: list agents: %v", err)
+		logfErr("perchline: scheduler: rearm: list operators: %v", err)
 		return
 	}
-	keep := make(map[string]bool, len(agents))
-	for i := range agents {
-		keep[agents[i].ID] = true
-		if agents[i].Schedule != nil {
-			c.sched.register(agents[i])
+	keep := make(map[string]bool, len(operators))
+	for i := range operators {
+		keep[operators[i].ID] = true
+		if operators[i].Schedule != nil {
+			c.sched.register(operators[i])
 		}
 	}
 	c.sched.prune(keep)

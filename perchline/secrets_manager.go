@@ -22,7 +22,7 @@ func NewSecretsManager(store Store) *SecretsManager {
 }
 
 // names returns the union of every secret name Perchline manages:
-// the api_key_env of every shared provider, every agent's declared
+// the api_key_env of every shared provider, every operator's declared
 // Permissions.Env, the API-key env var of every built-in provider in use,
 // and the standard provider keys.
 func (m *SecretsManager) names(ctx context.Context) ([]string, error) {
@@ -38,11 +38,11 @@ func (m *SecretsManager) names(ctx context.Context) ([]string, error) {
 		}
 	}
 
-	agents, err := m.store.ListAgents(ctx, ListOpts{})
+	operators, err := m.store.ListOperators(ctx, ListOpts{})
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range agents {
+	for _, a := range operators {
 		for _, name := range a.Permissions.Env {
 			if name = strings.TrimSpace(name); name != "" {
 				names[name] = true
@@ -54,7 +54,7 @@ func (m *SecretsManager) names(ctx context.Context) ([]string, error) {
 	}
 
 	// The four standard built-in provider keys are always manageable, even
-	// if no agent currently uses them.
+	// if no operator currently uses them.
 	for _, name := range standardSecretEnvVars {
 		names[name] = true
 	}
@@ -68,7 +68,7 @@ func (m *SecretsManager) names(ctx context.Context) ([]string, error) {
 }
 
 // List returns the effective metadata for every known secret name — provider
-// keys, agents' declared Permissions.Env, and the standard built-in keys —
+// keys, operators' declared Permissions.Env, and the standard built-in keys —
 // with values excluded, unioned with the stored names: a stored-but-
 // unreferenced secret is still managed, so it must appear (and be deletable)
 // here.

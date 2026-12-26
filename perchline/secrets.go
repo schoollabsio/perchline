@@ -23,7 +23,7 @@ func validSecretName(name string) bool {
 }
 
 // standardSecretEnvVars are the API-key env vars Perchline passes through to pi
-// for the built-in providers, regardless of which agent uses them.
+// for the built-in providers, regardless of which operator uses them.
 var standardSecretEnvVars = []string{
 	"ANTHROPIC_API_KEY",
 	"OPENAI_API_KEY",

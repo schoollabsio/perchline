@@ -17,17 +17,38 @@ import (
 // The assistant may stage a mutation via propose_* tools. Nothing is applied
 // until the user clicks Apply in the drawer. Proposals are stored in chat.json
 // as pending; approving executes them through the same helper functions the
-// /v1 routes use, so validation and side effects are identical.
+// /v2 routes use, so validation and side effects are identical.
 
 // Proposal kinds.
 const (
-	ProposalAgentCreate    = "agent_create"
-	ProposalAgentUpdate    = "agent_update"
-	ProposalAgentDelete    = "agent_delete"
+	ProposalOperatorCreate = "operator_create"
+	ProposalOperatorUpdate = "operator_update"
+	ProposalOperatorDelete = "operator_delete"
 	ProposalProviderCreate = "provider_create"
 	ProposalProviderUpdate = "provider_update"
 	ProposalProviderDelete = "provider_delete"
 )
+
+// Legacy proposal kinds, written by older versions of the codebase. The
+// "agent_*" kinds were renamed to "operator_*", but chat.json survives
+// upgrades and may still contain proposals with the old kinds. They are
+// mapped to the current values on load so pending proposals keep working.
+var legacyProposalKinds = map[string]string{
+	"agent_create": ProposalOperatorCreate,
+	"agent_update": ProposalOperatorUpdate,
+	"agent_delete": ProposalOperatorDelete,
+}
+
+// migrateProposalKinds rewrites legacy proposal kinds in a chat history to
+// their current equivalents, in place. Unknown kinds are left untouched;
+// they fail with "unknown proposal kind" at apply time as before.
+func migrateProposalKinds(h *ChatHistory) {
+	for i := range h.Proposals {
+		if cur, ok := legacyProposalKinds[h.Proposals[i].Kind]; ok {
+			h.Proposals[i].Kind = cur
+		}
+	}
+}
 
 // Proposal status values.
 const (
@@ -42,7 +63,7 @@ type Proposal struct {
 	Kind        string          `json:"kind"` // one of the Proposal* consts
 	Target      string          `json:"target"`
 	Description string          `json:"description"`
-	Body        json.RawMessage `json:"body"` // the exact payload applied on approval (agentIn / agentUpdate / providerIn / providerUpdate)
+	Body        json.RawMessage `json:"body"` // the exact payload applied on approval (operatorIn / operatorUpdate / providerIn / providerUpdate)
 	CreatedAt   time.Time       `json:"created_at"`
 	Status      string          `json:"status"` // pending | applied | rejected | failed
 	Error       string          `json:"error,omitempty"`
@@ -59,15 +80,15 @@ func newProposalID() string {
 // Returns an error whose message is safe to show the user (no secrets).
 func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 	switch p.Kind {
-	case ProposalAgentCreate:
-		var in agentIn
+	case ProposalOperatorCreate:
+		var in operatorIn
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
-		a := in.Agent
+		a := in.Operator
 		a.ID = strings.TrimSpace(a.ID)
 		if a.ID == "" {
-			return errors.New("agent id is required")
+			return errors.New("operator id is required")
 		}
 		if a.Schedule != nil {
 			if err := ValidateSchedule(a.Schedule); err != nil {
@@ -84,22 +105,22 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
 			return err
 		}
-		// An existing, non-deleted agent is allowed (create-or-update), but a
-		// soft-deleted agent must not be resurrected.
-		if existing, err := s.store.GetAgent(ctx, a.ID); err == nil && existing.Deleted() {
-			return fmt.Errorf("agent %q has been deleted", a.ID)
+		// An existing, non-deleted operator is allowed (create-or-update), but a
+		// soft-deleted operator must not be resurrected.
+		if existing, err := s.store.GetOperator(ctx, a.ID); err == nil && existing.Deleted() {
+			return fmt.Errorf("operator %q has been deleted", a.ID)
 		}
 		return nil
 
-	case ProposalAgentUpdate:
-		a, err := s.store.GetAgent(ctx, p.Target)
+	case ProposalOperatorUpdate:
+		a, err := s.store.GetOperator(ctx, p.Target)
 		if err != nil {
 			return err
 		}
 		if a.Deleted() {
-			return ErrAgentNotFound
+			return ErrOperatorNotFound
 		}
-		var in agentUpdate
+		var in operatorUpdate
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
@@ -129,13 +150,13 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		}
 		return nil
 
-	case ProposalAgentDelete:
-		a, err := s.store.GetAgent(ctx, p.Target)
+	case ProposalOperatorDelete:
+		a, err := s.store.GetOperator(ctx, p.Target)
 		if err != nil {
 			return err
 		}
 		if a.Deleted() {
-			return ErrAgentNotFound
+			return ErrOperatorNotFound
 		}
 		return nil
 
@@ -197,32 +218,32 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 // The proposal's own validation ran at staging time; this double-checks here.
 func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 	switch p.Kind {
-	case ProposalAgentCreate:
-		var in agentIn
+	case ProposalOperatorCreate:
+		var in operatorIn
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return nil, err
 		}
-		created, err := s.createAgent(ctx, &in.Agent)
+		created, err := s.createOperator(ctx, &in.Operator)
 		if err != nil {
 			return nil, err
 		}
 		s.configSync.AfterMutation(ctx)
-		return map[string]any{"created": created, "agent": agentResponse(&in.Agent)}, nil
+		return map[string]any{"created": created, "operator": operatorResponse(&in.Operator)}, nil
 
-	case ProposalAgentUpdate:
-		var in agentUpdate
+	case ProposalOperatorUpdate:
+		var in operatorUpdate
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return nil, err
 		}
-		a, err := s.updateAgent(ctx, p.Target, in, p.Body)
+		a, err := s.updateOperator(ctx, p.Target, in, p.Body)
 		if err != nil {
 			return nil, err
 		}
 		s.configSync.AfterMutation(ctx)
-		return map[string]any{"agent": agentResponse(a)}, nil
+		return map[string]any{"operator": operatorResponse(a)}, nil
 
-	case ProposalAgentDelete:
-		if err := s.deleteAgent(ctx, p.Target); err != nil {
+	case ProposalOperatorDelete:
+		if err := s.deleteOperator(ctx, p.Target); err != nil {
 			return nil, err
 		}
 		s.configSync.AfterMutation(ctx)
@@ -238,8 +259,8 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 			return nil, err
 		}
 		s.configSync.AfterMutation(ctx)
-		agents, _ := s.store.ListAgents(ctx, ListOpts{})
-		return map[string]any{"provider": providerViewFor(in.Name, pv, agents)}, nil
+		operators, _ := s.store.ListOperators(ctx, ListOpts{})
+		return map[string]any{"provider": providerViewFor(in.Name, pv, operators)}, nil
 
 	case ProposalProviderUpdate:
 		var in providerUpdate
@@ -251,8 +272,8 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 			return nil, err
 		}
 		s.configSync.AfterMutation(ctx)
-		agents, _ := s.store.ListAgents(ctx, ListOpts{})
-		return map[string]any{"provider": providerViewFor(p.Target, *merged, agents)}, nil
+		operators, _ := s.store.ListOperators(ctx, ListOpts{})
+		return map[string]any{"provider": providerViewFor(p.Target, *merged, operators)}, nil
 
 	case ProposalProviderDelete:
 		if err := s.deleteProvider(ctx, p.Target); err != nil {
@@ -274,41 +295,41 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 	p := Proposal{Kind: kind, Description: desc, CreatedAt: time.Now().UTC(), Status: ProposalStatusPending}
 
 	switch kind {
-	case ProposalAgentCreate:
-		agentRaw, ok := a["agent"]
+	case ProposalOperatorCreate:
+		operatorRaw, ok := a["operator"]
 		if !ok {
-			return "agent create requires an \"agent\" object", map[string]any{"error": "missing agent"}
+			return "operator create requires an \"operator\" object", map[string]any{"error": "missing operator"}
 		}
-		// The tool args shape is {"description": ..., "agent": {...}}; the
-		// proposal body is the agentIn payload (the agent fields inline).
-		agentBytes, _ := json.Marshal(agentRaw)
-		var agent agentIn
-		if err := json.Unmarshal(agentBytes, &agent); err != nil {
-			return "invalid agent payload: " + err.Error(), map[string]any{"error": err.Error()}
+		// The tool args shape is {"description": ..., "operator": {...}}; the
+		// proposal body is the operatorIn payload (the operator fields inline).
+		operatorBytes, _ := json.Marshal(operatorRaw)
+		var operator operatorIn
+		if err := json.Unmarshal(operatorBytes, &operator); err != nil {
+			return "invalid operator payload: " + err.Error(), map[string]any{"error": err.Error()}
 		}
-		if strings.TrimSpace(agent.ID) == "" {
-			return "agent create requires an agent id", map[string]any{"error": "missing agent id"}
+		if strings.TrimSpace(operator.ID) == "" {
+			return "operator create requires an operator id", map[string]any{"error": "missing operator id"}
 		}
-		p.Target = agent.ID
-		p.Body = agentBytes
+		p.Target = operator.ID
+		p.Body = operatorBytes
 
-	case ProposalAgentUpdate:
+	case ProposalOperatorUpdate:
 		id, _ := a["id"].(string)
 		if strings.TrimSpace(id) == "" {
-			return "agent update requires an \"id\"", map[string]any{"error": "missing id"}
+			return "operator update requires an \"id\"", map[string]any{"error": "missing id"}
 		}
 		p.Target = id
 		fields, ok := a["fields"]
 		if !ok {
-			return "agent update requires a \"fields\" object", map[string]any{"error": "missing fields"}
+			return "operator update requires a \"fields\" object", map[string]any{"error": "missing fields"}
 		}
 		body, _ := json.Marshal(fields)
 		p.Body = body
 
-	case ProposalAgentDelete:
+	case ProposalOperatorDelete:
 		id, _ := a["id"].(string)
 		if strings.TrimSpace(id) == "" {
-			return "agent delete requires an \"id\"", map[string]any{"error": "missing id"}
+			return "operator delete requires an \"id\"", map[string]any{"error": "missing id"}
 		}
 		p.Target = id
 		p.Body = json.RawMessage("{}")
@@ -385,12 +406,12 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 
 func defaultProposalDescription(p Proposal) string {
 	switch p.Kind {
-	case ProposalAgentCreate:
-		return fmt.Sprintf("Create agent %s", p.Target)
-	case ProposalAgentUpdate:
-		return fmt.Sprintf("Update agent %s", p.Target)
-	case ProposalAgentDelete:
-		return fmt.Sprintf("Delete agent %s", p.Target)
+	case ProposalOperatorCreate:
+		return fmt.Sprintf("Create operator %s", p.Target)
+	case ProposalOperatorUpdate:
+		return fmt.Sprintf("Update operator %s", p.Target)
+	case ProposalOperatorDelete:
+		return fmt.Sprintf("Delete operator %s", p.Target)
 	case ProposalProviderCreate:
 		return fmt.Sprintf("Create provider %s", p.Target)
 	case ProposalProviderUpdate:
@@ -402,7 +423,7 @@ func defaultProposalDescription(p Proposal) string {
 }
 
 // handleApproveProposal applies (or rejects) a staged proposal.
-// POST /v1/chat/approve { proposal_id, action: "apply" | "reject" }
+// POST /v2/chat/approve { proposal_id, action: "apply" | "reject" }
 func (s *Server) handleApproveProposal(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ProposalID string `json:"proposal_id"`

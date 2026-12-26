@@ -23,7 +23,7 @@ export function Badge({ kind, children }: { kind: BadgeKind; children: ReactNode
   )
 }
 
-/** Map a run/agent status string to a badge kind + label. */
+/** Map a run/operator status string to a badge kind + label. */
 export function statusToBadge(status: string | null | undefined): { kind: BadgeKind; label: string } {
   const s = (status ?? '').toLowerCase()
   if (s === 'ok' || s === 'done') return { kind: 'ok', label: 'ok' }

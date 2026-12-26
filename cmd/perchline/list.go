@@ -24,7 +24,7 @@ func cmdList(args []string) error {
 	}
 	fmt.Printf("%-24s %-24s %s\n", "ID", "NAME", "SCHEDULE")
 	fmt.Printf("%-24s %-24s %s\n", "--", "----", "----------")
-	for _, a := range cfg.Agents {
+	for _, a := range cfg.Operators {
 		sched := ""
 		if a.Schedule != nil {
 			if a.Schedule.Cron != "" {

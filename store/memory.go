@@ -1,4 +1,4 @@
-// Package store persists Perchline agents, runs, and events. It ships two
+// Package store persists Perchline operators, runs, and events. It ships two
 // implementations: an in-memory store (for `perchline run` and tests) and a
 // SQLite store (for the long-lived server). Both implement perchline.Store.
 package store
@@ -18,7 +18,7 @@ import (
 // durable backing store.
 type Memory struct {
 	mu        sync.RWMutex
-	agents    map[string]*perchline.Agent
+	operators map[string]*perchline.Operator
 	providers map[string]perchline.CustomProvider
 	runs      map[string]*perchline.Run
 	events    map[string][]*perchline.RunEvent
@@ -37,7 +37,7 @@ type memorySecret struct {
 // NewMemory returns an empty in-memory store.
 func NewMemory() *Memory {
 	return &Memory{
-		agents:    make(map[string]*perchline.Agent),
+		operators: make(map[string]*perchline.Operator),
 		providers: make(map[string]perchline.CustomProvider),
 		runs:      make(map[string]*perchline.Run),
 		events:    make(map[string][]*perchline.RunEvent),
@@ -46,49 +46,49 @@ func NewMemory() *Memory {
 	}
 }
 
-func (m *Memory) CreateAgent(ctx context.Context, a *perchline.Agent) error {
+func (m *Memory) CreateOperator(ctx context.Context, a *perchline.Operator) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.agents[a.ID]; ok {
-		return perchline.ErrAgentConflict
+	if _, ok := m.operators[a.ID]; ok {
+		return perchline.ErrOperatorConflict
 	}
 	clone := *a
-	m.agents[a.ID] = &clone
+	m.operators[a.ID] = &clone
 	return nil
 }
 
-func (m *Memory) GetAgent(ctx context.Context, id string) (*perchline.Agent, error) {
+func (m *Memory) GetOperator(ctx context.Context, id string) (*perchline.Operator, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	a, ok := m.agents[id]
+	a, ok := m.operators[id]
 	if !ok {
-		return nil, perchline.ErrAgentNotFound
+		return nil, perchline.ErrOperatorNotFound
 	}
 	clone := *a
 	return &clone, nil
 }
 
-func (m *Memory) UpdateAgent(ctx context.Context, a *perchline.Agent) error {
+func (m *Memory) UpdateOperator(ctx context.Context, a *perchline.Operator) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.agents[a.ID]; !ok {
-		return perchline.ErrAgentNotFound
+	if _, ok := m.operators[a.ID]; !ok {
+		return perchline.ErrOperatorNotFound
 	}
 	clone := *a
 	clone.UpdatedAt = time.Now().UTC()
-	m.agents[a.ID] = &clone
+	m.operators[a.ID] = &clone
 	return nil
 }
 
-func (m *Memory) DeleteAgent(ctx context.Context, id string) error {
+func (m *Memory) DeleteOperator(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	a, ok := m.agents[id]
+	a, ok := m.operators[id]
 	if !ok {
-		return perchline.ErrAgentNotFound
+		return perchline.ErrOperatorNotFound
 	}
 	if a.DeletedAt != nil {
-		return perchline.ErrAgentNotFound
+		return perchline.ErrOperatorNotFound
 	}
 	// Soft delete: keep the record (and its runs) but mark it deleted.
 	now := time.Now().UTC()
@@ -97,11 +97,11 @@ func (m *Memory) DeleteAgent(ctx context.Context, id string) error {
 	return nil
 }
 
-func (m *Memory) ListAgents(ctx context.Context, opts perchline.ListOpts) ([]*perchline.Agent, error) {
+func (m *Memory) ListOperators(ctx context.Context, opts perchline.ListOpts) ([]*perchline.Operator, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := make([]*perchline.Agent, 0, len(m.agents))
-	for _, a := range m.agents {
+	out := make([]*perchline.Operator, 0, len(m.operators))
+	for _, a := range m.operators {
 		if a.DeletedAt != nil {
 			continue
 		}
@@ -232,12 +232,12 @@ func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 	var out []*perchline.Run
 	for _, id := range m.runOrder {
 		r := m.runs[id]
-		// Runs of a soft-deleted or missing agent are invisible.
-		agent, ok := m.agents[r.AgentID]
-		if !ok || agent.DeletedAt != nil {
+		// Runs of a soft-deleted or missing operator are invisible.
+		operator, ok := m.operators[r.OperatorID]
+		if !ok || operator.DeletedAt != nil {
 			continue
 		}
-		if q.AgentID != "" && r.AgentID != q.AgentID {
+		if q.OperatorID != "" && r.OperatorID != q.OperatorID {
 			continue
 		}
 		if q.Status != "" && r.Status != q.Status {

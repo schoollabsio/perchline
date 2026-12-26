@@ -131,7 +131,7 @@ export function buildSessionRows(events: RunEvent[], ctx: SessionContext = {}): 
 /** The prompt that started the run — rendered as the trace's first row. */
 export function promptRow(input: string | undefined, trigger: string): { detail: string; triggerLabel: string } {
   const prompt = (input ?? '').trim()
-  const triggerLabel = trigger === 'delegate' ? 'agent → agent' : trigger
-  const detail = prompt ? `${triggerLabel} · "${prompt}"` : `${triggerLabel} · (agent prompt)`
+  const triggerLabel = trigger === 'delegate' ? 'operator → operator' : trigger
+  const detail = prompt ? `${triggerLabel} · "${prompt}"` : `${triggerLabel} · (operator prompt)`
   return { detail, triggerLabel }
 }

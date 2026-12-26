@@ -7,16 +7,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// AgentDefFrom converts a stored agent into the YAML-shaped def. It refuses to
-// serialize agents that carry resolved imports: those can only be written back
+// OperatorDefFrom converts a stored operator into the YAML-shaped def. It refuses to
+// serialize operators that carry resolved imports: those can only be written back
 // as keys into a `libraries` map (the store keeps the resolved absolute paths,
 // not the keys), so a naive snapshot would silently drop a permission. Callers
 // must skip the file write in that case rather than emit a broken snapshot.
-func AgentDefFrom(a *Agent) (AgentDef, error) {
+func OperatorDefFrom(a *Operator) (OperatorDef, error) {
 	if len(a.Imports) > 0 {
-		return AgentDef{}, fmt.Errorf("agent %q carries %d resolved import(s) — the store does not retain the imports keys, refusing to snapshot", a.ID, len(a.Imports))
+		return OperatorDef{}, fmt.Errorf("operator %q carries %d resolved import(s) — the store does not retain the imports keys, refusing to snapshot", a.ID, len(a.Imports))
 	}
-	return AgentDef{
+	return OperatorDef{
 		ID:              a.ID,
 		Name:            a.Name,
 		Description:     a.Description,
@@ -34,24 +34,24 @@ func AgentDefFrom(a *Agent) (AgentDef, error) {
 	}, nil
 }
 
-// ConfigFromAgents converts a slice of stored agents and the shared provider
+// ConfigFromOperators converts a slice of stored operators and the shared provider
 // registry into a Config document. The returned document carries fully-resolved
 // values: nothing is defaulted at load time because every field is explicit.
-// Agents with imports abort the conversion (see AgentDefFrom).
-func ConfigFromAgents(agents []*Agent, providers map[string]CustomProvider) (*Config, error) {
-	cfg := &Config{Agents: make([]AgentDef, 0, len(agents)), Providers: providers}
+// Operators with imports abort the conversion (see OperatorDefFrom).
+func ConfigFromOperators(operators []*Operator, providers map[string]CustomProvider) (*Config, error) {
+	cfg := &Config{Operators: make([]OperatorDef, 0, len(operators)), Providers: providers}
 	if len(cfg.Providers) == 0 {
 		cfg.Providers = nil
 	}
-	for _, a := range agents {
+	for _, a := range operators {
 		if a == nil {
 			continue
 		}
-		def, err := AgentDefFrom(a)
+		def, err := OperatorDefFrom(a)
 		if err != nil {
 			return nil, err
 		}
-		cfg.Agents = append(cfg.Agents, def)
+		cfg.Operators = append(cfg.Operators, def)
 	}
 	return cfg, nil
 }
