@@ -81,6 +81,82 @@ func TestApproveProposalAppliesOperatorCreate(t *testing.T) {
 	}
 }
 
+// TestApproveProposalMigratesLegacyOperatorCreate is an upgrade regression
+// test: a chat.json saved by the pre-rename version still contains the old
+// "agent_*" proposal kinds. Approving one of those pending proposals must
+// migrate the kind and apply it, not fail with "unknown proposal kind".
+func TestApproveProposalMigratesLegacyOperatorCreate(t *testing.T) {
+	dataDir := t.TempDir()
+	st := store.NewMemory()
+
+	// A chat.json exactly as written before the rename: pending proposals
+	// carry the legacy "agent_*" kinds.
+	preUpgrade := map[string]any{
+		"messages": []any{},
+		"proposals": []any{map[string]any{
+			"id":          "prop_legacy",
+			"kind":        "agent_create",
+			"target":      "legacy-op",
+			"description": "Create operator legacy-op",
+			"body": map[string]any{
+				"id":      "legacy-op",
+				"name":    "Legacy Op",
+				"prompt":  "Do work",
+				"model":   "anthropic/claude-sonnet-4-6",
+				"enabled": true,
+			},
+			"created_at": "2025-01-01T00:00:00Z",
+			"status":     "pending",
+		}},
+	}
+	preUpgradeJSON, err := json.Marshal(preUpgrade)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "chat.json"), preUpgradeJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := perchline.New(perchline.Options{DataDir: dataDir, MaxConc: 2, Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Stop() })
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	status, resp := doJSON(t, ts, http.MethodPost, "/v2/chat/approve", map[string]any{"proposal_id": "prop_legacy", "action": "apply"})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", status, resp)
+	}
+	if strings.Contains(string(resp), "unknown proposal kind") || strings.Contains(string(resp), `"failed"`) {
+		t.Fatalf("legacy proposal kind was not migrated: %s", resp)
+	}
+	if !strings.Contains(string(resp), `"applied"`) {
+		t.Fatalf("response = %s, want status applied", resp)
+	}
+
+	// The operator was created by the migrated proposal.
+	if _, err := st.GetOperator(context.Background(), "legacy-op"); err != nil {
+		t.Fatalf("operator not created: %v", err)
+	}
+
+	// The persisted history now uses the canonical kind.
+	saved, err := os.ReadFile(filepath.Join(dataDir, "chat.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), `"operator_create"`) {
+		t.Fatalf("saved chat history does not use the canonical kind: %s", saved)
+	}
+	if strings.Contains(string(saved), `"agent_create"`) {
+		t.Fatalf("saved chat history still contains the legacy kind: %s", saved)
+	}
+}
+
 func TestApproveProposalRejects(t *testing.T) {
 	dataDir := t.TempDir()
 	st := store.NewMemory()

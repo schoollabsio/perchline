@@ -29,6 +29,27 @@ const (
 	ProposalProviderDelete = "provider_delete"
 )
 
+// Legacy proposal kinds, written by older versions of the codebase. The
+// "agent_*" kinds were renamed to "operator_*", but chat.json survives
+// upgrades and may still contain proposals with the old kinds. They are
+// mapped to the current values on load so pending proposals keep working.
+var legacyProposalKinds = map[string]string{
+	"agent_create": ProposalOperatorCreate,
+	"agent_update": ProposalOperatorUpdate,
+	"agent_delete": ProposalOperatorDelete,
+}
+
+// migrateProposalKinds rewrites legacy proposal kinds in a chat history to
+// their current equivalents, in place. Unknown kinds are left untouched;
+// they fail with "unknown proposal kind" at apply time as before.
+func migrateProposalKinds(h *ChatHistory) {
+	for i := range h.Proposals {
+		if cur, ok := legacyProposalKinds[h.Proposals[i].Kind]; ok {
+			h.Proposals[i].Kind = cur
+		}
+	}
+}
+
 // Proposal status values.
 const (
 	ProposalStatusPending  = "pending"

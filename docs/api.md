@@ -414,7 +414,7 @@ Body: `{proposal_id, action: "apply" | "reject"}`. The proposal must be `pending
 | field | type | notes |
 |-------|------|-------|
 | `id` | string | `prop_` + 8 hex chars |
-| `kind` | string | `operator_create` / `operator_update` / `operator_delete` / `provider_create` / `provider_update` / `provider_delete` |
+| `kind` | string | `operator_create` / `operator_update` / `operator_delete` / `provider_create` / `provider_update` / `provider_delete`. Proposals saved by an older version may carry the legacy `agent_create` / `agent_update` / `agent_delete` kinds; these are mapped to the `operator_*` equivalents when the history is loaded, so pre-upgrade pending proposals can still be approved. |
 | `target` | string | operator/provider id the proposal targets |
 | `description` | string | short human summary |
 | `body` | object | the full change payload (never a secret value) |
