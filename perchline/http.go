@@ -521,19 +521,10 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, req *http.Request) 
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
 	ctx := req.Context()
-	err := s.deleteProvider(ctx, name)
-	if err != nil {
-		var inUse *ProviderInUseError
-		if errors.As(err, &inUse) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(apiErrorBody{Error: &APIError{
-				Type:       "provider_in_use",
-				Message:    err.Error(),
-				OperatorID: name,
-			}})
-			return
-		}
+	if err := s.deleteProvider(ctx, name); err != nil {
+		// The envelope contract applies to provider errors too: type
+		// provider_in_use, message lists the referencing operator ids, and no
+		// operator_id field (the error is tied to a provider, not an operator).
 		s.writeAPIError(w, err, name)
 		return
 	}

@@ -713,6 +713,63 @@ func TestAPIProviderValidation(t *testing.T) {
 	}
 }
 
+// TestAPIProviderInUseErrorEnvelope is the regression test for the
+// provider_in_use 409 body: the envelope follows the error contract — a
+// stable type, a message listing the referencing operator ids, and no
+// operator_id field, because the error is tied to a provider, not an operator.
+func TestAPIProviderInUseErrorEnvelope(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+
+	providerIn := map[string]any{
+		"name":        "radiance",
+		"base_url":    "http://titan/radiance/v1",
+		"api":         "openai-completions",
+		"auth_header": true,
+		"api_key_env": "RADIANCE_API_KEY",
+		"models":      []map[string]any{{"id": "inkling-2-mini"}},
+	}
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/providers", providerIn); status != http.StatusCreated {
+		t.Fatalf("create provider status = %d, want 201", status)
+	}
+	operatorIn := map[string]any{
+		"id":          "builder",
+		"name":        "Builder",
+		"prompt":      "do it",
+		"model":       "inkling-2-mini",
+		"provider":    "radiance",
+		"max_runtime": "30s",
+		"max_rounds":  5,
+		"enabled":     true,
+	}
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorIn); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d, want 201", status)
+	}
+
+	status, body := doJSON(t, ts, http.MethodDelete, "/v2/providers/radiance", nil)
+	if status != http.StatusConflict {
+		t.Fatalf("delete in-use provider status = %d, want 409 (%s)", status, body)
+	}
+	var env struct {
+		Error struct {
+			Type       string  `json:"type"`
+			Message    string  `json:"message"`
+			OperatorID *string `json:"operator_id"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatalf("parse error envelope: %v", err)
+	}
+	if env.Error.Type != "provider_in_use" {
+		t.Fatalf("error type = %q, want provider_in_use", env.Error.Type)
+	}
+	if env.Error.OperatorID != nil {
+		t.Fatalf("provider error envelope carries operator_id = %q; the field must be omitted", *env.Error.OperatorID)
+	}
+	if !strings.Contains(env.Error.Message, "builder") {
+		t.Fatalf("error message does not list the referencing operator ids: %q", env.Error.Message)
+	}
+}
+
 // TestAPIProviderYAMLSync verifies that provider mutations rewrite the
 // canonical agents.yaml snapshot (top-level providers section).
 func TestAPIProviderYAMLSync(t *testing.T) {

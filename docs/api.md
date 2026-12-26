@@ -218,7 +218,7 @@ Body is a partial patch: any of `base_url`, `api`, `auth_header`, `api_key_env`,
 
 ### `DELETE /v2/providers/{name}` — delete
 
-Deletes the entry. **404** if missing. **409 `provider_in_use`** while any operator still references it — the error body carries `operator_id` set to the provider name and the `message` lists the referencing operator ids. Reassign or delete the operators first. **204 No Content** on success.
+Deletes the entry. **404** if missing. **409 `provider_in_use`** while any operator still references it — the `message` lists the referencing operator ids, and per the [error envelope](#error-envelope) rule `operator_id` is omitted (the error is tied to a provider, not to an operator). Reassign or delete the operators first. **204 No Content** on success.
 
 ### `GET /v2/secrets` — list managed secrets
 

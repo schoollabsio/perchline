@@ -70,9 +70,9 @@ CSS classes (`agents-head`), and route paths (`/agents`) stay for Stages 2–3.
 
 **Pages**
 
-- `Agents.tsx` — heading "Operators", "{n} operator(s) · effective config",
+- `Operators.tsx` — heading "Operators", "{n} operator(s) · effective config",
   "+ Add operator", "loading operators…", "no operators configured"
-- `AgentDetail.tsx` — "← Back to operators", "loading operator…", kicker
+- `OperatorDetail.tsx` — "← Back to operators", "loading operator…", kicker
   "Operator", switch label "Enable operator", delete confirm "Delete operator
   …? The operator stays in the store…", fallback name 'Operator'
 - `RunDetail.tsx` — fact-strip label "Operator"
@@ -91,7 +91,7 @@ CSS classes (`agents-head`), and route paths (`/agents`) stay for Stages 2–3.
 
 **Components**
 
-- `AgentForm.tsx` — placeholders "my-operator", "other-operator, another-agent";
+- `OperatorForm.tsx` — placeholders "my-operator", "other-operator, another-agent";
   help "Comma-separated operator ids this operator may call via the delegate tool…"
 - `TriggerPill.tsx` — "operator → operator", "delegate — invoked by another operator"
 - `SecretForm.tsx` — "Operators see it only if they declare it…"
@@ -103,7 +103,7 @@ CSS classes (`agents-head`), and route paths (`/agents`) stay for Stages 2–3.
   "loading operators…", placeholder "Message for the operator — it becomes the
   run's input."
 - `ProviderForm.tsx` — "what operators pass as their model field"
-- `AgentsGrid.tsx`, `ProvidersGrid.tsx`, `SecretsGrid.tsx`, `SecretsList.tsx`,
+- `OperatorsGrid.tsx`, `ProvidersGrid.tsx`, `SecretsGrid.tsx`, `SecretsList.tsx`,
   `StatusDot.tsx`, `Badge.tsx`, `EventRow.tsx`, `Toggle.tsx`, `GhostButton.tsx`,
   `library/*` — verified: no user-facing agent copy (identifiers, comments, CSS
   classes only)
@@ -112,28 +112,15 @@ CSS classes (`agents-head`), and route paths (`/agents`) stay for Stages 2–3.
 
 - `lib/events.ts`, `lib/session.ts` — trigger label "operator → operator",
   detail "(operator prompt)"
-- `lib/agents.ts` — comments only (internal, Stage 3), unchanged
+- `lib/operators.ts` — API client module (renamed from `lib/agents.ts` in Stage 3)
 - `index.html` — title "Perchline — control surface for operators"
 
 **Verification:** `go build ./...` → exit 0, `go vet ./...` → exit 0,
 `go test -race ./...` → ok, `npm run build` (tsc --noEmit + vite build) → exit 0.
 
-### Left untouched on purpose (Stage 1 rules)
+### Stage 2 — machine-readable contract (applied, tree green)
 
-- Error **type** strings `agent_not_found` / `agent_disabled` / `agent_conflict`
-  and the `agent_id` JSON field (Stage 2).
-- Go identifiers `agentID`, `AgentID`, `ListAgents`, etc. (Stage 3).
-- On-disk paths `<dataDir>/agents/<id>/` and `agents.yaml` (Stage 4).
-- pi protocol strings (`agent_settled`, `message_update`,
-  `PI_CODING_AGENT_DIR`, `.pi/agent/`) — never change.
-
----
-
-## Remaining work
-
-### Stage 2 — machine-readable contract (completed)
-
-- The public API is now **`v2`**: routes use `/v2`, and health reports
+- The public API is **`v2`**: routes use `/v2`, and health reports
   `api_version: "v2"` plus `operators`. Old `/v1` routes and `/agents` aliases
   are not registered; retired API URLs return plain 404s.
 - Error `type` values are `operator_not_found`, `operator_disabled`, and
@@ -141,23 +128,31 @@ CSS classes (`agents-head`), and route paths (`/agents`) stay for Stages 2–3.
 - Operator resources are `/v2/operators` (+ `/{id}`, `/{id}/invoke`,
   `/{id}/delegate`), and run filtering uses `?operator=`.
 - Chat tools and proposal kinds use `list_operators`, `get_operator`, and
-  `propose_operator_*`; create proposals carry an `operator` object.
+  `propose_operator_*`; create proposals carry an `operator` object. Legacy
+  `agent_*` proposal kinds in saved chat history are migrated on load.
 - The sandbox `RunSpec` JSON is `{operator, run}`, and `tools/delegate.ts`
   accepts `operator_id` / `input`.
 - `docs/api.md`, `docs/architecture.md`, frontend consumers, and contract tests
   were updated together.
 
-### Stage 3 — identifiers, comments, test fixtures
+### Stage 3 — identifiers, comments, test fixtures (applied, tree green)
 
-- Go: `Agent`→`Operator`, `AgentDef`→`OperatorDef`, `AgentDefaults`,
-  `AgentDefFrom`, `ConfigFromAgents`, `GetAgent`/`ListAgents`/…,
-  `AgentID`/`agentID`, `ErrAgent…`→`ErrOperator…`, `AgentDir`,
-  `SyncAgentsFile`
-- Frontend: type names (`AgentView`), file names (`agents.ts`, `Agents.tsx`,
-  `AgentForm.tsx`, `AgentsGrid.tsx`, `AgentDetail.tsx`), API methods
-  (`api.agents()`, `api.agent()`)
-- Test fixtures: `chat_mutate_test.go`, `config_test.go`, `container_test.go`
-  ("agent_create", "Create agent seeded", "agent_id", `t.Fatalf` messages)
+- Go: the domain type is `Operator`; helpers and entry points are named for it —
+  `OperatorDef`, `OperatorDefFrom`, `ConfigFromOperators`,
+  `GetOperator`/`ListOperators`, `ErrOperator…`. No `Agent`-named types,
+  fields, or functions remain in `perchline/`, `store/`, or `cmd/`.
+- Frontend: type `OperatorView`, file names (`lib/operators.ts`,
+  `pages/Operators.tsx`, `pages/OperatorDetail.tsx`,
+  `components/OperatorForm.tsx`, `components/OperatorsGrid.tsx`), API methods
+  (`api.operators()`, `api.operator()`). No `Agent`-named types, methods, or
+  files remain under `frontend/src`.
+- Test fixtures: the legacy `agent_*` strings survive only where a test must
+  assert the migration path (e.g. the pre-upgrade `chat.json` fixture in
+  `chat_mutate_test.go`); every live code path emits `operator_*`.
+
+---
+
+## Remaining work
 
 ### Stage 4 — storage, config, on-disk paths
 

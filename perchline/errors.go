@@ -59,7 +59,14 @@ func NewAPIError(err error, status int, operatorID string) *APIError {
 		msg = "provider '" + operatorID + "' already exists"
 	case errors.Is(err, ErrProviderInUse):
 		typ = "provider_in_use"
-		msg = "provider '" + operatorID + "' is referenced by one or more operators"
+		// The concrete error lists the referencing operator ids; a bare
+		// sentinel only yields the generic message.
+		var inUse *ProviderInUseError
+		if errors.As(err, &inUse) {
+			msg = inUse.Error()
+		} else {
+			msg = "provider '" + operatorID + "' is referenced by one or more operators"
+		}
 	case errors.Is(err, ErrQueueFull):
 		typ = "queue_full"
 		msg = "all workers busy"

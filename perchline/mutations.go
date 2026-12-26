@@ -237,6 +237,11 @@ func (e *ProviderInUseError) Error() string {
 	return fmt.Sprintf("provider %q is referenced by %d operator(s): %s", e.Name, len(e.Referencing), strings.Join(e.Referencing, ", "))
 }
 
+// Is makes errors.Is(err, ErrProviderInUse) match this concrete error, so
+// status mapping and error-type handling treat it as the typed sentinel
+// without a caller-side type switch.
+func (e *ProviderInUseError) Is(target error) bool { return target == ErrProviderInUse }
+
 // deleteProvider removes a provider. Returns a *ProviderInUseError when
 // operators still reference it.
 func (s *Server) deleteProvider(ctx context.Context, name string) error {

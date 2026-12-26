@@ -16,6 +16,8 @@ func TestAPIErrorOperatorIDContract(t *testing.T) {
 	}{
 		{name: "operator", err: perchline.ErrOperatorNotFound, id: "digest", wantOperator: true},
 		{name: "provider", err: perchline.ErrProviderNotFound, id: "custom", wantOperator: false},
+		{name: "provider_in_use_sentinel", err: perchline.ErrProviderInUse, id: "custom", wantOperator: false},
+		{name: "provider_in_use_concrete", err: &perchline.ProviderInUseError{Name: "custom", Referencing: []string{"digest"}}, id: "custom", wantOperator: false},
 		{name: "run", err: perchline.ErrRunNotFound, id: "run-1", wantOperator: false},
 	}
 
