@@ -59,22 +59,34 @@ type RunQuery struct {
 	HasContainerID bool   // only runs with a container ID set
 }
 
-// Store persists operators, runs, events, and the shared custom-provider
-// registry. Implemented by the SQLite and in-memory stores; injectable for
-// tests.
-type Store interface {
+// The persistence surface is split into four role-oriented interfaces, one
+// per domain, so each consumer can depend on only the methods it uses:
+// OperatorStore, ProviderStore, RunStore, and SecretStore. store.SQLite and
+// store.Memory satisfy all four (and therefore the composed Store). Prefer the
+// narrow domain interface when a helper only touches one domain; use the
+// composed Store when the full surface is genuinely needed (e.g. the HTTP
+// handlers and the executor).
+
+// OperatorStore persists the operator registry.
+type OperatorStore interface {
 	CreateOperator(ctx context.Context, a *Operator) error
 	GetOperator(ctx context.Context, id string) (*Operator, error)
 	UpdateOperator(ctx context.Context, a *Operator) error
 	DeleteOperator(ctx context.Context, id string) error
 	ListOperators(ctx context.Context, opts ListOpts) ([]*Operator, error)
+}
 
+// ProviderStore persists the shared custom-provider registry.
+type ProviderStore interface {
 	ListProviders(ctx context.Context) (map[string]CustomProvider, error)
 	GetProvider(ctx context.Context, name string) (*CustomProvider, error)
 	CreateProvider(ctx context.Context, name string, p CustomProvider) error
 	UpdateProvider(ctx context.Context, name string, p CustomProvider) error
 	DeleteProvider(ctx context.Context, name string) error
+}
 
+// RunStore persists runs and their event streams.
+type RunStore interface {
 	InsertRun(ctx context.Context, r *Run) error
 	GetRun(ctx context.Context, id string) (*Run, error)
 	UpdateRun(ctx context.Context, r *Run) error
@@ -83,18 +95,28 @@ type Store interface {
 	// touching any other column. It is a single-column write so it never
 	// clobbers a terminal finish record written from a concurrent goroutine.
 	SetContainerID(ctx context.Context, runID, id string) error
-
 	AppendEvent(ctx context.Context, e *RunEvent) error
 	ListEvents(ctx context.Context, runID string, afterSeq int) ([]*RunEvent, error)
+}
 
-	// Secrets: global, keyed by env-var name. Values are never returned by
-	// any method — only ResolveSecret (the execution path) yields a value,
-	// and ListSecrets returns metadata only.
+// SecretStore persists the shared secret registry, global and keyed by
+// env-var name. Values are never returned by any method — only ResolveSecret
+// (the execution path) yields a value, and ListSecrets returns metadata only.
+type SecretStore interface {
 	ListSecrets(ctx context.Context) ([]SecretMeta, error)
 	ResolveSecret(ctx context.Context, name string) (string, bool)
 	SeedSecret(ctx context.Context, name, value string) error
 	SetSecret(ctx context.Context, name, value string) error
 	DeleteSecret(ctx context.Context, name string) error
+}
+
+// Store is the composed persistence interface: the full 22-method surface.
+// Implemented by the SQLite and in-memory stores; injectable for tests.
+type Store interface {
+	OperatorStore
+	ProviderStore
+	RunStore
+	SecretStore
 }
 
 // GetOperatorOrNotFound returns an operator or ErrOperatorNotFound.
