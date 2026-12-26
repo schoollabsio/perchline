@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
+import { envVarNameError } from '../lib/envVarName'
 
 const BUILTIN_PROVIDERS = ['anthropic', 'openai', 'gemini', 'google', 'openrouter']
 
@@ -63,19 +64,15 @@ function formFrom(operator: OperatorView): FormState {
   }
 }
 
-/** Parse a comma-separated list of env var names, validating each one. */
+/** Parse a comma-separated list of env var names, validating each one with the shared rule. */
 function parseEnv(raw: string): { names: string[]; error: string | null } {
   const names = raw
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
   for (const n of names) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) {
-      return {
-        names: [],
-        error: `Invalid env var name "${n}" — letters, digits and underscores only, and not starting with a digit`,
-      }
-    }
+    const problem = envVarNameError('Env var name', n)
+    if (problem) return { names: [], error: problem }
   }
   return { names, error: null }
 }

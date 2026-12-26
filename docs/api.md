@@ -105,6 +105,10 @@ Request body = an [`Operator`](#operator) object. `id` is required.
 zero/negative interval, or both set returns **400** and the operator is not created or
 updated. An empty `schedule` object is normalized to no schedule.
 
+`permissions.env` is validated the same way: every entry must be a valid env var name
+(letters, digits and underscores, at most 127 characters — the rule the secrets routes
+enforce), otherwise the write returns **400**.
+
 **404** if the id already exists but is soft-deleted (see [`DELETE`](#delete-v2operatorsid)) —
 create does not resurrect a deleted operator.
 
@@ -163,7 +167,8 @@ stored value (`enabled`, `prompt`, `model`, `name`, `description`, `provider`,
 (`{}`) clears the schedule. Setting a schedule validates it — an invalid cron
 expression, an invalid or zero/negative interval, or both cron and interval set
 returns **400** and leaves the stored schedule untouched. An absent `schedule`
-key preserves the stored value.
+key preserves the stored value. A `permissions.env` entry that is not a valid env var
+name (letters, digits and underscores, at most 127 characters) returns **400**.
 
 ```bash
 curl -X PUT http://localhost:8080/v2/operators/digest \
@@ -199,7 +204,7 @@ Returns every custom provider in the shared registry, sorted by name, inside a `
 Body: `{"name": "...", "base_url": "...", "api": "...", "auth_header": bool?, "api_key_env": "...", "models": [...]}`.
 
 - **201 Created** → the [`Provider`](#provider-registry-view) view.
-- **400** — validation failed (see [`Provider`](#provider-registry-view) for the rules): empty/unknown name, built-in name (`anthropic`/`openai`/`gemini`/`google`/`openrouter`), missing `base_url`, non-HTTP(S) `base_url`, unknown `api`, missing `api_key_env`, empty `models`, model `id` missing, duplicate model id.
+- **400** — validation failed (see [`Provider`](#provider-registry-view) for the rules): empty/unknown name, built-in name (`anthropic`/`openai`/`gemini`/`google`/`openrouter`), missing `base_url`, non-HTTP(S) `base_url`, unknown `api`, missing or invalid `api_key_env` (an env var name: letters, digits and underscores, at most 127 characters), empty `models`, model `id` missing, duplicate model id.
 - **409** — the name already exists. The name is the identity of the entry — change a provider by patching it (`PUT`), never by re-creating it under the same name.
 
 Names are lowercase `[a-z0-9._-]{1,64}`. A registry entry is indexed by name globally — any operator that names it in its `provider` field (or infers it from a model whose first path segment is the name) references it.
@@ -213,7 +218,7 @@ Names are lowercase `[a-z0-9._-]{1,64}`. A registry entry is indexed by name glo
 Body is a partial patch: any of `base_url`, `api`, `auth_header`, `api_key_env`, `models` may be present; absent keys preserve the stored value. `models` replaces the list wholesale when present.
 
 - **200 OK** → the [`Provider`](#provider-registry-view) view.
-- **400** — a patch leaves the entry invalid (e.g. an empty `models` list).
+- **400** — a patch leaves the entry invalid (e.g. an empty `models` list, or an `api_key_env` that is not a valid env var name).
 - **404** — the provider does not exist.
 
 ### `DELETE /v2/providers/{name}` — delete
@@ -231,7 +236,7 @@ Each entry is a [`SecretMeta`](#secretmeta) — **never the value**. The environ
 Body: `{"value": "<secret>"}`. Sets (or overwrites) the manual override for the name. The manual value wins at resolution time — it overrides the environment-seeded value for operators.
 
 - **200 OK** → the [`SecretMeta`](#secretmeta) for the name. **The value is never written back.**
-- **400** — invalid name (`^[A-Za-z_][A-Za-z0-9_]{0,127}$`) or missing/empty `value`.
+- **400** — invalid name, or missing/empty `value`. A name is valid when it uses letters, digits and underscores, does not start with a digit, and is at most 127 characters. This is the one rule every write path that accepts an env var name enforces — the same rule `api_key_env` and `permissions.env` are held to.
 - **500** — store error.
 
 ### `DELETE /v2/secrets/{name}` — clear the manual override
@@ -467,7 +472,7 @@ The full operator definition. `provider` is optional (inferred from `model` when
 | `net` | string[] | `--allow-net=<csv>` |
 | `read` | string[] | `--allow-read=<paths>` (relative to agent dir) |
 | `write` | string[] | `--allow-write=<paths>` |
-| `env` | string[] | `--allow-env=<csv>` |
+| `env` | string[] | `--allow-env=<csv>`; each entry must be a valid env var name (letters, digits and underscores, at most 127 characters) |
 
 An empty list means **no** permission in that category (deny-by-default).
 

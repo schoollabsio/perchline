@@ -196,3 +196,82 @@ func TestBootSeedingDoesNotOverwrite(t *testing.T) {
 		t.Fatalf("resolved = %q (ok=%v), want stored manual override", v, ok)
 	}
 }
+
+// TestEnvVarNameRuleOnEveryWritePath pins the single rule on the routes that
+// accept an env var name: the secrets routes, the provider registry and an
+// operator's declared permissions.env all reject the same names, and accept the
+// same ones. A name that one route accepts must be a name every route accepts.
+func TestEnvVarNameRuleOnEveryWritePath(t *testing.T) {
+	const (
+		atCap  = "AT_CAP_NAME"
+		badCap = "BAD-NAME"
+	)
+	registryEntry := func(keyEnv string) map[string]any {
+		return map[string]any{
+			"name": "radiance", "base_url": "http://titan/radiance/v1", "api": "openai-completions",
+			"api_key_env": keyEnv, "models": []map[string]any{{"id": "inkling-2-mini"}},
+		}
+	}
+	operatorEntry := func(env []string) map[string]any {
+		return map[string]any{
+			"id": "digest", "name": "Digest", "prompt": "Summarize", "model": "anthropic/claude-sonnet-4-6",
+			"max_runtime": "30s", "max_rounds": 5, "permissions": map[string]any{"env": env},
+		}
+	}
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   any
+	}{
+		{"secrets: malformed", http.MethodPut, "/v2/secrets/" + badCap, map[string]string{"value": "v"}},
+		{"secrets: leading digit", http.MethodPut, "/v2/secrets/1KEY", map[string]string{"value": "v"}},
+		{"providers: malformed", http.MethodPost, "/v2/providers", registryEntry(badCap)},
+		{"providers: over the cap", http.MethodPut, "/v2/providers/radiance", map[string]any{"api_key_env": strings.Repeat("A", 128)}},
+		{"operators: malformed", http.MethodPost, "/v2/operators", operatorEntry([]string{badCap})},
+		{"operators: over the cap", http.MethodPut, "/v2/operators/digest", map[string]any{"permissions": map[string]any{"env": []string{strings.Repeat("A", 128)}}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newAPIServer(t, store.NewMemory(), "")
+			defer ts.Close()
+
+			// PUT needs a record to patch, so seed one with a name the rule accepts
+			// before the write under test.
+			if tc.method == http.MethodPut && strings.HasPrefix(tc.path, "/v2/providers/") {
+				if status, _ := doJSON(t, ts, http.MethodPost, "/v2/providers", registryEntry(atCap)); status != http.StatusCreated {
+					t.Fatalf("seed provider: status = %d, want 201", status)
+				}
+			}
+			if tc.method == http.MethodPut && strings.HasPrefix(tc.path, "/v2/operators/") {
+				if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorEntry([]string{atCap})); status != http.StatusCreated {
+					t.Fatalf("seed operator: status = %d, want 201", status)
+				}
+			}
+
+			status, body := doJSON(t, ts, tc.method, tc.path, tc.body)
+			if status != http.StatusBadRequest {
+				t.Fatalf("%s %s: status = %d, want 400 (%s)", tc.method, tc.path, status, body)
+			}
+			if !strings.Contains(string(body), "not a valid env var name") {
+				t.Fatalf("%s %s: body = %s, want the shared rule message", tc.method, tc.path, body)
+			}
+		})
+	}
+
+	// The other side of the cap: a name the rule accepts is accepted on every one
+	// of those routes, exactly as the shared client-side validator accepts it.
+	ts := newAPIServer(t, store.NewMemory(), "")
+	defer ts.Close()
+
+	if status, body := doJSON(t, ts, http.MethodPut, "/v2/secrets/"+atCap, map[string]string{"value": "v"}); status != http.StatusOK {
+		t.Fatalf("secrets: accepted name: status = %d, want 200 (%s)", status, body)
+	}
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/providers", registryEntry(atCap)); status != http.StatusCreated {
+		t.Fatalf("providers: accepted name: status = %d, want 201", status)
+	}
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorEntry([]string{atCap})); status != http.StatusCreated {
+		t.Fatalf("operators: accepted name: status = %d, want 201", status)
+	}
+}

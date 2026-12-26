@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type Secret } from '../lib/api'
+import { envVarNameError } from '../lib/envVarName'
 
 export function SecretForm({
   secret,
@@ -21,6 +22,10 @@ export function SecretForm({
     const v = value.trim()
     if (!n) return setError('A secret name is required')
     if (!v) return setError('A value is required')
+    // The shared rule, checked before the round trip: an invalid or over-length
+    // name is rejected here, exactly as the server would reject it.
+    const nameProblem = envVarNameError('Secret name', n)
+    if (nameProblem) return setError(nameProblem)
     setSaving(true)
     setError(null)
     try {
