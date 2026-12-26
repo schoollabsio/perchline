@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,6 +108,31 @@ type apiErrorBody struct {
 // writeErr writes the spec error envelope for a typed error.
 func writeErr(w http.ResponseWriter, status int, err error, operatorID string) {
 	writeJSON(w, status, apiErrorBody{Error: NewAPIError(err, status, operatorID)})
+}
+
+// queryInt reads the integer value of query parameter key and returns it; when
+// the parameter is absent, non-numeric, or non-positive it returns def. The
+// "positive integer only" rule for limit and the silent default for after_seq
+// are therefore decided here, once, instead of per handler.
+func queryInt(q url.Values, key string, def int) int {
+	n, err := strconv.Atoi(q.Get(key))
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
+}
+
+// buildRunQuery assembles the shared listing filters — operator, status, since,
+// before, and limit — from query parameters. Used by both run-listing
+// endpoints.
+func buildRunQuery(q url.Values) RunQuery {
+	return RunQuery{
+		OperatorID: q.Get("operator"),
+		Status:     q.Get("status"),
+		Since:      q.Get("since"),
+		Before:     q.Get("before"),
+		Limit:      queryInt(q, "limit", 0),
+	}
 }
 
 // writeAPIError maps a typed error to an HTTP status and writes the error
@@ -682,45 +708,25 @@ func (s *Server) handleListOperatorRuns(w http.ResponseWriter, req *http.Request
 		s.writeAPIError(w, ErrOperatorNotFound, id)
 		return
 	}
-	q := RunQuery{OperatorID: id}
-	query := req.URL.Query()
-	q.Status = query.Get("status")
-	q.Since = query.Get("since")
-	q.Before = query.Get("before")
-	if v := query.Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			q.Limit = n
-		}
-	}
-	runs, err := s.store.ListRuns(req.Context(), q)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err, id)
-		return
-	}
-	if runs == nil {
-		runs = []*Run{}
-	}
-	writeJSON(w, http.StatusOK, runs)
+	q := buildRunQuery(req.URL.Query())
+	q.OperatorID = id // the URL scope wins over any "operator" query param
+	s.writeRunList(w, req, q, id)
 }
 
 // handleListRuns returns the newest runs across all operators (spec §4). It
 // accepts the same filters as GET /v2/operators/:id/runs: since, before, limit,
 // status, and operator (which narrows to one operator's runs).
 func (s *Server) handleListRuns(w http.ResponseWriter, req *http.Request) {
-	q := RunQuery{}
-	query := req.URL.Query()
-	q.OperatorID = query.Get("operator")
-	q.Status = query.Get("status")
-	q.Since = query.Get("since")
-	q.Before = query.Get("before")
-	if v := query.Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			q.Limit = n
-		}
-	}
+	s.writeRunList(w, req, buildRunQuery(req.URL.Query()), "")
+}
+
+// writeRunList runs the listing query and writes the 200 envelope, normalizing
+// a nil slice to [] so clients always receive an array instead of null. The
+// nil→empty normalization happens here, once, for every listing endpoint.
+func (s *Server) writeRunList(w http.ResponseWriter, req *http.Request, q RunQuery, errID string) {
 	runs, err := s.store.ListRuns(req.Context(), q)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err, "")
+		writeErr(w, http.StatusInternalServerError, err, errID)
 		return
 	}
 	if runs == nil {
@@ -745,11 +751,24 @@ func (s *Server) writeRunNotFound(w http.ResponseWriter, id string) {
 	writeJSON(w, http.StatusNotFound, apiErrorBody{Error: apiErr})
 }
 
-func (s *Server) handleGetRun(w http.ResponseWriter, req *http.Request) {
+// visibleRun fetches the run identified by the "id" URL parameter and writes
+// the run-not-found envelope when the run is missing, unknown, or hidden (its
+// operator was deleted or missing). Run handlers gate on it, so the
+// lookup/404/hidden guard exists once. ok is false once the response has been
+// written.
+func (s *Server) visibleRun(w http.ResponseWriter, req *http.Request) (*Run, bool) {
 	id := chi.URLParam(req, "id")
 	r, err := s.store.GetRun(req.Context(), id)
 	if err != nil || r == nil || s.hiddenRun(req.Context(), r) {
 		s.writeRunNotFound(w, id)
+		return nil, false
+	}
+	return r, true
+}
+
+func (s *Server) handleGetRun(w http.ResponseWriter, req *http.Request) {
+	r, ok := s.visibleRun(w, req)
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, r)
@@ -758,37 +777,27 @@ func (s *Server) handleGetRun(w http.ResponseWriter, req *http.Request) {
 // handleStopRun stops an in-flight run. Responds 200 with the updated run;
 // 404 if the run is unknown; 409 if the run is already terminal.
 func (s *Server) handleStopRun(w http.ResponseWriter, req *http.Request) {
-	id := chi.URLParam(req, "id")
-	r, err := s.store.GetRun(req.Context(), id)
-	if err != nil || r == nil || s.hiddenRun(req.Context(), r) {
-		s.writeRunNotFound(w, id)
+	if _, ok := s.visibleRun(w, req); !ok {
 		return
 	}
+	id := chi.URLParam(req, "id")
 	if err := s.StopRun(req.Context(), id); err != nil {
 		s.writeAPIError(w, err, id)
 		return
 	}
-	updated, err := s.store.GetRun(req.Context(), id)
-	if err != nil || updated == nil {
-		s.writeRunNotFound(w, id)
+	updated, ok := s.visibleRun(w, req)
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleListEvents(w http.ResponseWriter, req *http.Request) {
-	id := chi.URLParam(req, "id")
-	r, err := s.store.GetRun(req.Context(), id)
-	if err != nil || r == nil || s.hiddenRun(req.Context(), r) {
-		s.writeRunNotFound(w, id)
+	if _, ok := s.visibleRun(w, req); !ok {
 		return
 	}
-	after := 0
-	if v := req.URL.Query().Get("after_seq"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			after = n
-		}
-	}
+	id := chi.URLParam(req, "id")
+	after := queryInt(req.URL.Query(), "after_seq", 0)
 	events, err := s.store.ListEvents(req.Context(), id, after)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err, "")
@@ -806,9 +815,8 @@ func (s *Server) handleListEvents(w http.ResponseWriter, req *http.Request) {
 // record stream the UI's trace panel renders — `download` naming in the header.
 func (s *Server) handleSessionJSONL(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
-	r, err := s.store.GetRun(req.Context(), id)
-	if err != nil || r == nil || s.hiddenRun(req.Context(), r) {
-		s.writeRunNotFound(w, id)
+	r, ok := s.visibleRun(w, req)
+	if !ok {
 		return
 	}
 	events, err := s.store.ListEvents(req.Context(), id, 0)
@@ -852,6 +860,25 @@ func writeSSEEvent(ev *RunEvent) string {
 	return fmt.Sprintf("event: %s\ndata: %s\n\n", ev.Type, b)
 }
 
+// writeSSEHeaders sets the Server-Sent Events response headers and returns the
+// ResponseWriter's flusher. When the ResponseWriter cannot flush, the helper
+// has already written the 500 error envelope (with one message, shared by both
+// streaming endpoints) and ok is false. The 200 status is deliberately left
+// to the caller: it is committed only once the response is fully authorized
+// (run lookup and parameter parsing have succeeded).
+func writeSSEHeaders(w http.ResponseWriter, operatorID string) (http.Flusher, bool) {
+	f, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, errors.New("streaming unsupported"), operatorID)
+		return nil, false
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	return f, true
+}
+
 // handleStreamRun streams a run's events over SSE. It catches up on events
 // already recorded, then streams new ones as they arrive until the run ends
 // or the client disconnects. Events are deduped by seq so nothing is lost or
@@ -859,29 +886,20 @@ func writeSSEEvent(ev *RunEvent) string {
 func (s *Server) handleStreamRun(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 
-	fw, ok := w.(http.Flusher)
+	// Resolve the run before any response bytes or headers are committed, so
+	// a missing or hidden run still answers with the plain 404 envelope.
+	r, ok := s.visibleRun(w, req)
 	if !ok {
-		writeErr(w, http.StatusInternalServerError, errors.New("streaming not supported"), id)
 		return
 	}
 
-	r, err := s.store.GetRun(req.Context(), id)
-	if err != nil || r == nil || s.hiddenRun(req.Context(), r) {
-		s.writeRunNotFound(w, id)
+	after := queryInt(req.URL.Query(), "after_seq", 0)
+
+	fw, ok := writeSSEHeaders(w, id)
+	if !ok {
 		return
 	}
 
-	after := 0
-	if v := req.URL.Query().Get("after_seq"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			after = n
-		}
-	}
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	fw.Flush()
 
