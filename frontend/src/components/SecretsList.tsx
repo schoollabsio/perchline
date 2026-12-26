@@ -3,6 +3,7 @@ import { api, type Secret } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from './library/Avatar'
 import { Badge, type BadgeKind } from './Badge'
+import { errMessage } from '../lib/errors'
 
 function badgeMeta(secret: Secret): { status: 'manual' | 'env' | 'unset'; kind: BadgeKind; text: string } {
   const status = secret.has_manual ? 'manual' : secret.has_env ? 'env' : 'unset'
@@ -185,7 +186,7 @@ function SecretRow({
       setValue('')
       onSaved()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     } finally {
       setSaving(false)
     }

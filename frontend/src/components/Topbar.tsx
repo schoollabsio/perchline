@@ -1,29 +1,15 @@
-import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { navigate, usePathname } from '../lib/router'
 
 /** Top shell bar: brand · single tab · execution-mode pill. */
 export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?: () => void }) {
   const path = usePathname()
-  const [exec, setExec] = useState<string | null>(null)
-
-  useEffect(() => {
-    let alive = true
-    const load = async () => {
-      try {
-        const h = await api.health()
-        if (alive) setExec(h.execution ?? null)
-      } catch {
-        if (alive) setExec(null)
-      }
-    }
-    load()
-    const t = setInterval(load, 5000)
-    return () => {
-      alive = false
-      clearInterval(t)
-    }
-  }, [])
+  const { data: exec } = usePollingResource(
+    async () => (await api.health()).execution ?? null,
+    POLL_INTERVALS.slow,
+    { clearOnError: true },
+  )
 
   const inspectorActive = path === '/'
   const operatorsActive = path === '/operators'
@@ -77,4 +63,3 @@ export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?:
     </header>
   )
 }
-

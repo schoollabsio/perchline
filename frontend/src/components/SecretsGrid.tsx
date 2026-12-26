@@ -1,8 +1,6 @@
 import type { Secret } from '../lib/api'
-import { avatarLetter, avatarPalette } from '../lib/avatar'
-import { Avatar } from './library/Avatar'
-import { Card } from './library/Card'
 import { Badge, type BadgeKind } from './Badge'
+import { Grid, GridCard, type GridStat } from './CardGrid'
 
 function formatUpdated(iso: string): string {
   if (!iso || iso.startsWith('0001-01-01')) return 'never'
@@ -21,50 +19,31 @@ export function SecretsGrid({
   onOpen?: (name: string) => void
 }) {
   return (
-    <div className="ag-grid">
+    <Grid>
       {secrets.map((s) => {
-        const [bg, fg] = avatarPalette(s.name)
         const status = s.has_manual ? 'manual' : s.has_env ? 'env' : 'unset'
         const badgeKind: BadgeKind = status === 'manual' ? 'idle' : status === 'env' ? 'run' : 'off'
         const badgeText = status === 'manual' ? 'manual override' : status === 'env' ? 'from env' : 'not set'
         const refs = referencedBy(s.name)
+        const stats: GridStat[] = [
+          { label: 'From env', value: s.has_env ? 'yes' : 'no' },
+          { label: 'Manual', value: s.has_manual ? 'yes' : 'no' },
+          { label: 'Referenced by', value: refs.length > 0 ? refs.join(', ') : '—', title: refs.join(', ') },
+          { label: 'Last updated', value: formatUpdated(s.updated_at) },
+        ]
         return (
-          <Card
+          <GridCard
             key={s.name}
-            className="ag-grid-card"
-            onClick={() => onOpen?.(s.name)}
-          >
-            <div className="ag-card-head">
-              <Avatar letter={avatarLetter(s.name)} color={bg} fg={fg} size="lg" />
-              <span className="ag-card-titlewrap">
-                <span className="ag-name mono">{s.name}</span>
-                <span className="ag-idline">last updated {formatUpdated(s.updated_at)}</span>
-              </span>
-              <Badge kind={badgeKind}>{badgeText}</Badge>
-            </div>
-            <div className="ag-stats">
-              <div className="ag-stat">
-                <span className="ag-stat-k">From env</span>
-                <span className="ag-stat-v">{s.has_env ? 'yes' : 'no'}</span>
-              </div>
-              <div className="ag-stat">
-                <span className="ag-stat-k">Manual</span>
-                <span className="ag-stat-v">{s.has_manual ? 'yes' : 'no'}</span>
-              </div>
-              <div className="ag-stat">
-                <span className="ag-stat-k">Referenced by</span>
-                <span className="ag-stat-v" title={refs.join(', ')}>
-                  {refs.length > 0 ? refs.join(', ') : '—'}
-                </span>
-              </div>
-              <div className="ag-stat">
-                <span className="ag-stat-k">Last updated</span>
-                <span className="ag-stat-v">{formatUpdated(s.updated_at)}</span>
-              </div>
-            </div>
-          </Card>
+            id={s.name}
+            name={s.name}
+            subtitle={`last updated ${formatUpdated(s.updated_at)}`}
+            stats={stats}
+            onOpen={onOpen}
+            nameMono
+            status={<Badge kind={badgeKind}>{badgeText}</Badge>}
+          />
         )
       })}
-    </div>
+    </Grid>
   )
 }
