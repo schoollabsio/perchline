@@ -227,25 +227,9 @@ func (sc *scheduler) fire(operatorID, input string) {
 	}
 }
 
-// rearmSchedules (re)arms the schedule for every scheduled operator, and prunes
-// stale schedules for operators that no longer exist (e.g. soft-deleted) so stale
-// cron jobs and tickers do not keep firing. Used on startup (resume) and after
-// a YAML reload so cron/interval arms stay in sync with the persisted operator set.
-func (s *Server) rearmSchedules(ctx context.Context) {
-	operators, err := s.store.ListOperators(ctx, ListOpts{})
-	if err != nil {
-		logf("perchline: scheduler: rearm: list operators: %v", err)
-		return
-	}
-	keep := make(map[string]bool, len(operators))
-	for i := range operators {
-		keep[operators[i].ID] = true
-		if operators[i].Schedule != nil {
-			s.sched.register(operators[i])
-		}
-	}
-	s.sched.prune(keep)
-}
+// The re-arm choreography lives on ConfigSync (config_sync.go): the scheduler
+// arming and the YAML snapshot write are one side effect, owned by the
+// collaborator.
 
 // prune unregisters schedules for operators that are no longer present (e.g.
 // soft-deleted) so stale cron jobs and tickers do not keep firing.

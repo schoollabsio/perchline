@@ -227,8 +227,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.rearmSchedules(ctx)
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.AfterMutation(ctx)
 		return map[string]any{"created": created, "operator": operatorResponse(&in.Operator)}, nil
 
 	case ProposalOperatorUpdate:
@@ -240,16 +239,14 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.rearmSchedules(ctx)
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.AfterMutation(ctx)
 		return map[string]any{"operator": operatorResponse(a)}, nil
 
 	case ProposalOperatorDelete:
 		if err := s.deleteOperator(ctx, p.Target); err != nil {
 			return nil, err
 		}
-		s.rearmSchedules(ctx)
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.AfterMutation(ctx)
 		return map[string]any{"deleted": p.Target}, nil
 
 	case ProposalProviderCreate:
@@ -261,7 +258,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err := s.createProvider(ctx, in.Name, pv); err != nil {
 			return nil, err
 		}
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.SyncSnapshot(ctx)
 		operators, _ := s.store.ListOperators(ctx, ListOpts{})
 		return map[string]any{"provider": providerViewFor(in.Name, pv, operators)}, nil
 
@@ -274,7 +271,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.SyncSnapshot(ctx)
 		operators, _ := s.store.ListOperators(ctx, ListOpts{})
 		return map[string]any{"provider": providerViewFor(p.Target, *merged, operators)}, nil
 
@@ -282,7 +279,7 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err := s.deleteProvider(ctx, p.Target); err != nil {
 			return nil, err
 		}
-		s.syncYAMLSnapshot(ctx)
+		s.configSync.SyncSnapshot(ctx)
 		return map[string]any{"deleted": p.Target}, nil
 	}
 	return nil, fmt.Errorf("unknown proposal kind %q", p.Kind)

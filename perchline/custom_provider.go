@@ -203,7 +203,9 @@ func ProviderProblems(registry map[string]CustomProvider, provider, model string
 // pi receives it at launch, where models.json resolves it from the same variable.
 // When the store is nil (the container runner, which receives secrets via the
 // container environment) the value falls back to the process environment.
-func CustomProviderEnv(ctx context.Context, store Store, registry map[string]CustomProvider, providerName string) []string {
+// The store parameter is typed as the narrow SecretStore: only ResolveSecret
+// is needed, and any Store (or SecretStore) satisfies it.
+func CustomProviderEnv(ctx context.Context, store SecretStore, registry map[string]CustomProvider, providerName string) []string {
 	if providerName == "" {
 		return nil
 	}
@@ -224,7 +226,7 @@ func CustomProviderEnv(ctx context.Context, store Store, registry map[string]Cus
 // resolveSecretValue is the one place Perchline reads a secret by name: the store
 // when present, the process environment otherwise. Secrets are never read
 // from anywhere else.
-func resolveSecretValue(ctx context.Context, store Store, name string) (string, bool) {
+func resolveSecretValue(ctx context.Context, store SecretStore, name string) (string, bool) {
 	if store != nil {
 		return store.ResolveSecret(ctx, name)
 	}
