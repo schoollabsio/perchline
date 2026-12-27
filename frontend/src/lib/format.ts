@@ -54,3 +54,38 @@ export function dayTimeOf(iso: string | null | undefined): string {
   const time = d.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit' })
   return `${day} ${time}`
 }
+
+/** True when the value is a non-empty, parseable timestamp (Go zero-date excluded). */
+export function hasTime(iso: string | null | undefined): boolean {
+  if (!iso || iso.startsWith('0001-01-01')) return false
+  return !Number.isNaN(new Date(iso).getTime())
+}
+
+/** Epoch milliseconds for an ISO timestamp, or null when missing/unparseable. */
+export function timeMs(iso: string | null | undefined): number | null {
+  if (!hasTime(iso)) return null
+  return new Date(iso as string).getTime()
+}
+
+/** Localized absolute timestamp, or "never" when missing/zero, or the raw input when unparseable. */
+export function stampOf(iso: string | null | undefined): string {
+  if (!iso || iso.startsWith('0001-01-01')) return 'never'
+  const t = new Date(iso)
+  if (Number.isNaN(t.getTime())) return iso
+  return t.toLocaleString()
+}
+
+/** Relative "time ago" label ("just now", "3m ago", "2h ago", "5d ago", then a date). */
+export function relTimeOf(iso: string | null | undefined): string {
+  if (!hasTime(iso)) return 'never'
+  const t = new Date(iso as string)
+  const ms = Date.now() - t.getTime()
+  const mins = Math.floor(ms / 60000)
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${days}d ago`
+  return t.toLocaleDateString()
+}

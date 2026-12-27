@@ -126,13 +126,11 @@ func (cs *chatSession) runChatTurn(ctx context.Context, history *ChatHistory, re
 			msgs = append(msgs, assistant)
 			for _, tc := range choice.Message.ToolCalls {
 				desc, result := cs.server.executeChatTool(ctx, tc.Function.Name, json.RawMessage(tc.Function.Arguments), history, emit)
-				call := ChatToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: json.RawMessage(tc.Function.Arguments)}
-				resultMsg := ChatToolResult{CallID: tc.ID, Description: desc, Result: result}
-				allCalls = append(allCalls, call)
-				allResults = append(allResults, resultMsg)
+				allCalls = append(allCalls, toPersistedToolCall(tc))
+				allResults = append(allResults, toPersistedResult(tc.ID, desc, result))
 				emit("tool", map[string]any{"id": tc.ID, "name": tc.Function.Name, "description": desc, "result": result})
 				content, _ := json.Marshal(result)
-				msgs = append(msgs, openAIMessage{Role: "tool", ToolCallID: tc.ID, Content: string(content)})
+				msgs = append(msgs, toWireToolMessage(tc.ID, string(content)))
 			}
 			continue
 		}
@@ -140,13 +138,7 @@ func (cs *chatSession) runChatTurn(ctx context.Context, history *ChatHistory, re
 		if final == "" {
 			return "", fmt.Errorf("provider returned empty content")
 		}
-		history.Messages = append(history.Messages, ChatMessage{
-			Role:        "assistant",
-			Content:     final,
-			ToolCalls:   allCalls,
-			ToolResults: allResults,
-			CreatedAt:   time.Now(),
-		})
+		history.Messages = append(history.Messages, toPersistedTurn(choice.Message, allCalls, allResults))
 		emit("message", map[string]any{"content": final, "tool_calls": len(allCalls), "tool_results": len(allResults)})
 		return final, nil
 	}
@@ -162,12 +154,20 @@ func contextWindowFor(model CustomModel) int {
 	return 128000
 }
 
-// estimateMessageTokens is a rough token estimate (~4 chars per token plus a
-// small per-message overhead) — good enough for a compaction trigger.
+// The rough token estimate: ~4 characters per token, plus ~8 tokens of
+// overhead per message, tool call, and tool result. The constants live once,
+// here; every estimate goes through this single formula.
+const (
+	charsPerToken      = 4
+	perMessageOverhead = 8
+)
+
+// estimateMessageTokens is the one token-estimate formula, on the wire message
+// form — good enough for a compaction trigger.
 func estimateMessageTokens(m openAIMessage) int {
-	n := len(m.Content)/4 + 8
+	n := len(m.Content)/charsPerToken + perMessageOverhead
 	for _, tc := range m.ToolCalls {
-		n += len(tc.Function.Name)/4 + len(tc.Function.Arguments)/4 + 8
+		n += len(tc.Function.Name)/charsPerToken + len(tc.Function.Arguments)/charsPerToken + perMessageOverhead
 	}
 	return n
 }
@@ -180,18 +180,11 @@ func estimateTokens(msgs []openAIMessage) int {
 	return n
 }
 
-// historyMessageTokens is the same rough estimate for a persisted turn: the
-// message body, its tool calls, and its tool results.
+// historyMessageTokens is the same estimate for a persisted turn, computed on
+// its wire form so the ÷4 plus 8 math exists in one place only: the message
+// body, its tool calls, and its tool results all appear as wire messages.
 func historyMessageTokens(m ChatMessage) int {
-	n := len(m.Content)/4 + 8
-	for _, tc := range m.ToolCalls {
-		n += len(tc.Name)/4 + len(string(tc.Arguments))/4 + 8
-	}
-	for _, tr := range m.ToolResults {
-		content, _ := json.Marshal(tr.Result)
-		n += len(string(content))/4 + 8
-	}
-	return n
+	return estimateTokens(toWireMessages([]ChatMessage{m}))
 }
 
 // compactionTrigger returns the estimated prompt size at which the history is
