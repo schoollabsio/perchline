@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
+import { envVarNameError } from '../lib/validate'
+import { useFormSubmit } from '../lib/useFormSubmit'
 import { BUILTIN_PROVIDERS } from '../lib/providers'
+import { FormFooter } from './FormFooter'
 
 interface FormState {
   id: string
@@ -69,12 +72,8 @@ function parseEnv(raw: string): { names: string[]; error: string | null } {
     .map((s) => s.trim())
     .filter(Boolean)
   for (const n of names) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) {
-      return {
-        names: [],
-        error: `Invalid env var name "${n}" — letters, digits and underscores only, and not starting with a digit`,
-      }
-    }
+    const invalid = envVarNameError(n)
+    if (invalid) return { names: [], error: invalid }
   }
   return { names, error: null }
 }
@@ -105,50 +104,47 @@ export function OperatorForm({
   onCancel?: () => void
 }) {
   const isCreate = !operator
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(() => (operator ? formFrom(operator) : defaultForm()))
+  const { saving, error, fail, run } = useFormSubmit()
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }))
 
   const save = async () => {
     const formId = form.id.trim()
     const name = form.name.trim()
-    if (isCreate && !formId) return setError('ID is required')
-    if (isCreate && formId.includes('/')) return setError('ID must not contain a slash')
-    if (!name) return setError('Name is required')
+    if (isCreate && !formId) return fail('ID is required')
+    if (isCreate && formId.includes('/')) return fail('ID must not contain a slash')
+    if (!name) return fail('Name is required')
     const model = form.model.trim()
-    if (!model) return setError('Model is required')
+    if (!model) return fail('Model is required')
     const maxRuntime = form.max_runtime.trim()
-    if (!maxRuntime) return setError('Max runtime is required')
+    if (!maxRuntime) return fail('Max runtime is required')
     const maxRounds = Number.parseInt(form.max_rounds, 10)
-    if (!Number.isFinite(maxRounds) || maxRounds < 1) return setError('Max rounds must be a positive integer')
+    if (!Number.isFinite(maxRounds) || maxRounds < 1) return fail('Max rounds must be a positive integer')
     // Build the schedule from the segmented control (the server owns validation;
     // a bad expression surfaces as a 400 and is shown here).
     let schedule: { cron?: string; interval?: string; input?: string } | null = null
     const scheduleInput = form.scheduleInput.trim()
     if (form.scheduleMode === 'cron') {
       const cron = form.cron.trim()
-      if (!cron) return setError('Cron expression is required')
+      if (!cron) return fail('Cron expression is required')
       schedule = { cron }
       if (scheduleInput) schedule.input = scheduleInput
     } else if (form.scheduleMode === 'interval') {
       const interval = form.interval.trim()
-      if (!interval) return setError('Interval is required')
+      if (!interval) return fail('Interval is required')
       if (!/^[0-9]+(ns|us|µs|ms|s|m|h|d)([0-9]+(ns|us|µs|ms|s|m|h|d))*$/.test(interval))
-        return setError('Interval must be a Go duration, e.g. 30s, 5m, 1h')
+        return fail('Interval must be a Go duration, e.g. 30s, 5m, 1h')
       schedule = { interval }
       if (scheduleInput) schedule.input = scheduleInput
     }
 
     const parsedEnv = parseEnv(form.env)
-    if (parsedEnv.error) return setError(parsedEnv.error)
+    if (parsedEnv.error) return fail(parsedEnv.error)
     const env = parsedEnv.names
     const parsedTargets = parseDelegateTargets(form.delegateTargets).targets
 
-    setSaving(true)
-    setError(null)
-    try {
+    await run(async () => {
       if (isCreate) {
         // POST creates-from-scratch: only the fields the form owns are sent
         // (net/read/write keep their server defaults; never send webhook_secret).
@@ -191,11 +187,7 @@ export function OperatorForm({
         })
       }
       onSaved()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setSaving(false)
-    }
+    })
   }
 
   return (
@@ -329,16 +321,14 @@ export function OperatorForm({
         </span>
       </label>
       {error && <div className="agent-form-error">{error}</div>}
-      <div className="agent-form-footer">
-        {onCancel && (
-          <button type="button" className="btn-ghost" onClick={onCancel} disabled={saving}>
-            Cancel
-          </button>
-        )}
-        <button type="button" className="btn-primary" onClick={save} disabled={saving}>
-          {saving ? (isCreate ? 'Creating…' : 'Saving…') : isCreate ? 'Create' : 'Save'}
-        </button>
-      </div>
+      <FormFooter
+        saving={saving}
+        isCreate={isCreate}
+        onCancel={onCancel}
+        onSubmit={save}
+        createLabel="Create"
+        editLabel="Save"
+      />
     </div>
   )
 }
