@@ -86,46 +86,83 @@ type ProviderStore interface {
 }
 
 // RunStore persists runs and their event streams.
+//
+// Mutating methods in this domain (InsertRun, UpdateRun, SetContainerID,
+// AppendEvent) report a missing id with the typed ErrRunNotFound /
+// ErrOperatorNotFound sentinels; the listing methods (ListRuns, ListEvents)
+// are queries and an unknown id in a filter simply matches nothing, returning
+// an empty result.
 type RunStore interface {
 	// InsertRun stores a run under a fresh, never-used id. A duplicate id is
 	// ErrRunConflict and an id for an operator that does not exist is
 	// ErrOperatorNotFound, on every implementation: a rejected insert never
 	// overwrites the existing run and never leaves an orphan run behind.
 	InsertRun(ctx context.Context, r *Run) error
+	// GetRun returns the stored run or the typed ErrRunNotFound sentinel; it
+	// never returns a bare driver error for a missing id.
 	GetRun(ctx context.Context, id string) (*Run, error)
 	// UpdateRun is an update, never an upsert: a missing run id is
 	// ErrRunNotFound, and so is an id for an operator that does not exist.
 	UpdateRun(ctx context.Context, r *Run) error
+	// ListRuns returns the matching runs, most recent first. A filter that
+	// matches no run (including an operator id that does not exist) returns an
+	// empty list, never an error.
 	ListRuns(ctx context.Context, q RunQuery) ([]*Run, error)
 	// SetContainerID sets (or clears, with "") a run's container ID without
-	// touching any other column. It is a single-column write so it never
-	// clobbers a terminal finish record written from a concurrent goroutine.
+	// touching any other column. A missing run id is the typed ErrRunNotFound
+	// sentinel. It is a single-column write so it never clobbers a terminal
+	// finish record written from a concurrent goroutine.
 	SetContainerID(ctx context.Context, runID, id string) error
 	// AppendEvent records an event on an existing run's stream. A missing run
 	// id returns ErrRunNotFound on every implementation; an event never
 	// materializes a stream for a run that does not exist.
 	AppendEvent(ctx context.Context, e *RunEvent) error
+	// ListEvents returns the recorded events for a run, in sequence order.
+	// An id that has never recorded an event — including an id that does not
+	// exist — returns an empty list, never an error.
 	ListEvents(ctx context.Context, runID string, afterSeq int) ([]*RunEvent, error)
 }
 
 // SecretStore persists the shared secret registry, global and keyed by
 // env-var name. Values are never returned by any method — only ResolveSecret
 // (the execution path) yields a value, and ListSecrets returns metadata only.
+//
+// This domain deliberately does not follow the operator/provider/run
+// not-found/conflict sentinel contract: a secret name is created on first
+// write and simply does not exist until then, so absence is reported through
+// the return values, never through an error. Every mutation method here is an
+// upsert (or an idempotent no-op), and an unknown name is not an error.
 type SecretStore interface {
+	// ListSecrets returns metadata for every stored name, ordered by name.
+	// An empty registry yields an empty list, never an error.
 	ListSecrets(ctx context.Context) ([]SecretMeta, error)
+	// ResolveSecret returns the effective value for name — the manual override
+	// if one is set, otherwise the environment-seeded value. An unknown name
+	// (or an undecryptable row) is reported as ("", false), never as an error.
 	ResolveSecret(ctx context.Context, name string) (string, bool)
+	// SeedSecret inserts the environment-seeded value only when the name is
+	// not yet stored: stored values win, and a second seed is a no-op, not a
+	// conflict.
 	SeedSecret(ctx context.Context, name, value string) error
+	// SetSecret is an upsert: it creates the manual value or overwrites the
+	// existing manual override. The environment value (if any) stays in place;
+	// the manual value wins at resolution time.
 	SetSecret(ctx context.Context, name, value string) error
+	// DeleteSecret clears the manual override, falling back to the
+	// environment value (or to unset when no environment value exists). It
+	// is idempotent: an unknown name returns nil, not a sentinel.
 	DeleteSecret(ctx context.Context, name string) error
 }
 
 // Store is the composed persistence interface: the full 22-method surface.
 // Implemented by the SQLite and in-memory stores; injectable for tests.
-// Every implementation honors the same typed error contract, matched with
-// errors.Is:
 //
-//   - a missing id on a lookup or mutate method returns the typed not-found
-//     sentinel (ErrOperatorNotFound, ErrRunNotFound, ErrProviderNotFound, ...);
+// Error contract. In the operator, provider, and run domains, every
+// implementation honors the same typed error contract, matched with errors.Is:
+//
+//   - a lookup or mutate method on an id that does not exist returns the
+//     typed not-found sentinel (ErrOperatorNotFound, ErrRunNotFound,
+//     ErrProviderNotFound, ...);
 //   - a duplicate create returns the typed conflict sentinel
 //     (ErrOperatorConflict, ErrRunConflict, ErrProviderConflict, ...);
 //   - a write that references an id which does not exist (a run under an
@@ -134,9 +171,22 @@ type SecretStore interface {
 //
 // Inserts and updates never upsert: a duplicate id fails with the typed
 // conflict sentinel, and an update on a missing id fails instead of silently
-// creating the row. No method returns a bare driver error: the sentinel is the
-// only error a caller can codes against, and store/store_errors_test.go pins
-// it on every implementation.
+// creating the row. Listing methods are the exception to the missing-id rule:
+// a filter that matches nothing (an unknown operator or run id) returns an
+// empty result, never an error.
+//
+// The secret methods follow their own, upsert-shaped semantics rather than
+// the not-found/conflict sentinels: SeedSecret is a no-op on a stored name,
+// SetSecret upserts the manual value, DeleteSecret is idempotent (an unknown
+// name returns nil), and ResolveSecret reports absence through its bool
+// return. See SecretStore for the per-method contract.
+//
+// The typed sentinels are the only errors a caller can codes against; their
+// message text is not a contract. Any other error a method returns (a failed
+// database query, a secret-key read/write failure, a canceled context) is a
+// genuine infrastructure failure and propagates as an ordinary error, without
+// a typed sentinel. store/store_errors_test.go pins this contract on every
+// implementation.
 type Store interface {
 	OperatorStore
 	ProviderStore

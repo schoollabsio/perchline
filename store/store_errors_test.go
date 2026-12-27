@@ -333,6 +333,249 @@ func TestStoreConformanceMissingOperatorVersusMissingRun(t *testing.T) {
 	}
 }
 
+// TestStoreConformanceProviderDomain pins the provider-domain half of the
+// documented contract on both stores: a lookup or mutate on an id that does
+// not exist returns the typed ErrProviderNotFound sentinel, a duplicate create
+// returns the typed ErrProviderConflict sentinel (matched via errors.Is, never
+// a raw driver error), and the listing method is a query that never reports a
+// missing id.
+func TestStoreConformanceProviderDomain(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			// A missing provider name is the typed not-found sentinel.
+			if _, err := st.GetProvider(ctx, "ghost"); !errors.Is(err, perchline.ErrProviderNotFound) {
+				t.Fatalf("GetProvider on missing name: %v, want ErrProviderNotFound", err)
+			}
+
+			// Create is never an upsert: a duplicate name is the typed conflict
+			// sentinel, and the rejected create leaves the existing entry intact.
+			p := perchline.CustomProvider{BaseURL: "https://first.example", API: "openai"}
+			if err := st.CreateProvider(ctx, "shared", p); err != nil {
+				t.Fatalf("create provider: %v", err)
+			}
+			err := st.CreateProvider(ctx, "shared", perchline.CustomProvider{BaseURL: "https://second.example", API: "openai"})
+			if err == nil {
+				t.Fatal("duplicate create returned nil, want ErrProviderConflict")
+			}
+			if !errors.Is(err, perchline.ErrProviderConflict) {
+				t.Fatalf("duplicate create error %v (%T) does not match ErrProviderConflict", err, err)
+			}
+			got, err := st.GetProvider(ctx, "shared")
+			if err != nil {
+				t.Fatalf("get provider: %v", err)
+			}
+			if got.BaseURL != "https://first.example" {
+				t.Fatalf("provider base_url = %q, want the original (the duplicate must not overwrite it)", got.BaseURL)
+			}
+
+			// Update and Delete on a missing name are the typed not-found
+			// sentinel, never a silent no-op.
+			if err := st.UpdateProvider(ctx, "ghost", p); !errors.Is(err, perchline.ErrProviderNotFound) {
+				t.Fatalf("UpdateProvider on missing name: %v, want ErrProviderNotFound", err)
+			}
+			if err := st.DeleteProvider(ctx, "ghost"); !errors.Is(err, perchline.ErrProviderNotFound) {
+				t.Fatalf("DeleteProvider on missing name: %v, want ErrProviderNotFound", err)
+			}
+
+			// An update on an existing name applies; a delete on the existing
+			// name succeeds and the name is gone (a second delete is then a
+			// typed not-found).
+			p.BaseURL = "https://updated.example"
+			if err := st.UpdateProvider(ctx, "shared", p); err != nil {
+				t.Fatalf("update provider: %v", err)
+			}
+			if got, err = st.GetProvider(ctx, "shared"); err != nil || got.BaseURL != "https://updated.example" {
+				t.Fatalf("update did not apply: got %+v, err %v", got, err)
+			}
+			if err := st.DeleteProvider(ctx, "shared"); err != nil {
+				t.Fatalf("delete provider: %v", err)
+			}
+			if _, err := st.GetProvider(ctx, "shared"); !errors.Is(err, perchline.ErrProviderNotFound) {
+				t.Fatalf("get after delete: %v, want ErrProviderNotFound", err)
+			}
+
+			// ListProviders is a query: it returns an empty map, never an error.
+			providers, err := st.ListProviders(ctx)
+			if err != nil {
+				t.Fatalf("list providers: %v", err)
+			}
+			if len(providers) != 0 {
+				t.Fatalf("ListProviders returned %d providers, want 0", len(providers))
+			}
+		})
+	}
+}
+
+// TestStoreConformanceDeleteOperatorMissingID: a delete on a missing operator
+// id returns the typed ErrOperatorNotFound sentinel, never a silent no-op, on
+// every implementation.
+func TestStoreConformanceDeleteOperatorMissingID(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			err := st.DeleteOperator(ctx, "ghost")
+			if err == nil {
+				t.Fatal("delete on missing id returned nil, want ErrOperatorNotFound")
+			}
+			if !errors.Is(err, perchline.ErrOperatorNotFound) {
+				t.Fatalf("delete error %v (%T) does not match ErrOperatorNotFound", err, err)
+			}
+			// The rejected delete materializes nothing.
+			if _, err := st.GetOperator(ctx, "ghost"); !errors.Is(err, perchline.ErrOperatorNotFound) {
+				t.Fatalf("get after rejected delete: %v, want ErrOperatorNotFound", err)
+			}
+		})
+	}
+}
+
+// TestStoreConformanceListingMethodsUnknownID pins the listing half of the
+// documented contract: listing methods are queries, never mutations. A filter
+// that matches nothing — including an id that does not exist — returns an
+// empty result and never an error, on every implementation.
+func TestStoreConformanceListingMethodsUnknownID(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			ops, err := st.ListOperators(ctx, perchline.ListOpts{})
+			if err != nil {
+				t.Fatalf("ListOperators: %v", err)
+			}
+			if len(ops) != 0 {
+				t.Fatalf("ListOperators returned %d operators, want 0", len(ops))
+			}
+
+			runs, err := st.ListRuns(ctx, perchline.RunQuery{OperatorID: "ghost"})
+			if err != nil {
+				t.Fatalf("ListRuns: %v", err)
+			}
+			if len(runs) != 0 {
+				t.Fatalf("ListRuns on an unknown operator returned %d runs, want 0", len(runs))
+			}
+
+			events, err := st.ListEvents(ctx, "ghost-run", 0)
+			if err != nil {
+				t.Fatalf("ListEvents: %v", err)
+			}
+			if len(events) != 0 {
+				t.Fatalf("ListEvents on an unknown run returned %d events, want 0", len(events))
+			}
+
+			secrets, err := st.ListSecrets(ctx)
+			if err != nil {
+				t.Fatalf("ListSecrets: %v", err)
+			}
+			if len(secrets) != 0 {
+				t.Fatalf("ListSecrets returned %d entries, want 0", len(secrets))
+			}
+		})
+	}
+}
+
+// TestStoreConformanceSecretsDomain pins the secret-domain half of the
+// documented contract on both stores: the secret methods are upsert-shaped
+// rather than registry-shaped. SeedSecret is a no-op on a stored name, SetSecret
+// upserts the manual value, DeleteSecret clears the manual override and is
+// idempotent (an unknown name returns nil), and ResolveSecret reports absence
+// through its bool return — no method reports a missing name with an error.
+func TestStoreConformanceSecretsDomain(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			// An unknown name resolves to absence, never an error, and the
+			// registry starts empty.
+			if v, ok := st.ResolveSecret(ctx, "GHOST_TOKEN"); ok || v != "" {
+				t.Fatalf("ResolveSecret on unknown name = (%q, %t), want (\"\", false)", v, ok)
+			}
+
+			// SeedSecret inserts the environment value ...
+			if err := st.SeedSecret(ctx, "SEED_TOKEN", "env-value"); err != nil {
+				t.Fatalf("seed secret: %v", err)
+			}
+			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "env-value" {
+				t.Fatalf("ResolveSecret after seed = (%q, %t), want (env-value, true)", v, ok)
+			}
+			// ... and is a no-op when the name is already stored: stored wins.
+			if err := st.SeedSecret(ctx, "SEED_TOKEN", "replacement"); err != nil {
+				t.Fatalf("second seed: %v", err)
+			}
+			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "env-value" {
+				t.Fatalf("second seed overwrote the stored value: (%q, %t), want (env-value, true)", v, ok)
+			}
+
+			// SetSecret is an upsert: it creates the manual value with no prior
+			// row, and overwrites an existing manual value.
+			if err := st.SetSecret(ctx, "SET_TOKEN", "manual-one"); err != nil {
+				t.Fatalf("set secret: %v", err)
+			}
+			if err := st.SetSecret(ctx, "SET_TOKEN", "manual-two"); err != nil {
+				t.Fatalf("overwrite secret: %v", err)
+			}
+			if v, ok := st.ResolveSecret(ctx, "SET_TOKEN"); !ok || v != "manual-two" {
+				t.Fatalf("ResolveSecret after re-set = (%q, %t), want (manual-two, true)", v, ok)
+			}
+
+			// A manual override wins over the environment value at resolution
+			// time, and DeleteSecret clears it, falling back to the environment
+			// value (or to absence when nothing remains).
+			if err := st.SetSecret(ctx, "SEED_TOKEN", "manual-override"); err != nil {
+				t.Fatalf("set secret over a seeded name: %v", err)
+			}
+			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "manual-override" {
+				t.Fatalf("ResolveSecret = (%q, %t), want (manual-override, true)", v, ok)
+			}
+			if err := st.DeleteSecret(ctx, "SEED_TOKEN"); err != nil {
+				t.Fatalf("delete secret: %v", err)
+			}
+			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "env-value" {
+				t.Fatalf("ResolveSecret after delete = (%q, %t), want (env-value, true)", v, ok)
+			}
+			if err := st.DeleteSecret(ctx, "SET_TOKEN"); err != nil {
+				t.Fatalf("delete secret: %v", err)
+			}
+
+			// A manual-only name is gone entirely once its override is deleted
+			// (both stores drop the row when nothing else remains), while the
+			// env-seeded name lingers as metadata only.
+			metas, err := st.ListSecrets(ctx)
+			if err != nil {
+				t.Fatalf("list secrets: %v", err)
+			}
+			if len(metas) != 1 || metas[0].Name != "SEED_TOKEN" || !metas[0].HasEnv || metas[0].HasManual {
+				t.Fatalf("ListSecrets = %+v, want exactly one env-only entry for SEED_TOKEN", metas)
+			}
+
+			// DeleteSecret is idempotent: an unknown name returns nil, not a
+			// typed not-found sentinel, and it adds no trace to the listing.
+			if err := st.DeleteSecret(ctx, "GHOST_TOKEN"); err != nil {
+				t.Fatalf("DeleteSecret on an unknown name: %v, want nil", err)
+			}
+			if v, ok := st.ResolveSecret(ctx, "GHOST_TOKEN"); ok || v != "" {
+				t.Fatalf("ResolveSecret after rejected delete = (%q, %t), want (\"\", false)", v, ok)
+			}
+			metas, err = st.ListSecrets(ctx)
+			if err != nil {
+				t.Fatalf("list secrets: %v", err)
+			}
+			if len(metas) != 1 {
+				t.Fatalf("ListSecrets returned %d entries after a rejected delete, want 1 (unchanged)", len(metas))
+			}
+		})
+	}
+}
+
 // TestStoreConformanceUpdateRunMissingID: an update on a missing run id
 // must return the typed ErrRunNotFound sentinel and must not create the row.
 func TestStoreConformanceUpdateRunMissingID(t *testing.T) {
