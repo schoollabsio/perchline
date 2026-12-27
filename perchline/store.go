@@ -68,20 +68,63 @@ type RunQuery struct {
 // handlers and the executor).
 
 // OperatorStore persists the operator registry.
+//
+// The registry is not upsert-shaped: a create on an id that is already taken is
+// the typed ErrOperatorConflict sentinel, and an update or delete on an id that
+// is not in the registry is the typed ErrOperatorNotFound sentinel, on every
+// implementation — a rejected write leaves the stored record untouched.
+//
+// DeleteOperator is a soft delete. A deleted operator stays in the registry, so
+// the by-id lookups still return it and its runs, while the listing methods
+// hide it: ListOperators drops deleted operators and ListRuns drops the runs of
+// a deleted operator.
 type OperatorStore interface {
+	// CreateOperator stores a new operator under the given id. A duplicate id is
+	// ErrOperatorConflict on every implementation, and a rejected create never
+	// overwrites the stored record.
 	CreateOperator(ctx context.Context, a *Operator) error
+	// GetOperator returns the stored record, a deleted operator included, or the
+	// typed ErrOperatorNotFound sentinel when the id is not in the registry.
 	GetOperator(ctx context.Context, id string) (*Operator, error)
+	// UpdateOperator is an update, never an upsert: a missing id is
+	// ErrOperatorNotFound and no row is created. The incoming record replaces
+	// the stored one in full, the delete marker included — an update carrying a
+	// nil DeletedAt clears it.
 	UpdateOperator(ctx context.Context, a *Operator) error
+	// DeleteOperator soft-deletes the operator: the record and its runs stay in
+	// the store, hidden from the listing methods. A second delete on the same id
+	// is ErrOperatorNotFound, not a no-op.
 	DeleteOperator(ctx context.Context, id string) error
+	// ListOperators returns the matching operators, ordered by id. A deleted
+	// operator, and a filter that matches nothing, both yield an empty list and
+	// never an error.
 	ListOperators(ctx context.Context, opts ListOpts) ([]*Operator, error)
 }
 
-// ProviderStore persists the shared custom-provider registry.
+// ProviderStore persists the shared custom-provider registry, keyed by name.
+//
+// The provider domain has the same shape as the operator domain: a create on a
+// name that is already taken is the typed ErrProviderConflict sentinel, and an
+// update or delete on a name that is not in the registry is the typed
+// ErrProviderNotFound sentinel, on every implementation. Providers carry no
+// delete marker: DeleteProvider removes the row outright, and the name is then
+// unknown rather than deleted.
 type ProviderStore interface {
+	// ListProviders returns every stored provider, keyed by name. An empty
+	// registry yields an empty map, never an error.
 	ListProviders(ctx context.Context) (map[string]CustomProvider, error)
+	// GetProvider returns the stored entry or the typed ErrProviderNotFound
+	// sentinel.
 	GetProvider(ctx context.Context, name string) (*CustomProvider, error)
+	// CreateProvider stores a new entry under the given name. A duplicate name is
+	// ErrProviderConflict on every implementation, and a rejected create never
+	// overwrites the stored entry.
 	CreateProvider(ctx context.Context, name string, p CustomProvider) error
+	// UpdateProvider overwrites the stored entry: a missing name is
+	// ErrProviderNotFound, and no entry is created.
 	UpdateProvider(ctx context.Context, name string, p CustomProvider) error
+	// DeleteProvider removes the entry. A missing name is ErrProviderNotFound,
+	// not a no-op.
 	DeleteProvider(ctx context.Context, name string) error
 }
 
@@ -90,8 +133,7 @@ type ProviderStore interface {
 // Mutating methods in this domain (InsertRun, UpdateRun, SetContainerID,
 // AppendEvent) report a missing id with the typed ErrRunNotFound /
 // ErrOperatorNotFound sentinels; the listing methods (ListRuns, ListEvents)
-// are queries and an unknown id in a filter simply matches nothing, returning
-// an empty result.
+// are queries and an id that matches nothing simply returns an empty result.
 type RunStore interface {
 	// InsertRun stores a run under a fresh, never-used id. A duplicate id is
 	// ErrRunConflict and an id for an operator that does not exist is
@@ -104,9 +146,15 @@ type RunStore interface {
 	// UpdateRun is an update, never an upsert: a missing run id is
 	// ErrRunNotFound, and so is an id for an operator that does not exist.
 	UpdateRun(ctx context.Context, r *Run) error
-	// ListRuns returns the matching runs, most recent first. A filter that
-	// matches no run (including an operator id that does not exist) returns an
-	// empty list, never an error.
+	// ListRuns returns the runs matching the filter. A filter that matches no run
+	// returns an empty list, never an error — that includes an operator id that
+	// does not exist, and one that has been deleted (the runs of a deleted
+	// operator stay readable by id, but are hidden from the listing).
+	//
+	// The row order is not part of the cross-store contract: the SQLite store
+	// orders by started_at and then id, while the memory store keeps its own
+	// insertion order. A caller that needs a defined order must sort the
+	// results itself.
 	ListRuns(ctx context.Context, q RunQuery) ([]*Run, error)
 	// SetContainerID sets (or clears, with "") a run's container ID without
 	// touching any other column. A missing run id is the typed ErrRunNotFound
@@ -174,6 +222,12 @@ type SecretStore interface {
 // creating the row. Listing methods are the exception to the missing-id rule:
 // a filter that matches nothing (an unknown operator or run id) returns an
 // empty result, never an error.
+//
+// Deletes differ by domain, and the difference is visible in the listings.
+// DeleteOperator is a soft delete: the record and its runs stay readable by id
+// but are hidden from every listing, and a second delete on the same id is
+// ErrOperatorNotFound. DeleteProvider removes the row outright, so the name is
+// then unknown. Each domain interface below spells out its own rules.
 //
 // The secret methods follow their own, upsert-shaped semantics rather than
 // the not-found/conflict sentinels: SeedSecret is a no-op on a stored name,

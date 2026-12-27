@@ -743,3 +743,79 @@ func TestStoreConformanceHappyPathUpdate(t *testing.T) {
 		})
 	}
 }
+
+// TestStoreConformanceDeletedOperatorVisibility pins the delete and visibility
+// rules the OperatorStore contract documents, on both stores: a delete is a soft
+// delete, so the operator and its runs stay readable by id but disappear from
+// every listing, and a second delete on the same id is the typed sentinel
+// rather than a no-op.
+func TestStoreConformanceDeletedOperatorVisibility(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			for _, id := range []string{"live", "gone"} {
+				if err := st.CreateOperator(ctx, newTestOperator(id)); err != nil {
+					t.Fatalf("create operator %q: %v", id, err)
+				}
+				r := &perchline.Run{ID: "r-" + id, OperatorID: id, Trigger: "http", Status: perchline.StatusRunning}
+				if err := st.InsertRun(ctx, r); err != nil {
+					t.Fatalf("insert run under %q: %v", id, err)
+				}
+			}
+			if err := st.DeleteOperator(ctx, "gone"); err != nil {
+				t.Fatalf("delete operator: %v", err)
+			}
+
+			// The deleted operator and its run are hidden from the listings ...
+			ops, err := st.ListOperators(ctx, perchline.ListOpts{})
+			if err != nil {
+				t.Fatalf("list operators: %v", err)
+			}
+			if len(ops) != 1 || ops[0].ID != "live" {
+				t.Fatalf("ListOperators = %v, want only the live operator", ops)
+			}
+			if runs, err := st.ListRuns(ctx, perchline.RunQuery{OperatorID: "gone"}); err != nil {
+				t.Fatalf("list runs of a deleted operator: %v", err)
+			} else if len(runs) != 0 {
+				t.Fatalf("ListRuns under a deleted operator returned %d runs, want 0", len(runs))
+			}
+
+			// ... while the by-id lookups still return them.
+			if got, err := st.GetOperator(ctx, "gone"); err != nil || got == nil || got.DeletedAt == nil {
+				t.Fatalf("GetOperator on a deleted operator = (%v, %v), want the record with a delete marker", got, err)
+			}
+			if got, err := st.GetRun(ctx, "r-gone"); err != nil || got == nil {
+				t.Fatalf("GetRun on a run under a deleted operator = (%v, %v), want the run", got, err)
+			}
+
+			// A second delete is the typed sentinel, not a no-op: the id is no
+			// longer a live operator.
+			if err := st.DeleteOperator(ctx, "gone"); !errors.Is(err, perchline.ErrOperatorNotFound) {
+				t.Fatalf("second delete error %v, want ErrOperatorNotFound", err)
+			}
+
+			// An update replaces the stored record in full, the delete marker
+			// included, so an update carrying a nil DeletedAt revives the
+			// operator on both stores.
+			revived := newTestOperator("gone")
+			if err := st.UpdateOperator(ctx, revived); err != nil {
+				t.Fatalf("update a deleted operator: %v", err)
+			}
+			got, err := st.GetOperator(ctx, "gone")
+			if err != nil {
+				t.Fatalf("get operator: %v", err)
+			}
+			if got.DeletedAt != nil {
+				t.Fatalf("delete marker survived the update: %+v", got)
+			}
+			if ops, err := st.ListOperators(ctx, perchline.ListOpts{}); err != nil {
+				t.Fatalf("list operators: %v", err)
+			} else if len(ops) != 2 {
+				t.Fatalf("ListOperators returned %d operators after the update, want 2", len(ops))
+			}
+		})
+	}
+}
