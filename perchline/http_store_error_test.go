@@ -31,6 +31,72 @@ func (s *errorStore) CreateOperator(ctx context.Context, a *perchline.Operator) 
 	return s.createErr
 }
 
+// runConflictStore wraps a real store and injects the configured error from
+// the run insert path, standing in for a store that rejects a duplicate run
+// id with a typed sentinel (or, with a raw error, leaks a driver message).
+type runConflictStore struct {
+	perchline.Store
+	insertErr error
+}
+
+func (s *runConflictStore) InsertRun(ctx context.Context, r *perchline.Run) error {
+	return s.insertErr
+}
+
+// TestAPIRunConflictStatusMapping pins the run half of the same mapping: a
+// typed ErrRunConflict from the store answers 409 with the run_conflict
+// envelope type, while a raw (driver) error answers 500 with the internal
+// message. Run ids are server-generated UUIDs, so no public route can collide
+// one; this test is what keeps that mapping honest if a caller-supplied id
+// ever reaches the store.
+func TestAPIRunConflictStatusMapping(t *testing.T) {
+	ctx := context.Background()
+	newStore := func(insertErr error) perchline.Store {
+		base := store.NewMemory()
+		op := &perchline.Operator{
+			ID:      "owner",
+			Name:    "Owner",
+			Prompt:  "p",
+			Model:   "anthropic/claude-sonnet-4-6",
+			Enabled: true,
+			Source:  perchline.SourceAPI,
+		}
+		if err := base.CreateOperator(ctx, op); err != nil {
+			t.Fatalf("create operator: %v", err)
+		}
+		return &runConflictStore{Store: base, insertErr: insertErr}
+	}
+
+	// A typed conflict sentinel answers 409 with the typed envelope.
+	ts := newAPIServer(t, newStore(perchline.ErrRunConflict), "")
+	status, resp := doJSON(t, ts, http.MethodPost, "/v2/operators/owner/invoke", map[string]any{"input": "hello"})
+	if status != http.StatusConflict {
+		t.Fatalf("typed conflict status = %d, want 409 (%s)", status, resp)
+	}
+	var envelope struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(resp, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Error.Type != "run_conflict" {
+		t.Fatalf("error type = %q, want run_conflict (%s)", envelope.Error.Type, resp)
+	}
+
+	// A raw driver-style error still answers 500 with the internal message —
+	// the divergence the typed sentinel exists to prevent.
+	ts2 := newAPIServer(t, newStore(errors.New("constraint failed: UNIQUE constraint failed: runs.id (1555)")), "")
+	status, resp = doJSON(t, ts2, http.MethodPost, "/v2/operators/owner/invoke", map[string]any{"input": "hello"})
+	if status != http.StatusInternalServerError {
+		t.Fatalf("raw error status = %d, want 500 (%s)", status, resp)
+	}
+	if !strings.Contains(string(resp), "UNIQUE constraint failed") {
+		t.Fatalf("raw error message not surfaced in envelope: %s", resp)
+	}
+}
+
 // TestAPIOperatorConflictStatusMapping checks that a typed conflict error
 // from the store answers 409 with the typed envelope, while a raw (driver)
 // error answers 500 — the exact divergence the store contract exists to

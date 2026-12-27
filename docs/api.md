@@ -30,6 +30,7 @@
 | 404  | `run_not_found`      | run id does not exist |
 | 409  | `operator_conflict`     | create an operator whose id already exists |
 | 409  | `operator_disabled`     | invoke a disabled operator |
+| 409  | `run_conflict`       | insert a run whose id is already in use (run ids are server-generated UUIDs, so this never happens through the API) |
 | 409  | `run_terminal`       | stop a run that is already terminal |
 | 429  | `queue_full`         | all workers busy (see concurrency) |
 | 500  | *(raw error string)* | internal/store error |
