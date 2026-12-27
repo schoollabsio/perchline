@@ -174,9 +174,15 @@ func (m *Memory) DeleteProvider(ctx context.Context, name string) error {
 	return nil
 }
 
+// InsertRun stores a run under a fresh, never-used run id. A duplicate id is
+// the typed ErrRunConflict sentinel, never a silent overwrite: the existing
+// run and its recorded order are left untouched.
 func (m *Memory) InsertRun(ctx context.Context, r *perchline.Run) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, ok := m.runs[r.ID]; ok {
+		return perchline.ErrRunConflict
+	}
 	clone := *r
 	m.runs[r.ID] = &clone
 	m.runOrder = append(m.runOrder, r.ID)

@@ -362,8 +362,10 @@ func (s *SQLite) DeleteProvider(ctx context.Context, name string) error {
 
 // --- runs ---
 
-// InsertRun is a plain insert; UpdateRun is the update path and never
-// upserts (a missing run id returns the typed sentinel).
+// InsertRun is a plain insert under a fresh, never-used run id: a duplicate
+// id returns the typed ErrRunConflict sentinel, never a raw driver error.
+// UpdateRun is the update path and never upserts (a missing run id returns
+// the typed sentinel).
 func (s *SQLite) InsertRun(ctx context.Context, r *perchline.Run) error {
 	_, err := s.db.ExecContext(ctx,
 		"INSERT INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms,container_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -371,6 +373,12 @@ func (s *SQLite) InsertRun(ctx context.Context, r *perchline.Run) error {
 		r.Status, r.Output, r.Error, r.TokensIn, r.TokensOut, r.CostUSD,
 		ptrTime(r.StartedAt), ptrTime(r.EndedAt), r.DurationMs, r.ContainerID)
 	if err != nil {
+		// A duplicate id is the typed conflict sentinel, not a raw driver
+		// error: the API layer maps ErrRunConflict to 409 with the error
+		// envelope (see writeAPIError).
+		if isUniqueViolation(err) {
+			return perchline.ErrRunConflict
+		}
 		return err
 	}
 	return nil

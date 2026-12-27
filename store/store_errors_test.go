@@ -124,6 +124,61 @@ func TestStoreConformanceUpdateOperatorMissingID(t *testing.T) {
 	}
 }
 
+// TestStoreConformanceDuplicateRunInsert: a duplicate InsertRun must return
+// the typed ErrRunConflict sentinel (matched via errors.Is), never a raw
+// driver error and never a silent overwrite, and must leave the existing run
+// (and its listing position) untouched.
+func TestStoreConformanceDuplicateRunInsert(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			if err := st.CreateOperator(ctx, newTestOperator("owner")); err != nil {
+				t.Fatalf("create operator: %v", err)
+			}
+			first := &perchline.Run{ID: "r-dupe", OperatorID: "owner", Trigger: "http", Status: perchline.StatusRunning, Output: "first"}
+			if err := st.InsertRun(ctx, first); err != nil {
+				t.Fatalf("insert run: %v", err)
+			}
+
+			err := st.InsertRun(ctx, &perchline.Run{ID: "r-dupe", OperatorID: "owner", Trigger: "http", Status: perchline.StatusRunning, Output: "second"})
+			if err == nil {
+				t.Fatal("duplicate insert returned nil, want ErrRunConflict")
+			}
+			if !errors.Is(err, perchline.ErrRunConflict) {
+				t.Fatalf("duplicate insert error %v (%T) does not match ErrRunConflict", err, err)
+			}
+
+			// The existing record is unchanged by the failed insert.
+			got, err := st.GetRun(ctx, "r-dupe")
+			if err != nil {
+				t.Fatalf("get run: %v", err)
+			}
+			if got.Output != "first" {
+				t.Fatalf("run output = %q, want first (the duplicate must not overwrite)", got.Output)
+			}
+
+			// The run appears exactly once in listings: a rejected duplicate
+			// never adds a second entry for the same id.
+			runs, err := st.ListRuns(ctx, perchline.RunQuery{OperatorID: "owner"})
+			if err != nil {
+				t.Fatalf("list runs: %v", err)
+			}
+			seen := 0
+			for _, r := range runs {
+				if r.ID == "r-dupe" {
+					seen++
+				}
+			}
+			if seen != 1 {
+				t.Fatalf("ListRuns returned %d entries for r-dupe, want 1", seen)
+			}
+		})
+	}
+}
+
 // TestStoreConformanceUpdateRunMissingID: an update on a missing run id
 // must return the typed ErrRunNotFound sentinel and must not create the row.
 func TestStoreConformanceUpdateRunMissingID(t *testing.T) {

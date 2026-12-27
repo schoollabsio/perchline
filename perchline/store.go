@@ -116,8 +116,9 @@ type SecretStore interface {
 // a lookup or mutate method returns the typed not-found sentinel
 // (ErrOperatorNotFound, ErrRunNotFound, ErrProviderNotFound, ...) and a
 // duplicate create returns the typed conflict sentinel
-// (ErrOperatorConflict, ErrProviderConflict, ...), matched with errors.Is.
-// Updates never upsert: an update on a missing id fails instead of
+// (ErrOperatorConflict, ErrRunConflict, ErrProviderConflict, ...), matched
+// with errors.Is. Inserts and updates never upsert: a duplicate id fails with
+// the typed conflict sentinel, and an update on a missing id fails instead of
 // silently creating the row.
 type Store interface {
 	OperatorStore
