@@ -187,15 +187,6 @@ func (s *Server) handleReload(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// syncYAMLSnapshot rewrites the canonical agents.yaml snapshot after a
-// mutation. Failures are logged and never fail the API write — the file is a
-// convenience mirror of the store.
-func (s *Server) syncYAMLSnapshot(ctx context.Context) {
-	if _, err := s.SyncOperatorsFile(ctx); err != nil {
-		logfErr("perchline: agents.yaml sync failed: %v", err)
-	}
-}
-
 // operatorIn is the request body for POST /v2/operators (create-or-update).
 type operatorIn struct {
 	Operator `json:",inline"`
@@ -245,8 +236,7 @@ func (s *Server) handleCreateOperator(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, a.ID)
 		return
 	}
-	s.rearmSchedules(req.Context())
-	s.syncYAMLSnapshot(req.Context())
+	s.configSync.AfterMutation(req.Context())
 	if created {
 		writeJSON(w, http.StatusCreated, operatorResponse(&a))
 	} else {
@@ -335,8 +325,7 @@ func (s *Server) handleUpdateOperator(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, id)
 		return
 	}
-	s.rearmSchedules(req.Context())
-	s.syncYAMLSnapshot(req.Context())
+	s.configSync.AfterMutation(req.Context())
 	writeJSON(w, http.StatusOK, operatorResponse(a))
 }
 
@@ -463,7 +452,7 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, in.Name)
 		return
 	}
-	s.syncYAMLSnapshot(req.Context())
+	s.configSync.SyncSnapshot(req.Context())
 	writeJSON(w, http.StatusCreated, providerViewFor(in.Name, p, operators))
 }
 func (s *Server) handleGetProvider(w http.ResponseWriter, req *http.Request) {
@@ -515,7 +504,7 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, name)
 		return
 	}
-	s.syncYAMLSnapshot(ctx)
+	s.configSync.SyncSnapshot(ctx)
 	writeJSON(w, http.StatusOK, providerViewFor(name, *merged, operators))
 }
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) {
@@ -528,7 +517,7 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, name)
 		return
 	}
-	s.syncYAMLSnapshot(ctx)
+	s.configSync.SyncSnapshot(ctx)
 	w.WriteHeader(http.StatusNoContent)
 }
 func (s *Server) handleDeleteOperator(w http.ResponseWriter, req *http.Request) {
@@ -537,8 +526,7 @@ func (s *Server) handleDeleteOperator(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, id)
 		return
 	}
-	s.rearmSchedules(req.Context())
-	s.syncYAMLSnapshot(req.Context())
+	s.configSync.AfterMutation(req.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
 func (s *Server) handleGetOperator(w http.ResponseWriter, req *http.Request) {
