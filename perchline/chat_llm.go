@@ -2,6 +2,11 @@ package perchline
 
 // The OpenAI-compatible provider client: the request/response types, the
 // outbound call, and the helpers it needs.
+//
+// The wire types below and the persisted turn types in chat_history.go
+// describe the same data (role, content, tool calls, tool results). Every
+// conversion between the two lives in the "Conversion" section below, next
+// to the types being converted, so neither format is written twice.
 
 import (
 	"context"
@@ -10,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type openAIToolCall struct {
@@ -43,6 +49,76 @@ type openAIResponse struct {
 		FinishReason string        `json:"finish_reason"`
 	} `json:"choices"`
 	Error string `json:"error"`
+}
+
+// — Conversion between the persisted turn types (chat_history.go) and the
+// wire types above. This is the only place either format is produced.
+
+// toWireMessages expands persisted turns into the message list sent to the
+// provider: one user message per user turn; an assistant message carrying the
+// turn's tool calls, followed by one tool message per tool result.
+func toWireMessages(turns []ChatMessage) []openAIMessage {
+	var msgs []openAIMessage
+	for _, m := range turns {
+		if m.Role == "user" {
+			msgs = append(msgs, openAIMessage{Role: "user", Content: m.Content})
+			continue
+		}
+		if m.Role == "assistant" {
+			msg := openAIMessage{Role: "assistant", Content: m.Content}
+			if len(m.ToolCalls) > 0 {
+				msg.ToolCalls = toWireToolCalls(m.ToolCalls)
+			}
+			msgs = append(msgs, msg)
+			for _, tr := range m.ToolResults {
+				content, _ := json.Marshal(tr.Result)
+				msgs = append(msgs, toWireToolMessage(tr.CallID, string(content)))
+			}
+		}
+	}
+	return msgs
+}
+
+// toWireToolCalls is the wire form of the persisted tool calls of one turn.
+func toWireToolCalls(calls []ChatToolCall) []openAIToolCall {
+	out := make([]openAIToolCall, 0, len(calls))
+	for _, tc := range calls {
+		out = append(out, openAIToolCall{
+			ID:       tc.ID,
+			Type:     "function",
+			Function: openAIFunction{Name: tc.Name, Arguments: string(tc.Arguments)},
+		})
+	}
+	return out
+}
+
+// toWireToolMessage is the wire form of one tool result: a tool message
+// carrying the marshalled result under its call ID.
+func toWireToolMessage(callID, content string) openAIMessage {
+	return openAIMessage{Role: "tool", ToolCallID: callID, Content: content}
+}
+
+// toPersistedToolCall is the persisted form of one wire tool call.
+func toPersistedToolCall(tc openAIToolCall) ChatToolCall {
+	return ChatToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: json.RawMessage(tc.Function.Arguments)}
+}
+
+// toPersistedResult is the persisted form of one executed tool result.
+func toPersistedResult(callID, description string, result any) ChatToolResult {
+	return ChatToolResult{CallID: callID, Description: description, Result: result}
+}
+
+// toPersistedTurn is the persisted turn recorded for one completed assistant
+// message: its final content, plus the tool calls and results the turn
+// produced.
+func toPersistedTurn(msg openAIMessage, calls []ChatToolCall, results []ChatToolResult) ChatMessage {
+	return ChatMessage{
+		Role:        "assistant",
+		Content:     msg.Content,
+		ToolCalls:   calls,
+		ToolResults: results,
+		CreatedAt:   time.Now(),
+	}
 }
 
 // callChatCompletion posts one chat completion request to the provider.
