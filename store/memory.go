@@ -175,13 +175,21 @@ func (m *Memory) DeleteProvider(ctx context.Context, name string) error {
 }
 
 // InsertRun stores a run under a fresh, never-used run id. A duplicate id is
-// the typed ErrRunConflict sentinel, never a silent overwrite: the existing
-// run and its recorded order are left untouched.
+// the typed ErrRunConflict sentinel and an id for a missing operator is the
+// typed ErrOperatorNotFound sentinel — never a silent overwrite, and never an
+// orphan run whose operator does not exist. The existing run and its recorded
+// order are left untouched by a rejected insert.
 func (m *Memory) InsertRun(ctx context.Context, r *perchline.Run) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.runs[r.ID]; ok {
 		return perchline.ErrRunConflict
+	}
+	// A run never outlives its operator: a missing operator id is the typed
+	// sentinel here, exactly as the SQLite store rejects the same write with a
+	// foreign-key violation. Neither store materializes an orphan run.
+	if _, ok := m.operators[r.OperatorID]; !ok {
+		return perchline.ErrOperatorNotFound
 	}
 	clone := *r
 	m.runs[r.ID] = &clone
@@ -201,6 +209,8 @@ func (m *Memory) GetRun(ctx context.Context, id string) (*perchline.Run, error) 
 	return &clone, nil
 }
 
+// UpdateRun is an update, never an upsert: a missing run id returns the typed
+// ErrRunNotFound sentinel, and so does an id for a missing operator.
 func (m *Memory) UpdateRun(ctx context.Context, r *perchline.Run) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -209,6 +219,11 @@ func (m *Memory) UpdateRun(ctx context.Context, r *perchline.Run) error {
 		// An update never upserts: a missing run id is the typed sentinel,
 		// matching the SQLite store's contract.
 		return perchline.ErrRunNotFound
+	}
+	// Re-pointing a run at an operator that does not exist is rejected here
+	// too, so the two stores disagree on no input.
+	if _, ok := m.operators[r.OperatorID]; !ok {
+		return perchline.ErrOperatorNotFound
 	}
 	clone := *r
 	// An empty incoming container_id preserves the stored one — the finish

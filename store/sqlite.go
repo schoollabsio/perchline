@@ -362,8 +362,21 @@ func (s *SQLite) DeleteProvider(ctx context.Context, name string) error {
 
 // --- runs ---
 
-// InsertRun is a plain insert under a fresh, never-used run id: a duplicate
-// id returns the typed ErrRunConflict sentinel, never a raw driver error.
+// isForeignKeyViolation reports whether err is a SQLite FOREIGN KEY violation
+// (modernc.org/sqlite surfaces it as a plain error string, exactly like the
+// UNIQUE violation below). The runs and run_events tables each declare a
+// single foreign key, so a violation names the one id the write could not
+// resolve, and both stores answer that id with the same typed sentinel.
+func isForeignKeyViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
+}
+
+// InsertRun is a plain insert under a fresh, never-used run id: a duplicate id
+// is the typed ErrRunConflict sentinel and an id for a missing operator is the
+// typed ErrOperatorNotFound sentinel. Neither is ever a raw driver error.
 // UpdateRun is the update path and never upserts (a missing run id returns
 // the typed sentinel).
 func (s *SQLite) InsertRun(ctx context.Context, r *perchline.Run) error {
@@ -378,6 +391,13 @@ func (s *SQLite) InsertRun(ctx context.Context, r *perchline.Run) error {
 		// envelope (see writeAPIError).
 		if isUniqueViolation(err) {
 			return perchline.ErrRunConflict
+		}
+		// A run never points at an operator that does not exist. Report the
+		// typed sentinel rather than the driver's FOREIGN KEY error, so the
+		// memory store (which rejects the same write) and this store answer
+		// identically.
+		if isForeignKeyViolation(err) {
+			return perchline.ErrOperatorNotFound
 		}
 		return err
 	}
@@ -409,7 +429,9 @@ func (s *SQLite) SetContainerID(ctx context.Context, runID, id string) error {
 
 // UpdateRun is an update, never an upsert: a missing run id returns
 // ErrRunNotFound and creates no row. A plain UPDATE (not INSERT OR REPLACE)
-// preserves the single-row-per-id contract both stores share.
+// preserves the single-row-per-id contract both stores share. Re-pointing a
+// run at an operator that does not exist is the typed ErrOperatorNotFound
+// sentinel, never a raw driver error.
 func (s *SQLite) UpdateRun(ctx context.Context, r *perchline.Run) error {
 	// An empty incoming container_id preserves the stored one — the finish
 	// record written by the streaming goroutine carries no container ID
@@ -421,6 +443,9 @@ func (s *SQLite) UpdateRun(ctx context.Context, r *perchline.Run) error {
 		r.TokensIn, r.TokensOut, r.CostUSD, ptrTime(r.StartedAt), ptrTime(r.EndedAt), r.DurationMs,
 		r.ContainerID, r.ID, r.ID)
 	if err != nil {
+		if isForeignKeyViolation(err) {
+			return perchline.ErrOperatorNotFound
+		}
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {

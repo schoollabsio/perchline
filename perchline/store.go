@@ -87,8 +87,14 @@ type ProviderStore interface {
 
 // RunStore persists runs and their event streams.
 type RunStore interface {
+	// InsertRun stores a run under a fresh, never-used id. A duplicate id is
+	// ErrRunConflict and an id for an operator that does not exist is
+	// ErrOperatorNotFound, on every implementation: a rejected insert never
+	// overwrites the existing run and never leaves an orphan run behind.
 	InsertRun(ctx context.Context, r *Run) error
 	GetRun(ctx context.Context, id string) (*Run, error)
+	// UpdateRun is an update, never an upsert: a missing run id is
+	// ErrRunNotFound, and so is an id for an operator that does not exist.
 	UpdateRun(ctx context.Context, r *Run) error
 	ListRuns(ctx context.Context, q RunQuery) ([]*Run, error)
 	// SetContainerID sets (or clears, with "") a run's container ID without
@@ -115,14 +121,22 @@ type SecretStore interface {
 
 // Store is the composed persistence interface: the full 22-method surface.
 // Implemented by the SQLite and in-memory stores; injectable for tests.
-// Every implementation honors the same typed error contract: a missing id on
-// a lookup or mutate method returns the typed not-found sentinel
-// (ErrOperatorNotFound, ErrRunNotFound, ErrProviderNotFound, ...) and a
-// duplicate create returns the typed conflict sentinel
-// (ErrOperatorConflict, ErrRunConflict, ErrProviderConflict, ...), matched
-// with errors.Is. Inserts and updates never upsert: a duplicate id fails with
-// the typed conflict sentinel, and an update on a missing id fails instead of
-// silently creating the row.
+// Every implementation honors the same typed error contract, matched with
+// errors.Is:
+//
+//   - a missing id on a lookup or mutate method returns the typed not-found
+//     sentinel (ErrOperatorNotFound, ErrRunNotFound, ErrProviderNotFound, ...);
+//   - a duplicate create returns the typed conflict sentinel
+//     (ErrOperatorConflict, ErrRunConflict, ErrProviderConflict, ...);
+//   - a write that references an id which does not exist (a run under an
+//     unknown operator, an event under an unknown run) returns the typed
+//     sentinel for the id that is missing.
+//
+// Inserts and updates never upsert: a duplicate id fails with the typed
+// conflict sentinel, and an update on a missing id fails instead of silently
+// creating the row. No method returns a bare driver error: the sentinel is the
+// only error a caller can codes against, and store/store_errors_test.go pins
+// it on every implementation.
 type Store interface {
 	OperatorStore
 	ProviderStore
