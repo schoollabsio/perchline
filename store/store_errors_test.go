@@ -227,6 +227,35 @@ func TestStoreConformanceSetContainerIDMissingRun(t *testing.T) {
 	}
 }
 
+// TestStoreConformanceAppendEventMissingRun: AppendEvent on a missing run id
+// must return the typed ErrRunNotFound sentinel (never a raw driver error and
+// never a silently created event stream) and must record no events.
+func TestStoreConformanceAppendEventMissingRun(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			err := st.AppendEvent(ctx, &perchline.RunEvent{RunID: "ghost", Type: perchline.EventText, Data: `{}`})
+			if err == nil {
+				t.Fatal("AppendEvent on missing run returned nil, want ErrRunNotFound")
+			}
+			if !errors.Is(err, perchline.ErrRunNotFound) {
+				t.Fatalf("AppendEvent error %v (%T) does not match ErrRunNotFound", err, err)
+			}
+			// No event stream may have been materialized by the failed append.
+			events, err := st.ListEvents(ctx, "ghost", 0)
+			if err != nil {
+				t.Fatalf("list events after failed append: %v", err)
+			}
+			if len(events) != 0 {
+				t.Fatalf("ListEvents returned %d events after a failed append, want 0", len(events))
+			}
+		})
+	}
+}
+
 // TestStoreConformanceMissingIDLookups: GetRun and GetOperator on a missing
 // id must return the typed sentinels, not ad-hoc error strings.
 func TestStoreConformanceMissingIDLookups(t *testing.T) {

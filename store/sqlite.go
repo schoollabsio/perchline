@@ -501,6 +501,10 @@ func scanRun(r rowScanner) (*perchline.Run, error) {
 
 // --- events ---
 
+// AppendEvent appends an event to an existing run's stream. A missing run id
+// returns the typed ErrRunNotFound sentinel, never a raw driver error: an
+// event never materializes a stream for a run that does not exist, matching
+// the memory store's contract.
 func (s *SQLite) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 	// Compute next seq under a transaction to stay correct under concurrency.
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -508,6 +512,15 @@ func (s *SQLite) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 		return err
 	}
 	defer tx.Rollback()
+	// A missing run is the typed sentinel, not a raw FOREIGN KEY error: the
+	// check runs inside the same transaction as the insert so the run cannot
+	// disappear between the two statements.
+	var exists int
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM runs WHERE id=?", e.RunID).Scan(&exists); err == sql.ErrNoRows {
+		return perchline.ErrRunNotFound
+	} else if err != nil {
+		return err
+	}
 	var maxSeq sql.NullInt64
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq),0) FROM run_events WHERE run_id=?", e.RunID).Scan(&maxSeq); err != nil {
 		return err

@@ -272,9 +272,16 @@ func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 	return out, nil
 }
 
+// AppendEvent appends an event to an existing run's stream. A missing run id
+// returns the typed ErrRunNotFound sentinel and records nothing: an event
+// never materializes a stream for a run that does not exist, matching the
+// SQLite store's contract.
 func (m *Memory) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, ok := m.runs[e.RunID]; !ok {
+		return perchline.ErrRunNotFound
+	}
 	m.nextSeq[e.RunID]++
 	e.Seq = m.nextSeq[e.RunID]
 	if e.CreatedAt == nil {

@@ -95,6 +95,9 @@ type RunStore interface {
 	// touching any other column. It is a single-column write so it never
 	// clobbers a terminal finish record written from a concurrent goroutine.
 	SetContainerID(ctx context.Context, runID, id string) error
+	// AppendEvent records an event on an existing run's stream. A missing run
+	// id returns ErrRunNotFound on every implementation; an event never
+	// materializes a stream for a run that does not exist.
 	AppendEvent(ctx context.Context, e *RunEvent) error
 	ListEvents(ctx context.Context, runID string, afterSeq int) ([]*RunEvent, error)
 }
