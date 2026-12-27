@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type OperatorView, type Secret } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { secretBadge, secretStatLabels, secretStatValue } from '../lib/secrets'
+import { stampOf } from '../lib/format'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
 import { SecretForm } from '../components/SecretForm'
-import { Badge, type BadgeKind } from '../components/Badge'
-import { stampOf } from '../lib/format'
+import { Badge } from '../components/Badge'
 
 export function SecretDetail({ secretName }: { secretName: string }) {
   const [secret, setSecret] = useState<Secret | null>(null)
@@ -54,9 +55,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
     }
   }
 
-  const status = secret ? (secret.has_manual ? 'manual' : secret.has_env ? 'env' : 'unset') : 'unset'
-  const badgeKind: BadgeKind = status === 'manual' ? 'idle' : status === 'env' ? 'run' : 'off'
-  const badgeText = status === 'manual' ? 'manual override' : status === 'env' ? 'from env' : 'not set'
+  const { kind: badgeKind, text: badgeText } = secretBadge(secret)
   const [discBg, discFg] = avatarPalette(secretName)
 
   return (
@@ -143,15 +142,15 @@ export function SecretDetail({ secretName }: { secretName: string }) {
               <aside className="agent-facts-col">
                 <div className="fact">
                   <div className="k">Source</div>
-                  <div className="v">{status === 'manual' ? 'Manual override' : status === 'env' ? 'Environment' : 'Not set'}</div>
+                  <div className="v">{badgeText}</div>
                 </div>
                 <div className="fact">
-                  <div className="k">From env</div>
-                  <div className="v">{secret.has_env ? 'yes' : 'no'}</div>
+                  <div className="k">{secretStatLabels.fromEnv}</div>
+                  <div className="v">{secretStatValue(secret, 'fromEnv')}</div>
                 </div>
                 <div className="fact">
-                  <div className="k">Manual</div>
-                  <div className="v">{secret.has_manual ? 'yes' : 'no'}</div>
+                  <div className="k">{secretStatLabels.manual}</div>
+                  <div className="v">{secretStatValue(secret, 'manual')}</div>
                 </div>
                 <div className="fact">
                   <div className="k">Last updated</div>

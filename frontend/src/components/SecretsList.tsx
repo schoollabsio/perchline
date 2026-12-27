@@ -1,16 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { api, type Secret } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
-import { Avatar } from './library/Avatar'
-import { Badge, type BadgeKind } from './Badge'
+import { secretBadge, secretStatus } from '../lib/secrets'
 import { relTimeOf, timeMs } from '../lib/format'
-
-function badgeMeta(secret: Secret): { status: 'manual' | 'env' | 'unset'; kind: BadgeKind; text: string } {
-  const status = secret.has_manual ? 'manual' : secret.has_env ? 'env' : 'unset'
-  const kind: BadgeKind = status === 'manual' ? 'idle' : status === 'env' ? 'run' : 'off'
-  const text = status === 'manual' ? 'manual override' : status === 'env' ? 'from env' : 'not set'
-  return { status, kind, text }
-}
+import { Avatar } from './library/Avatar'
+import { Badge } from './Badge'
 
 const statusOrder = { manual: 0, env: 1, unset: 2 } as const
 
@@ -45,7 +39,7 @@ export function SecretsList({
     if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name))
     else if (sort === 'status')
       list.sort(
-        (a, b) => statusOrder[badgeMeta(a).status] - statusOrder[badgeMeta(b).status] || a.name.localeCompare(b.name),
+        (a, b) => statusOrder[secretStatus(a)] - statusOrder[secretStatus(b)] || a.name.localeCompare(b.name),
       )
     else
       list.sort((a, b) => {
@@ -134,7 +128,7 @@ function SecretRow({
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const { kind, text } = badgeMeta(secret)
+  const { kind, text } = secretBadge(secret)
   const [bg, fg] = avatarPalette(secret.name)
   const hasValue = secret.has_manual || secret.has_env
   const subline = secret.has_manual ? 'manual present' : secret.has_env ? 'env seeded' : 'no value'

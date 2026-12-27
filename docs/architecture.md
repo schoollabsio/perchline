@@ -308,7 +308,12 @@ The file carries a top-level `providers:` section holding the shared custom-prov
 registry; operators reference entries by name. On a non-empty store the file is not
 applied. After every successful mutation
 (POST/PUT/DELETE `/v2/operators`, and `POST /v2/reload`) Perchline rewrites
-`<data-dir>/agents.yaml` from the store — atomically (`.tmp` + rename, `0600`),
+`<data-dir>/agents.yaml` from the store and re-arms the scheduler in one
+choreography, owned by the `ConfigSync` collaborator (`perchline/config_sync.go`,
+`AfterMutation`). Provider mutations (`/v2/providers`) rewrite the same file
+without re-arming — a provider entry cannot change which operators exist or how
+they are scheduled, so the scheduler is left alone (`ConfigSync.SyncSnapshot`).
+The file is written atomically (`.tmp` + rename, `0600`),
 with fully-resolved values (no `defaults`/`libraries` sections needed) — including
 the registry. The file
 carries webhook secrets in plaintext and is intentionally not committed. Operators
@@ -374,10 +379,12 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | Container entrypoint       | `cmd/sandbox/main.go` (`perchline.RunStream`)             |
 | Worker pool                | `perchline/worker.go`                                     |
 | Scheduler                  | `perchline/scheduler.go`                                  |
+| YAML snapshot + re-arm     | `perchline/config_sync.go` (`ConfigSync`)                |
 | SSE hub                    | `perchline/hub.go`                                        |
 | YAML config model          | `perchline/config.go`, `perchline/agent.go`                     |
 | Custom providers (registry)| `perchline/custom_provider.go`, `perchline/snapshot.go`        |
-| Secrets                    | `perchline/secrets.go`, `perchline/secrets_http.go`, `store/secrets.go` |
+| AI chat (HTTP, session, tools, provider client, history) | `perchline/chat*.go` |
+| Secrets                    | `perchline/secrets.go`, `perchline/secrets_manager.go`, `perchline/secrets_http.go`, `store/secrets.go` |
 | Persistence                | `store/{sqlite,memory}.go`, `store/{secrets}.go`, `store/schema.sql` |
 | Deno extension (embedded)  | `tools/deno_run.ts`, `tools/delegate.ts`, `perchline/extension_embed.go` |
 | Container image            | `Dockerfile` (`perchline-base:latest`)                    |
@@ -403,7 +410,9 @@ Perchline manages a small set of environment secrets **globally by name** — th
 env vars of every shared provider, the `Permissions.Env` vars of every operator, the
 built-in key env var for operators on built-ins, plus the four standard built-in
 keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
-`OPENROUTER_API_KEY`). The environment is read **once at boot** (`SeedSecrets`):
+`OPENROUTER_API_KEY`). The policy lives on the `SecretsManager` collaborator
+(`perchline/secrets_manager.go`), which owns the known names, boot seeding,
+and presence metadata. The environment is read **once at boot** (`SecretsManager.Seed`):
 names with no stored row are seeded, names with a stored row are left alone —
 stored values always win. Operators receive a secret only when they declare it
 (provider key + `Permissions.Env`); nothing else leaks in (least privilege,
@@ -420,7 +429,7 @@ stored values always win. Operators receive a secret only when they declare it
 Perchline ships a global AI chat drawer (`frontend/src/components/ChatDrawer.tsx`) triggered from the top bar (far right). It slides in and pushes the page aside. The panel:
 
 - keeps a single persisted conversation in `<DataDir>/chat.json` (messages + staged proposals), independent of SQLite
-- drives a tool-calling loop against the configured provider (OpenAI-compatible `/chat/completions` for now) by calling `perchline/chat.go` (`handleSendChat` → `runChatTurn`)
+- drives a tool-calling loop against the configured provider (OpenAI-compatible `/chat/completions` for now): `perchline/chat.go` (`handleSendChat`) parses the request and sets up the SSE stream, then hands the turn to `perchline/chat_session.go` (`chatSession.run` → `runChatTurn`)
 - exposes 14 tools: `list_operators`, `get_operator`, `list_providers`, `get_provider`, `list_secrets`, `get_health`, `list_runs`, `get_run` (read-only) plus `propose_operator_create` / `propose_operator_update` / `propose_operator_delete` / `propose_provider_create` / `propose_provider_update` / `propose_provider_delete` (stage a mutation — **never applied** without an explicit user click)
 - renders streamed replies via `POST /v2/chat/message` (SSE), tool calls as one-line descriptions (expandable for full JSON), assistant messages as markdown via the shared `renderMarkdown` (`frontend/src/lib/markdown.ts`: marked + DOMPurify, GFM tables included)
 - renders staged proposals as cards (description, full body on expand, Apply/Reject) that execute via `POST /v2/chat/approve` → the same validation/side-effects as the corresponding `/v2` HTTP route (`perchline/mutations.go`)
