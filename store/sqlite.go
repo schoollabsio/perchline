@@ -99,25 +99,27 @@ func (s *SQLite) Close() error { return s.db.Close() }
 const operatorCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets"
 
 func (s *SQLite) CreateOperator(ctx context.Context, a *perchline.Operator) error {
-	return s.upsertOperator(ctx, a, false)
-}
-
-func (s *SQLite) upsertOperator(ctx context.Context, a *perchline.Operator, replace bool) error {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
 	created := a.CreatedAt
 	if created.IsZero() {
 		created = time.Now().UTC()
 	}
-	query := "INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-	if replace {
-		query = "INSERT OR REPLACE INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-	}
-	_, err := s.db.ExecContext(ctx, query,
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := s.db.ExecContext(ctx,
+		"INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		a.ID, a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
 		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
 		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
 		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets))
-	return err
+	if err != nil {
+		// A duplicate id is the typed conflict sentinel, not a raw driver
+		// error: the API layer maps ErrOperatorConflict to 409 with the
+		// error envelope (see writeAPIError).
+		if isUniqueViolation(err) {
+			return perchline.ErrOperatorConflict
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *SQLite) GetOperator(ctx context.Context, id string) (*perchline.Operator, error) {
@@ -186,9 +188,29 @@ func scanOperator(r rowScanner) (*perchline.Operator, error) {
 	return a, nil
 }
 
+// UpdateOperator is an update, never an upsert: a missing id returns
+// ErrOperatorNotFound and creates no row. It is a plain UPDATE (not
+// INSERT OR REPLACE) so an update never silently clobbers or materializes
+// state, matching the memory store's contract.
 func (s *SQLite) UpdateOperator(ctx context.Context, a *perchline.Operator) error {
-	a.UpdatedAt = time.Now().UTC()
-	return s.upsertOperator(ctx, a, true)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	created := a.CreatedAt
+	if created.IsZero() {
+		created = time.Now().UTC()
+	}
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE agents SET name=?,description=?,prompt=?,model=?,provider=?,model_opts=?,permissions=?,imports=?,schedule=?,webhook_secret=?,max_runtime=?,max_rounds=?,enabled=?,source=?,created_at=?,updated_at=?,deleted_at=?,delegate_targets=? WHERE id=?",
+		a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
+		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
+		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
+		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets), a.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return perchline.ErrOperatorNotFound
+	}
+	return nil
 }
 
 func (s *SQLite) DeleteOperator(ctx context.Context, id string) error {
@@ -340,34 +362,53 @@ func (s *SQLite) DeleteProvider(ctx context.Context, name string) error {
 
 // --- runs ---
 
-func (s *SQLite) InsertRun(ctx context.Context, r *perchline.Run) error {
-	return s.upsertRun(ctx, r, false)
+// isForeignKeyViolation reports whether err is a SQLite FOREIGN KEY violation
+// (modernc.org/sqlite surfaces it as a plain error string, exactly like the
+// UNIQUE violation below). The runs and run_events tables each declare a
+// single foreign key, so a violation names the one id the write could not
+// resolve, and both stores answer that id with the same typed sentinel.
+func isForeignKeyViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
 }
 
-func (s *SQLite) upsertRun(ctx context.Context, r *perchline.Run, replace bool) error {
-	query := "INSERT INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms,container_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-	if replace {
-		// An empty incoming container_id preserves the stored one — the finish
-		// record written by the streaming goroutine carries no container ID
-		// (the sandbox never knows it), but must not wipe the one the launcher
-		// recorded. SetContainerID clears/sets explicitly for the reaper.
-		query = "INSERT OR REPLACE INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms,container_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(NULLIF(?,''), (SELECT container_id FROM runs WHERE id=?)))"
-	}
-	args := []any{r.ID, r.OperatorID, r.Trigger, r.Input,
+// InsertRun is a plain insert under a fresh, never-used run id: a duplicate id
+// is the typed ErrRunConflict sentinel and an id for a missing operator is the
+// typed ErrOperatorNotFound sentinel. Neither is ever a raw driver error.
+// UpdateRun is the update path and never upserts (a missing run id returns
+// the typed sentinel).
+func (s *SQLite) InsertRun(ctx context.Context, r *perchline.Run) error {
+	_, err := s.db.ExecContext(ctx,
+		"INSERT INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms,container_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		r.ID, r.OperatorID, r.Trigger, r.Input,
 		r.Status, r.Output, r.Error, r.TokensIn, r.TokensOut, r.CostUSD,
-		ptrTime(r.StartedAt), ptrTime(r.EndedAt), r.DurationMs, r.ContainerID}
-	if replace {
-		args = append(args, r.ID)
+		ptrTime(r.StartedAt), ptrTime(r.EndedAt), r.DurationMs, r.ContainerID)
+	if err != nil {
+		// A duplicate id is the typed conflict sentinel, not a raw driver
+		// error: the API layer maps ErrRunConflict to 409 with the error
+		// envelope (see writeAPIError).
+		if isUniqueViolation(err) {
+			return perchline.ErrRunConflict
+		}
+		// A run never points at an operator that does not exist. Report the
+		// typed sentinel rather than the driver's FOREIGN KEY error, so the
+		// memory store (which rejects the same write) and this store answer
+		// identically.
+		if isForeignKeyViolation(err) {
+			return perchline.ErrOperatorNotFound
+		}
+		return err
 	}
-	_, err := s.db.ExecContext(ctx, query, args...)
-	return err
+	return nil
 }
 
 func (s *SQLite) GetRun(ctx context.Context, id string) (*perchline.Run, error) {
 	row := s.db.QueryRowContext(ctx, "SELECT * FROM runs WHERE id=?", id)
 	r, err := scanRun(row)
 	if err == sql.ErrNoRows {
-		return nil, fmt.Errorf("run %q not found", id)
+		return nil, perchline.ErrRunNotFound
 	}
 	if err != nil {
 		return nil, err
@@ -376,12 +417,41 @@ func (s *SQLite) GetRun(ctx context.Context, id string) (*perchline.Run, error) 
 }
 
 func (s *SQLite) SetContainerID(ctx context.Context, runID, id string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE runs SET container_id=? WHERE id=?", id, runID)
-	return err
+	res, err := s.db.ExecContext(ctx, "UPDATE runs SET container_id=? WHERE id=?", id, runID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return perchline.ErrRunNotFound
+	}
+	return nil
 }
 
+// UpdateRun is an update, never an upsert: a missing run id returns
+// ErrRunNotFound and creates no row. A plain UPDATE (not INSERT OR REPLACE)
+// preserves the single-row-per-id contract both stores share. Re-pointing a
+// run at an operator that does not exist is the typed ErrOperatorNotFound
+// sentinel, never a raw driver error.
 func (s *SQLite) UpdateRun(ctx context.Context, r *perchline.Run) error {
-	return s.upsertRun(ctx, r, true)
+	// An empty incoming container_id preserves the stored one — the finish
+	// record written by the streaming goroutine carries no container ID
+	// (the sandbox never knows it), but must not wipe the one the launcher
+	// recorded. SetContainerID clears/sets explicitly for the reaper.
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE runs SET agent_id=?,trigger=?,input=?,status=?,output=?,error=?,tokens_in=?,tokens_out=?,cost_usd=?,started_at=?,ended_at=?,duration_ms=?,container_id=COALESCE(NULLIF(?,''), (SELECT container_id FROM runs WHERE id=?)) WHERE id=?",
+		r.OperatorID, r.Trigger, r.Input, r.Status, r.Output, r.Error,
+		r.TokensIn, r.TokensOut, r.CostUSD, ptrTime(r.StartedAt), ptrTime(r.EndedAt), r.DurationMs,
+		r.ContainerID, r.ID, r.ID)
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			return perchline.ErrOperatorNotFound
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return perchline.ErrRunNotFound
+	}
+	return nil
 }
 
 func (s *SQLite) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchline.Run, error) {
@@ -456,6 +526,10 @@ func scanRun(r rowScanner) (*perchline.Run, error) {
 
 // --- events ---
 
+// AppendEvent appends an event to an existing run's stream. A missing run id
+// returns the typed ErrRunNotFound sentinel, never a raw driver error: an
+// event never materializes a stream for a run that does not exist, matching
+// the memory store's contract.
 func (s *SQLite) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 	// Compute next seq under a transaction to stay correct under concurrency.
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -463,6 +537,15 @@ func (s *SQLite) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 		return err
 	}
 	defer tx.Rollback()
+	// A missing run is the typed sentinel, not a raw FOREIGN KEY error: the
+	// check runs inside the same transaction as the insert so the run cannot
+	// disappear between the two statements.
+	var exists int
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM runs WHERE id=?", e.RunID).Scan(&exists); err == sql.ErrNoRows {
+		return perchline.ErrRunNotFound
+	} else if err != nil {
+		return err
+	}
 	var maxSeq sql.NullInt64
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq),0) FROM run_events WHERE run_id=?", e.RunID).Scan(&maxSeq); err != nil {
 		return err

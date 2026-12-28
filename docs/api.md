@@ -30,6 +30,7 @@
 | 404  | `run_not_found`      | run id does not exist |
 | 409  | `operator_conflict`     | create an operator whose id already exists |
 | 409  | `operator_disabled`     | invoke a disabled operator |
+| 409  | `run_conflict`       | insert a run whose id is already in use (run ids are server-generated UUIDs, so this never happens through the API) |
 | 409  | `run_terminal`       | stop a run that is already terminal |
 | 429  | `queue_full`         | all workers busy (see concurrency) |
 | 500  | *(raw error string)* | internal/store error |
@@ -442,7 +443,7 @@ The full operator definition. `provider` is optional (inferred from `model` when
 | `description` | string | |
 | `prompt` | string | operator instruction (becomes pi's system prompt) |
 | `model` | string | e.g. `anthropic/claude-sonnet-4-6` |
-| `provider` | string | explicit provider (`anthropic`/`openai`/`gemini`/`openrouter` or a custom provider name from the registry); inferred from `model` when omitted |
+| `provider` | string | explicit provider (`anthropic`/`openai`/`gemini`/`google`/`openrouter` or a custom provider name from the registry); inferred from `model` when omitted |
 | `model_opts` | object | `temperature`, `max_tokens`, `system` (see below) |
 | `permissions` | object | `net`/`read`/`write`/`env` path lists (see below) |
 | `imports` | map\<string,string> | resolved imports `{"mail": "file:///..."}` |
@@ -486,7 +487,7 @@ An empty list means **no** permission in that category (deny-by-default).
 
 #### Built-ins vs custom providers
 
-The built-in providers (`anthropic`, `openai`, `gemini`, `google`, `openrouter`) are resolved by Perchline from its own environment (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY`). Any other name must be a **custom provider defined in the shared registry** (see the `/v2/providers` endpoints above). Perchline renders the entry into pi's per-agent `models.json` (at `<agent-dir>/.pi/agent/models.json`), with the file-based `apiKey` written as a `$ENV_VAR` reference — never the literal value.
+The built-in providers (`anthropic`, `openai`, `gemini`, `google`, `openrouter`) are resolved by Perchline from its own environment (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY`; `google` is an alias of `gemini`, so both read `GEMINI_API_KEY`). The catalog is single-sourced in `perchline/providers.go` (mirrored for the UI in `frontend/src/lib/providers.ts`). Any other name must be a **custom provider defined in the shared registry** (see the `/v2/providers` endpoints above). Perchline renders the entry into pi's per-agent `models.json` (at `<agent-dir>/.pi/agent/models.json`), with the file-based `apiKey` written as a `$ENV_VAR` reference — never the literal value.
 
 | field | type | notes |
 |-------|------|-------|

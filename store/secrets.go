@@ -162,7 +162,9 @@ func (s *SQLite) SetSecret(ctx context.Context, name, value string) error {
 }
 
 // DeleteSecret clears the manual override, falling back to the environment
-// value (or to unset when no environment value exists).
+// value (or to unset when no environment value exists). It is idempotent: an
+// unknown name is a no-op that returns nil, not a typed not-found sentinel —
+// the secret domain is upsert-shaped, per the SecretStore contract.
 func (s *SQLite) DeleteSecret(ctx context.Context, name string) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := s.db.ExecContext(ctx,

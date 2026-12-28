@@ -35,15 +35,6 @@ type CustomProvider struct {
 	Models     []CustomModel `json:"models" yaml:"models"`
 }
 
-// validModelAPIs are the API types pi's models.json accepts for a custom
-// provider. See pi's docs/models.md.
-var validModelAPIs = map[string]bool{
-	"openai-completions":   true,
-	"openai-responses":     true,
-	"anthropic-messages":   true,
-	"google-generative-ai": true,
-}
-
 // piModel is the camelCase shape pi's models.json expects for one model.
 type piModel struct {
 	ID            string `json:"id"`
@@ -152,9 +143,9 @@ func ProviderEntryProblems(provider string, p CustomProvider, model string) []st
 
 	api := strings.TrimSpace(p.API)
 	if api == "" {
-		problems = append(problems, fmt.Sprintf("provider %s: api is required (openai-completions, openai-responses, anthropic-messages, google-generative-ai)", provider))
+		problems = append(problems, fmt.Sprintf("provider %s: api is required (%s)", provider, modelAPIsHint()))
 	} else if !validModelAPIs[strings.ToLower(api)] {
-		problems = append(problems, fmt.Sprintf("provider %s: unknown api %q (expected openai-completions, openai-responses, anthropic-messages, google-generative-ai)", provider, p.API))
+		problems = append(problems, fmt.Sprintf("provider %s: unknown api %q (expected %s)", provider, p.API, modelAPIsHint()))
 	}
 
 	apiKeyEnv := strings.TrimSpace(p.APIKeyEnv)
@@ -210,7 +201,9 @@ func ProviderProblems(registry map[string]CustomProvider, provider, model string
 // pi receives it at launch, where models.json resolves it from the same variable.
 // When the store is nil (the container runner, which receives secrets via the
 // container environment) the value falls back to the process environment.
-func CustomProviderEnv(ctx context.Context, store Store, registry map[string]CustomProvider, providerName string) []string {
+// The store parameter is typed as the narrow SecretStore: only ResolveSecret
+// is needed, and any Store (or SecretStore) satisfies it.
+func CustomProviderEnv(ctx context.Context, store SecretStore, registry map[string]CustomProvider, providerName string) []string {
 	if providerName == "" {
 		return nil
 	}
@@ -231,7 +224,7 @@ func CustomProviderEnv(ctx context.Context, store Store, registry map[string]Cus
 // resolveSecretValue is the one place Perchline reads a secret by name: the store
 // when present, the process environment otherwise. Secrets are never read
 // from anywhere else.
-func resolveSecretValue(ctx context.Context, store Store, name string) (string, bool) {
+func resolveSecretValue(ctx context.Context, store SecretStore, name string) (string, bool) {
 	if store != nil {
 		return store.ResolveSecret(ctx, name)
 	}

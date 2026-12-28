@@ -1111,6 +1111,33 @@ func TestAPIStopRun(t *testing.T) {
 	}
 }
 
+// TestIsTerminalStatus pins the single enumeration of the terminal run-status
+// set that every component polls against: ok, error, timeout, max_rounds and
+// cancelled are final; pending, running and anything unrecognized are live.
+// cancelled matters most here — the CLI's run command and the HTTP API used to
+// disagree on it.
+func TestIsTerminalStatus(t *testing.T) {
+	terminal := []string{
+		perchline.StatusOK,
+		perchline.StatusError,
+		perchline.StatusTimeout,
+		perchline.StatusMaxRounds,
+		perchline.StatusCancelled,
+	}
+	for _, s := range terminal {
+		if !perchline.IsTerminalStatus(s) {
+			t.Errorf("IsTerminalStatus(%q) = false, want true", s)
+		}
+	}
+
+	live := []string{perchline.StatusPending, perchline.StatusRunning, "", "nonsense"}
+	for _, s := range live {
+		if perchline.IsTerminalStatus(s) {
+			t.Errorf("IsTerminalStatus(%q) = true, want false", s)
+		}
+	}
+}
+
 func TestAPIDelegateRun(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
 		t.Skip("scenario missing: " + err.Error())

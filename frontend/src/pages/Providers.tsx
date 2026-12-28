@@ -3,6 +3,7 @@ import { api, type Provider } from '../lib/api'
 import { ProvidersGrid } from '../components/ProvidersGrid'
 import { ProviderForm } from '../components/ProviderForm'
 import { navigate } from '../lib/router'
+import { BUILTIN_PROVIDERS } from '../lib/providers'
 
 /** Providers — the shared custom-provider registry as a clickable grid. */
 export function Providers() {
@@ -44,7 +45,7 @@ export function Providers() {
         )}
         {providers === null && <div className="agents-loading">loading providers…</div>}
         {providers?.length === 0 && !creating && (
-          <div className="agents-loading">No custom providers — operators reference built-ins (anthropic, openai, gemini, openrouter) or models whose provider is inferred.</div>
+          <div className="agents-loading">No custom providers — operators reference built-ins ({BUILTIN_PROVIDERS.join(', ')}) or models whose provider is inferred.</div>
         )}
         {creating && (
           <section className="agents-create-card">

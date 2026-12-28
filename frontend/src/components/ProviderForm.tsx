@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { api, type Provider, type ProviderModel } from '../lib/api'
 import { envVarNameError } from '../lib/envVarName'
-
-const APIS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
-const BUILTIN_NAMES = new Set(['anthropic', 'openai', 'gemini', 'google', 'openrouter'])
+import { useFormSubmit } from '../lib/useFormSubmit'
+import { BUILTIN_PROVIDERS, MODEL_APIS, DEFAULT_MODEL_API } from '../lib/providers'
+import { FormFooter } from './FormFooter'
 
 interface ModelDraft {
   id: string
@@ -25,7 +25,7 @@ function defaultForm(): FormState {
   return {
     name: '',
     base_url: '',
-    api: 'openai-completions',
+    api: DEFAULT_MODEL_API,
     auth_header: false,
     api_key_env: '',
     models: [{ id: '', name: '', context_window: '', max_tokens: '' }],
@@ -36,7 +36,7 @@ function formFrom(p: Provider): FormState {
   return {
     name: p.name,
     base_url: p.base_url ?? '',
-    api: p.api ?? 'openai-completions',
+    api: p.api ?? DEFAULT_MODEL_API,
     auth_header: !!p.auth_header,
     api_key_env: p.api_key_env ?? '',
     models: p.models.map((m) => ({
@@ -72,14 +72,14 @@ function validateForm(f: FormState, isCreate: boolean): string | null {
     if (name.length > 64) return 'Name must be 64 characters or fewer'
     if (!/^[a-z0-9._-]+$/.test(name))
       return 'Name must be lowercase letters, digits, dots, dashes or underscores'
-    if (BUILTIN_NAMES.has(name)) return `"${name}" is a built-in provider — the registry is for custom providers`
+    if (BUILTIN_PROVIDERS.includes(name)) return `"${name}" is a built-in provider — the registry is for custom providers`
   }
   const baseURL = f.base_url.trim()
   if (!baseURL) return 'Base URL is required'
   if (!/^https?:\/\//i.test(baseURL)) return 'Base URL must start with http:// or https://'
   const api = f.api.trim()
   if (!api) return 'API type is required'
-  if (!APIS.includes(api)) return `Unknown API type "${api}"`
+  if (!MODEL_APIS.includes(api)) return `Unknown API type "${api}"`
   const env = f.api_key_env.trim()
   if (!env) return 'API key env var name is required'
   const envProblem = envVarNameError('API key env var name', env)
@@ -106,9 +106,8 @@ export function ProviderForm({
   onCancel?: () => void
 }) {
   const isCreate = !provider
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(() => (provider ? formFrom(provider) : defaultForm()))
+  const { saving, error, fail, run } = useFormSubmit()
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((f) => ({ ...f, [key]: value }))
@@ -124,12 +123,10 @@ export function ProviderForm({
 
   const save = async () => {
     const validationError = validateForm(form, isCreate)
-    if (validationError) return setError(validationError)
+    if (validationError) return fail(validationError)
 
     const models = form.models.filter((m) => m.id.trim() !== '').map(toProviderModel)
-    setSaving(true)
-    setError(null)
-    try {
+    await run(async () => {
       if (isCreate) {
         await api.createProvider({
           name: form.name.trim(),
@@ -149,11 +146,7 @@ export function ProviderForm({
         })
       }
       onSaved()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setSaving(false)
-    }
+    })
   }
 
   return (
@@ -172,7 +165,7 @@ export function ProviderForm({
         <label>
           API
           <select value={form.api} onChange={(e) => set('api', e.target.value)}>
-            {APIS.map((a) => (
+            {MODEL_APIS.map((a) => (
               <option key={a} value={a}>
                 {a}
               </option>
@@ -216,14 +209,14 @@ export function ProviderForm({
         The API key is never stored — Perchline injects the env var value into pi at launch. Models must match exactly what operators pass as their model field.
       </span>
       {error && <div className="agent-form-error">{error}</div>}
-      <div className="agent-form-footer">
-        <button type="button" className="btn-ghost" onClick={onCancel} disabled={saving}>
-          Cancel
-        </button>
-        <button type="button" className="btn-primary" onClick={save} disabled={saving}>
-          {saving ? (isCreate ? 'Creating…' : 'Saving…') : isCreate ? 'Create' : 'Save'}
-        </button>
-      </div>
+      <FormFooter
+        saving={saving}
+        isCreate={isCreate}
+        onCancel={onCancel}
+        onSubmit={save}
+        createLabel="Create"
+        editLabel="Save"
+      />
     </div>
   )
 }
