@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type OperatorView, type Run } from '../lib/api'
+import { errMessage } from '../lib/errors'
 import { Badge, statusToBadge } from '../components/Badge'
 import { Panel } from '../components/Panel'
 import { navigate } from '../lib/router'
@@ -50,7 +51,7 @@ export function Inspector() {
       setRuns((prev) => mergeRuns(prev, page))
       setError(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     } finally {
       setLoadingInitial(false)
     }
@@ -77,7 +78,7 @@ export function Inspector() {
       setRuns((prev) => mergeRuns(prev, page))
       if (page.length < PAGE_SIZE) setExhausted(true)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     } finally {
       setLoadingMore(false)
     }

@@ -1,9 +1,10 @@
-// Shared secret status vocabulary.
+// Shared secret vocabulary.
 //
-// The "status to badge" mapping (status string to BadgeKind plus label text)
-// and the "From env" / "Manual" stat labels live here once, so every view
-// renders the same kind and wording for the same secret.
-import type { Secret } from './api'
+// The "status to badge" mapping (status string to BadgeKind plus label text),
+// the "From env" / "Manual" stat labels and the "who declares this secret"
+// rule live here once, so every view renders the same kind, wording and
+// reference count for the same secret.
+import type { OperatorView, Secret } from './api'
 import type { BadgeKind } from '../components/Badge'
 
 export type SecretStatus = 'manual' | 'env' | 'unset'
@@ -48,6 +49,25 @@ export type SecretStatKey = 'fromEnv' | 'manual'
 export const secretStatLabels: Record<SecretStatKey, string> = {
   fromEnv: 'From env',
   manual: 'Manual',
+}
+
+/** Fields needed to answer "which operators declare this secret". */
+export type SecretReferrer = Pick<OperatorView, 'id' | 'permissions'>
+
+/**
+ * The "who references this secret" rule: an operator sees a secret only when it
+ * declares it in `permissions.env`. Defined once here, so the list page and the
+ * detail page cannot drift into counting different operators for the same secret.
+ */
+export function operatorsReferencingSecret(
+  operators: SecretReferrer[] | null | undefined,
+  name: string,
+): string[] {
+  const out: string[] = []
+  for (const operator of operators ?? []) {
+    if (operator.permissions?.env?.includes(name)) out.push(operator.id)
+  }
+  return out
 }
 
 /** Canonical yes/no value for a stat row (a stat row only reads the flag it

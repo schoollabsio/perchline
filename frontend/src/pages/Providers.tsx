@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Provider } from '../lib/api'
+import { errMessage } from '../lib/errors'
 import { ProvidersGrid } from '../components/ProvidersGrid'
 import { ProviderForm } from '../components/ProviderForm'
 import { navigate } from '../lib/router'
@@ -16,7 +17,7 @@ export function Providers() {
       setProviders(await api.providers())
       setError(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     }
   }, [])
 

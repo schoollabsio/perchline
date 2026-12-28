@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Provider } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { errMessage } from '../lib/errors'
+import { useFormSubmit } from '../lib/useFormSubmit'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
 import { ProviderForm } from '../components/ProviderForm'
@@ -13,18 +15,19 @@ function formatContext(n?: number): string {
 export function ProviderDetail({ providerName }: { providerName: string }) {
   const [provider, setProvider] = useState<Provider | null>(null)
   const [editing, setEditing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState(false)
+  // The delete request and the message it can fail with, owned by the lib layer:
+  // no per-page busy flag and no per-page try/catch.
+  const { saving, error, fail, clear, run } = useFormSubmit()
 
   const load = useCallback(async () => {
     try {
       setProvider(await api.provider(providerName))
-      setError(null)
+      clear()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      fail(errMessage(e))
       setProvider(null)
     }
-  }, [providerName])
+  }, [providerName, clear, fail])
 
   useEffect(() => {
     load()
@@ -37,15 +40,10 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
   const deleteProvider = async () => {
     if (!provider || inUse.length > 0) return
     if (!window.confirm(`Delete provider "${provider.name}"? Operators referencing it will fail to launch.`)) return
-    setDeleting(true)
-    setError(null)
-    try {
+    await run(async () => {
       await api.deleteProvider(provider.name)
       navigate('/providers')
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      setDeleting(false)
-    }
+    })
   }
 
   const name = provider?.name ?? providerName
@@ -89,10 +87,10 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
                       type="button"
                       className="btn-danger"
                       onClick={deleteProvider}
-                      disabled={deleting || inUse.length > 0}
+                      disabled={saving || inUse.length > 0}
                       title={inUse.length > 0 ? `In use by ${inUse.join(', ')}` : undefined}
                     >
-                      {deleting ? 'Deleting…' : 'Delete'}
+                      {saving ? 'Deleting…' : 'Delete'}
                     </button>
                   </>
                 )}

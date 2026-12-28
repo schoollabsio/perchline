@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type OperatorView, type Secret } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
-import { secretBadge, secretStatLabels, secretStatValue } from '../lib/secrets'
+import { errMessage } from '../lib/errors'
+import { operatorsReferencingSecret, secretBadge, secretStatLabels, secretStatValue } from '../lib/secrets'
+import { useFormSubmit } from '../lib/useFormSubmit'
+import { useTimedConfirm } from '../lib/useTimedConfirm'
 import { stampOf } from '../lib/format'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
@@ -12,21 +15,23 @@ export function SecretDetail({ secretName }: { secretName: string }) {
   const [secret, setSecret] = useState<Secret | null>(null)
   const [operators, setOperators] = useState<OperatorView[]>([])
   const [editing, setEditing] = useState(false)
-  const [confirmingReset, setConfirmingReset] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [resetting, setResetting] = useState(false)
+  // The reset request and the message it can fail with, owned by the lib layer:
+  // no per-page busy flag and no per-page try/catch.
+  const { saving, error, fail, clear, run } = useFormSubmit()
+  // The reset is destructive, so it asks first — and the ask gives up on its own.
+  const { pending, arm, cancel, fire } = useTimedConfirm()
 
   const load = useCallback(async () => {
     try {
       const [s, a] = await Promise.all([api.secrets(), api.operators()])
       setSecret(s.find((x) => x.name === secretName) ?? null)
       setOperators(a)
-      setError(null)
+      clear()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      fail(errMessage(e))
       setSecret(null)
     }
-  }, [secretName])
+  }, [secretName, clear, fail])
 
   useEffect(() => {
     load()
@@ -34,25 +39,13 @@ export function SecretDetail({ secretName }: { secretName: string }) {
     return () => clearInterval(t)
   }, [load])
 
-  useEffect(() => {
-    if (!confirmingReset) return
-    const t = setTimeout(() => setConfirmingReset(false), 5000)
-    return () => clearTimeout(t)
-  }, [confirmingReset])
-
-  const referencedBy = operators.filter((a) => a.permissions?.env?.includes(secretName)).map((a) => a.id)
+  const referencedBy = operatorsReferencingSecret(operators, secretName)
 
   const reset = async () => {
-    setConfirmingReset(false)
-    setResetting(true)
-    setError(null)
-    try {
+    await run(async () => {
       await api.deleteSecret(secretName)
       navigate('/secrets')
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      setResetting(false)
-    }
+    })
   }
 
   const { kind: badgeKind, text: badgeText } = secretBadge(secret)
@@ -94,8 +87,8 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                     <button type="button" className="btn-ghost" onClick={() => setEditing(true)}>
                       {secret.has_manual ? 'Replace' : 'Override'}
                     </button>
-                    {secret.has_manual && !confirmingReset && (
-                      <button type="button" className="btn-danger" onClick={() => setConfirmingReset(true)} disabled={resetting}>
+                    {secret.has_manual && !pending && (
+                      <button type="button" className="btn-danger" onClick={arm} disabled={saving}>
                         Reset
                       </button>
                     )}
@@ -117,7 +110,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                 onCancel={() => setEditing(false)}
               />
             </div>
-          ) : confirmingReset ? (
+          ) : pending ? (
             <div className="agent-edit-area">
               <div className="agent-form">
                 <label>
@@ -128,11 +121,11 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                   </span>
                 </label>
                 <div className="agent-form-footer">
-                  <button type="button" className="btn-ghost" onClick={() => setConfirmingReset(false)} disabled={resetting}>
+                  <button type="button" className="btn-ghost" onClick={cancel} disabled={saving}>
                     Cancel
                   </button>
-                  <button type="button" className="btn-danger" onClick={reset} disabled={resetting}>
-                    {resetting ? '…' : 'Confirm reset'}
+                  <button type="button" className="btn-danger" onClick={() => fire(reset)} disabled={saving}>
+                    {saving ? '…' : 'Confirm reset'}
                   </button>
                 </div>
               </div>

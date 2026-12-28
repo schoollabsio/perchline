@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type OperatorView, type Run, type RunEvent } from '../lib/api'
+import { errMessage } from '../lib/errors'
+import { useFormSubmit } from '../lib/useFormSubmit'
+import { useTimedConfirm } from '../lib/useTimedConfirm'
 import { Badge, statusToBadge } from '../components/Badge'
 import { TriggerPill } from '../components/TriggerPill'
 import { SessionCard } from '../components/SessionCard'
@@ -22,8 +25,12 @@ export function RunDetail({ runId }: { runId: string }) {
   const [run, setRun] = useState<Run | null>(null)
   const [events, setEvents] = useState<RunEvent[] | null>(null)
   const [operators, setOperators] = useState<OperatorView[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [confirmingStop, setConfirmingStop] = useState(false)
+  // The stop request and the message it can fail with, owned by the lib layer:
+  // no per-page busy flag and no per-page try/catch. `submit` is the runner,
+  // renamed here because this page already owns a `run` record.
+  const { saving, error, fail, clear, run: submit } = useFormSubmit()
+  // Stopping is destructive, so it asks first — and the ask gives up on its own.
+  const { pending, fire } = useTimedConfirm()
 
   const operator = operators?.find((a) => a.id === run?.operator_id) ?? null
 
@@ -32,11 +39,11 @@ export function RunDetail({ runId }: { runId: string }) {
       const [r, ev] = await Promise.all([api.run(runId), api.events(runId)])
       setRun(r)
       setEvents(ev)
-      setError(null)
+      clear()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      fail(errMessage(e))
     }
-  }, [runId])
+  }, [runId, clear, fail])
 
   useEffect(() => {
     api.operators().then(setOperators).catch(() => setOperators([]))
@@ -48,30 +55,22 @@ export function RunDetail({ runId }: { runId: string }) {
     return () => clearInterval(t)
   }, [load])
 
-  // Auto-cancel the stop confirm after a few seconds.
-  useEffect(() => {
-    if (!confirmingStop) return
-    const t = setTimeout(() => setConfirmingStop(false), 5000)
-    return () => clearTimeout(t)
-  }, [confirmingStop])
-
   const stopRun = async () => {
-    if (!confirmingStop) {
-      setConfirmingStop(true)
-      return
-    }
-    setConfirmingStop(false)
-    try {
+    await submit(async () => {
       await api.stop(runId)
       await load()
-    } catch {
-      // allow retry
-    }
+    })
   }
 
   const active = isActive(run)
   const badge = statusToBadge(run?.status)
   const [bg, fg] = avatarPalette(operator?.id ?? run?.operator_id ?? '?')
+
+  const banner = error && (
+    <div className="agents-error" role="alert">
+      {error}
+    </div>
+  )
 
   if (!run) {
     return (
@@ -104,6 +103,8 @@ export function RunDetail({ runId }: { runId: string }) {
         ← Back to inspector
       </a>
 
+      {banner}
+
       <section className="detail-head">
         <div className="detail-banner">
           <Avatar letter={avatarLetter(operator?.name ?? run.operator_id)} color={bg} fg={fg} size="lg" />
@@ -135,11 +136,12 @@ export function RunDetail({ runId }: { runId: string }) {
               {active && (
                 <button
                   type="button"
-                  className={`run-stop ${confirmingStop ? 'confirming' : ''}`}
-                  onClick={stopRun}
-                  title={confirmingStop ? 'Click again to confirm stop' : 'Stop run'}
+                  className={`run-stop ${pending ? 'confirming' : ''}`}
+                  onClick={() => fire(stopRun)}
+                  disabled={saving}
+                  title={saving ? 'Stopping…' : pending ? 'Click again to confirm stop' : 'Stop run'}
                 >
-                  {confirmingStop ? 'Confirm stop' : 'Stop'}
+                  {saving ? 'Stopping…' : pending ? 'Confirm stop' : 'Stop'}
                 </button>
               )}
             </div>

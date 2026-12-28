@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { errMessage } from '../lib/errors'
+import { useFormSubmit } from '../lib/useFormSubmit'
 import { Avatar } from '../components/library/Avatar'
 import { scheduleLabel } from '../lib/operators'
 import { navigate } from '../lib/router'
@@ -32,18 +34,19 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
   const [operators, setOperators] = useState<OperatorView[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
   const [editing, setEditing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState(false)
+  // The toggle and delete requests, and the message either can fail with, are
+  // owned by the lib layer: no per-page busy flag and no per-page try/catch.
+  const { saving, error, fail, clear, run } = useFormSubmit()
 
   const load = useCallback(async () => {
     try {
       setOperator(await api.operator(operatorId))
-      setError(null)
+      clear()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      fail(errMessage(e))
       setOperator(null)
     }
-  }, [operatorId])
+  }, [operatorId, clear, fail])
 
   useEffect(() => {
     load()
@@ -61,26 +64,20 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
 
   const toggleEnable = async () => {
     if (!operator) return
-    try {
+    await run(async () => {
       const updated = await api.update(operator.id, { enabled: !operator.enabled })
       setOperator(updated)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    }
+    })
   }
 
   const deleteOperator = async () => {
     if (!operator) return
     const name = operator.name ?? operator.id
     if (!window.confirm(`Delete operator "${name}"? The operator stays in the store but is hidden from the UI — its runs are hidden too.`)) return
-    setDeleting(true)
-    try {
+    await run(async () => {
       await api.delete(operator.id)
       navigate('/operators')
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      setDeleting(false)
-    }
+    })
   }
 
   const name = operator?.name ?? operator?.id ?? 'Operator'
@@ -118,7 +115,13 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
               {!editing && (
                 <div className="switch-row">
                   <span className="switch-label">Enabled</span>
-                  <Switch checked={!!operator.enabled} onChange={toggleEnable} label="Enable operator" hideLabel />
+                  <Switch
+                    checked={!!operator.enabled}
+                    onChange={toggleEnable}
+                    label="Enable operator"
+                    hideLabel
+                    disabled={saving}
+                  />
                 </div>
               )}
               <div className="hero-actions">
@@ -131,8 +134,8 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
                     <button type="button" className="btn-ghost" onClick={() => setEditing(true)}>
                       Edit
                     </button>
-                    <button type="button" className="btn-danger" onClick={deleteOperator} disabled={deleting}>
-                      {deleting ? 'Deleting…' : 'Delete'}
+                    <button type="button" className="btn-danger" onClick={deleteOperator} disabled={saving}>
+                      {saving ? 'Deleting…' : 'Delete'}
                     </button>
                   </>
                 )}

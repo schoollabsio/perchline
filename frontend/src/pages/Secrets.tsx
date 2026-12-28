@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Secret, type OperatorView } from '../lib/api'
+import { errMessage } from '../lib/errors'
+import { operatorsReferencingSecret } from '../lib/secrets'
 import { SecretsList } from '../components/SecretsList'
 import { SecretForm } from '../components/SecretForm'
 import { navigate } from '../lib/router'
@@ -19,7 +21,7 @@ export function Secrets() {
       setOperators(a)
       setError(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     }
   }, [])
 
@@ -29,16 +31,7 @@ export function Secrets() {
     return () => clearInterval(t)
   }, [load])
 
-  const referencedBy = useCallback(
-    (name: string): string[] => {
-      const out: string[] = []
-      for (const a of operators) {
-        if (a.permissions?.env?.includes(name)) out.push(a.id)
-      }
-      return out
-    },
-    [operators],
-  )
+  const referencedBy = useCallback((name: string): string[] => operatorsReferencingSecret(operators, name), [operators])
 
   const total = secrets?.length ?? 0
   const manualCount = secrets?.filter((s) => s.has_manual).length ?? 0

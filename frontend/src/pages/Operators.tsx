@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
+import { errMessage } from '../lib/errors'
 import { OperatorsGrid } from '../components/OperatorsGrid'
 import { OperatorForm } from '../components/OperatorForm'
 import { navigate } from '../lib/router'
@@ -16,7 +17,7 @@ export function Operators() {
       setOperators(await api.operators())
       setError(null)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     }
   }, [])
 
