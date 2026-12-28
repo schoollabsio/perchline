@@ -152,6 +152,8 @@ func (s *Server) writeAPIError(w http.ResponseWriter, err error, operatorID stri
 		status = http.StatusTooManyRequests
 	case errors.Is(err, ErrRunNotFound):
 		status = http.StatusNotFound
+	case errors.Is(err, ErrRunConflict):
+		status = http.StatusConflict
 	case errors.Is(err, ErrRunTerminal):
 		status = http.StatusConflict
 	}

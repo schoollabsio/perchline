@@ -52,7 +52,9 @@ dev server inherently serves it (it isn't gated by the Go gate).
   screen shares, plus `POLL_INTERVALS` (the 2000 / 4000 / 5000 ms tiers, defined once)
 - `src/lib/errors.ts` — `errMessage`, the one place a thrown value becomes text
 - `src/lib/format.ts` — durations, costs, ids, and the absolute/relative timestamp labels
-- `src/lib/validate.ts` — validation rules shared by the forms (the env var name rule)
+- `src/lib/envVarName.ts` — the one client-side rule for "what is a valid env var
+  name" (pattern + 127-character cap) and its message; every form that asks for a
+  name imports it instead of carrying its own copy
 - `src/lib/useFormSubmit.ts` — the saving/error state and the request wrapper the forms share
 - `src/lib/secrets.ts` — the secret status-to-badge mapping and the canonical stat labels
 - `src/components/FormFooter.tsx` — the Cancel/Save button pair every form ends with

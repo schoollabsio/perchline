@@ -23,6 +23,10 @@ var (
 	ErrProviderInUse = errors.New("provider_in_use")
 	// ErrRunNotFound is returned when a run id does not exist.
 	ErrRunNotFound = errors.New("run_not_found")
+	// ErrRunConflict is returned when a run with the same id already exists.
+	// InsertRun requires a fresh, never-used run id; a duplicate id is the
+	// typed conflict sentinel, never a silent overwrite.
+	ErrRunConflict = errors.New("run_conflict")
 	// ErrRunTerminal is returned when a run is already terminal and cannot be stopped.
 	ErrRunTerminal = errors.New("run_terminal")
 )
@@ -73,6 +77,9 @@ func NewAPIError(err error, status int, operatorID string) *APIError {
 	case errors.Is(err, ErrRunNotFound):
 		typ = "run_not_found"
 		msg = "run '" + operatorID + "' does not exist"
+	case errors.Is(err, ErrRunConflict):
+		typ = "run_conflict"
+		msg = "run '" + operatorID + "' already exists"
 	case errors.Is(err, ErrRunTerminal):
 		typ = "run_terminal"
 		msg = "run '" + operatorID + "' is already terminal"

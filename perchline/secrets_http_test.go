@@ -196,3 +196,216 @@ func TestBootSeedingDoesNotOverwrite(t *testing.T) {
 		t.Fatalf("resolved = %q (ok=%v), want stored manual override", v, ok)
 	}
 }
+
+// TestEnvVarNameRuleOnEveryWritePath pins the single rule on the routes that
+// accept an env var name: the secrets routes, the provider registry and an
+// operator's declared permissions.env all reject the same names, and accept the
+// same ones. A name that one route accepts must be a name every route accepts.
+func TestEnvVarNameRuleOnEveryWritePath(t *testing.T) {
+	const (
+		atCap  = "AT_CAP_NAME"
+		badCap = "BAD-NAME"
+	)
+	registryEntry := func(keyEnv string) map[string]any {
+		return map[string]any{
+			"name": "radiance", "base_url": "http://titan/radiance/v1", "api": "openai-completions",
+			"api_key_env": keyEnv, "models": []map[string]any{{"id": "inkling-2-mini"}},
+		}
+	}
+	operatorEntry := func(env []string) map[string]any {
+		return map[string]any{
+			"id": "digest", "name": "Digest", "prompt": "Summarize", "model": "anthropic/claude-sonnet-4-6",
+			"max_runtime": "30s", "max_rounds": 5, "permissions": map[string]any{"env": env},
+		}
+	}
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   any
+	}{
+		{"secrets: malformed", http.MethodPut, "/v2/secrets/" + badCap, map[string]string{"value": "v"}},
+		{"secrets: leading digit", http.MethodPut, "/v2/secrets/1KEY", map[string]string{"value": "v"}},
+		{"providers: malformed", http.MethodPost, "/v2/providers", registryEntry(badCap)},
+		{"providers: over the cap", http.MethodPut, "/v2/providers/radiance", map[string]any{"api_key_env": strings.Repeat("A", 128)}},
+		{"operators: malformed", http.MethodPost, "/v2/operators", operatorEntry([]string{badCap})},
+		{"operators: over the cap", http.MethodPut, "/v2/operators/digest", map[string]any{"permissions": map[string]any{"env": []string{strings.Repeat("A", 128)}}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newAPIServer(t, store.NewMemory(), "")
+			defer ts.Close()
+
+			// PUT needs a record to patch, so seed one with a name the rule accepts
+			// before the write under test.
+			if tc.method == http.MethodPut && strings.HasPrefix(tc.path, "/v2/providers/") {
+				if status, _ := doJSON(t, ts, http.MethodPost, "/v2/providers", registryEntry(atCap)); status != http.StatusCreated {
+					t.Fatalf("seed provider: status = %d, want 201", status)
+				}
+			}
+			if tc.method == http.MethodPut && strings.HasPrefix(tc.path, "/v2/operators/") {
+				if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorEntry([]string{atCap})); status != http.StatusCreated {
+					t.Fatalf("seed operator: status = %d, want 201", status)
+				}
+			}
+
+			status, body := doJSON(t, ts, tc.method, tc.path, tc.body)
+			if status != http.StatusBadRequest {
+				t.Fatalf("%s %s: status = %d, want 400 (%s)", tc.method, tc.path, status, body)
+			}
+			if !strings.Contains(string(body), "not a valid env var name") {
+				t.Fatalf("%s %s: body = %s, want the shared rule message", tc.method, tc.path, body)
+			}
+		})
+	}
+
+	// The other side of the cap: a name the rule accepts is accepted on every one
+	// of those routes, exactly as the shared client-side validator accepts it.
+	ts := newAPIServer(t, store.NewMemory(), "")
+	defer ts.Close()
+
+	if status, body := doJSON(t, ts, http.MethodPut, "/v2/secrets/"+atCap, map[string]string{"value": "v"}); status != http.StatusOK {
+		t.Fatalf("secrets: accepted name: status = %d, want 200 (%s)", status, body)
+	}
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/providers", registryEntry(atCap)); status != http.StatusCreated {
+		t.Fatalf("providers: accepted name: status = %d, want 201", status)
+	}
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorEntry([]string{atCap})); status != http.StatusCreated {
+		t.Fatalf("operators: accepted name: status = %d, want 201", status)
+	}
+}
+
+// TestProviderRoutesStoreTheValidatedEnvVarName pins the rule on the provider
+// routes: what the registry stores is always the name the rule validated. A
+// padded api_key_env is accepted, and the stored value is the trimmed name —
+// on create and on update — so the launch-time key lookup can never miss.
+func TestProviderRoutesStoreTheValidatedEnvVarName(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	defer ts.Close()
+
+	entry := func(keyEnv string) map[string]any {
+		return map[string]any{
+			"name":        "radiance",
+			"base_url":    "http://titan/radiance/v1",
+			"api":         "openai-completions",
+			"api_key_env": keyEnv,
+			"models":      []map[string]any{{"id": "inkling-2-mini"}},
+		}
+	}
+	// Create with a padded name: the response and the stored entry both carry
+	// the trimmed name, never the padded string.
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/providers", entry("  PAD_KEY  "))
+	if status != http.StatusCreated {
+		t.Fatalf("create provider (padded): status = %d, want 201 (%s)", status, body)
+	}
+	if !strings.Contains(string(body), `"api_key_env":"PAD_KEY"`) ||
+		strings.Contains(string(body), "  PAD_KEY") {
+		t.Fatalf("create provider (padded): response = %s, want the trimmed name only", body)
+	}
+	get := struct {
+		APIKeyEnv string `json:"api_key_env"`
+	}{}
+	if status, body = doJSON(t, ts, http.MethodGet, "/v2/providers/radiance", nil); status != http.StatusOK {
+		t.Fatalf("get provider: status = %d, want 200 (%s)", status, body)
+	}
+	if err := json.Unmarshal(body, &get); err != nil {
+		t.Fatal(err)
+	}
+	if get.APIKeyEnv != "PAD_KEY" {
+		t.Fatalf("stored api_key_env = %q, want %q (the validated, trimmed name)", get.APIKeyEnv, "PAD_KEY")
+	}
+
+	// Update with a padded name: the patch is trimmed where it is stored, and
+	// the response reports the stored (trimmed) value.
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/providers/radiance", map[string]any{"api_key_env": "  OTHER_KEY  "})
+	if status != http.StatusOK {
+		t.Fatalf("update provider (padded): status = %d, want 200 (%s)", status, body)
+	}
+	if !strings.Contains(string(body), `"api_key_env":"OTHER_KEY"`) {
+		t.Fatalf("update provider (padded): response = %s, want the trimmed name only", body)
+	}
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/providers/radiance", nil)
+	if status != http.StatusOK {
+		t.Fatalf("get provider: status = %d, want 200 (%s)", status, body)
+	}
+	get = struct {
+		APIKeyEnv string `json:"api_key_env"`
+	}{}
+	if err := json.Unmarshal(body, &get); err != nil {
+		t.Fatal(err)
+	}
+	if get.APIKeyEnv != "OTHER_KEY" {
+		t.Fatalf("stored api_key_env = %q, want %q after the patch", get.APIKeyEnv, "OTHER_KEY")
+	}
+}
+
+// TestOperatorRoutesNormalizeAndRejectEnvVarNames pins the rule on the
+// operator routes, on both create and update: a padded entry is accepted and
+// stored trimmed, and an empty or whitespace-only entry is rejected with 400 —
+// never 201, never stored — because an empty entry is not a valid env var name.
+func TestOperatorRoutesNormalizeAndRejectEnvVarNames(t *testing.T) {
+	st := store.NewMemory()
+	ts := newAPIServer(t, st, "")
+	defer ts.Close()
+
+	operatorEntry := func(env []string) map[string]any {
+		return map[string]any{
+			"id":          "digest",
+			"name":        "Digest",
+			"prompt":      "Summarize",
+			"model":       "anthropic/claude-sonnet-4-6",
+			"max_runtime": "30s",
+			"max_rounds":  5,
+			"permissions": map[string]any{"env": env},
+		}
+	}
+	storedEnv := func() []string {
+		t.Helper()
+		a, err := st.GetOperator(context.Background(), "digest")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Permissions.Env
+	}
+
+	// Create with an empty entry alongside a valid one: an empty entry is not
+	// an empty list — the write is rejected and nothing is stored.
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorEntry([]string{"GOOD_NAME", ""})); status != http.StatusBadRequest {
+		t.Fatalf("create operator (empty entry): status = %d, want 400 (%s)", status, body)
+	} else if !strings.Contains(string(body), "not a valid env var name") {
+		t.Fatalf("create operator (empty entry): body = %s, want the shared rule message", body)
+	}
+
+	// A whitespace-only entry is rejected the same way, on create and update.
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorEntry([]string{"   "})); status != http.StatusBadRequest {
+		t.Fatalf("create operator (whitespace-only entry): status = %d, want 400", status)
+	}
+
+	// A padded entry is accepted, and the stored list is the trimmed name —
+	// never the raw string the request carried.
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorEntry([]string{"  MY_KEY  "})); status != http.StatusCreated {
+		t.Fatalf("create operator (padded): status = %d, want 201 (%s)", status, body)
+	}
+	got := storedEnv()
+	if len(got) != 1 || got[0] != "MY_KEY" {
+		t.Fatalf("create operator (padded): stored permissions.env = %q, want [MY_KEY]", got)
+	}
+
+	// Update with an empty entry: rejected, and the stored list is untouched.
+	if status, body := doJSON(t, ts, http.MethodPut, "/v2/operators/digest", map[string]any{"permissions": map[string]any{"env": []string{"MY_KEY", ""}}}); status != http.StatusBadRequest {
+		t.Fatalf("update operator (empty entry): status = %d, want 400 (%s)", status, body)
+	}
+	if after := storedEnv(); len(after) != 1 || after[0] != "MY_KEY" {
+		t.Fatalf("update operator (empty entry): stored permissions.env = %q, want the list untouched ([MY_KEY])", after)
+	}
+
+	// Update with a padded entry: accepted, and the stored list is trimmed.
+	if status, body := doJSON(t, ts, http.MethodPut, "/v2/operators/digest", map[string]any{"permissions": map[string]any{"env": []string{"  OTHER_KEY  "}}}); status != http.StatusOK {
+		t.Fatalf("update operator (padded): status = %d, want 200 (%s)", status, body)
+	}
+	got = storedEnv()
+	if len(got) != 1 || got[0] != "OTHER_KEY" {
+		t.Fatalf("update operator (padded): stored permissions.env = %q, want [OTHER_KEY]", got)
+	}
+}

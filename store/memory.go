@@ -5,7 +5,6 @@ package store
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -175,9 +174,23 @@ func (m *Memory) DeleteProvider(ctx context.Context, name string) error {
 	return nil
 }
 
+// InsertRun stores a run under a fresh, never-used run id. A duplicate id is
+// the typed ErrRunConflict sentinel and an id for a missing operator is the
+// typed ErrOperatorNotFound sentinel — never a silent overwrite, and never an
+// orphan run whose operator does not exist. The existing run and its recorded
+// order are left untouched by a rejected insert.
 func (m *Memory) InsertRun(ctx context.Context, r *perchline.Run) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, ok := m.runs[r.ID]; ok {
+		return perchline.ErrRunConflict
+	}
+	// A run never outlives its operator: a missing operator id is the typed
+	// sentinel here, exactly as the SQLite store rejects the same write with a
+	// foreign-key violation. Neither store materializes an orphan run.
+	if _, ok := m.operators[r.OperatorID]; !ok {
+		return perchline.ErrOperatorNotFound
+	}
 	clone := *r
 	m.runs[r.ID] = &clone
 	m.runOrder = append(m.runOrder, r.ID)
@@ -190,18 +203,27 @@ func (m *Memory) GetRun(ctx context.Context, id string) (*perchline.Run, error) 
 	defer m.mu.RUnlock()
 	r, ok := m.runs[id]
 	if !ok {
-		return nil, fmt.Errorf("run %q not found", id)
+		return nil, perchline.ErrRunNotFound
 	}
 	clone := *r
 	return &clone, nil
 }
 
+// UpdateRun is an update, never an upsert: a missing run id returns the typed
+// ErrRunNotFound sentinel, and so does an id for a missing operator.
 func (m *Memory) UpdateRun(ctx context.Context, r *perchline.Run) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	stored, ok := m.runs[r.ID]
 	if !ok {
-		return fmt.Errorf("run %q not found", r.ID)
+		// An update never upserts: a missing run id is the typed sentinel,
+		// matching the SQLite store's contract.
+		return perchline.ErrRunNotFound
+	}
+	// Re-pointing a run at an operator that does not exist is rejected here
+	// too, so the two stores disagree on no input.
+	if _, ok := m.operators[r.OperatorID]; !ok {
+		return perchline.ErrOperatorNotFound
 	}
 	clone := *r
 	// An empty incoming container_id preserves the stored one — the finish
@@ -220,7 +242,7 @@ func (m *Memory) SetContainerID(ctx context.Context, runID, id string) error {
 	defer m.mu.Unlock()
 	r, ok := m.runs[runID]
 	if !ok {
-		return fmt.Errorf("run %q not found", runID)
+		return perchline.ErrRunNotFound
 	}
 	r.ContainerID = id
 	return nil
@@ -265,9 +287,16 @@ func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 	return out, nil
 }
 
+// AppendEvent appends an event to an existing run's stream. A missing run id
+// returns the typed ErrRunNotFound sentinel and records nothing: an event
+// never materializes a stream for a run that does not exist, matching the
+// SQLite store's contract.
 func (m *Memory) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, ok := m.runs[e.RunID]; !ok {
+		return perchline.ErrRunNotFound
+	}
 	m.nextSeq[e.RunID]++
 	e.Seq = m.nextSeq[e.RunID]
 	if e.CreatedAt == nil {
