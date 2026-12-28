@@ -23,11 +23,23 @@ type chatEmit func(event string, data any)
 // server's store and data dir.
 type chatSession struct {
 	server *Server
+	client completionClient // provider client; nil defaults to the production HTTP client
 }
 
 // newChatSession returns a session bound to a server.
 func newChatSession(s *Server) *chatSession {
 	return &chatSession{server: s}
+}
+
+// completion returns the client the session sends provider requests through.
+// Nothing injected means the production HTTP client (mirroring how
+// Options.Launcher defaults to the Docker launcher), and tests may inject a
+// fake without an httptest server.
+func (cs *chatSession) completion() completionClient {
+	if cs.client == nil {
+		cs.client = newHTTPCompletionClient()
+	}
+	return cs.client
 }
 
 // chatTarget is the provider, model, and API key one turn runs against.
@@ -112,7 +124,13 @@ func (cs *chatSession) runChatTurn(ctx context.Context, history *ChatHistory, re
 	var allResults []ChatToolResult
 
 	for round := 0; round < 8; round++ {
-		resp, err := callChatCompletion(ctx, tgt.provider, tgt.key, tgt.model.ID, msgs, defs)
+		resp, err := cs.completion().Complete(ctx, chatCompletionRequest{
+			Provider: tgt.provider,
+			Key:      tgt.key,
+			Model:    tgt.model.ID,
+			Messages: msgs,
+			Tools:    defs,
+		})
 		if err != nil {
 			return "", err
 		}
@@ -262,7 +280,12 @@ func (cs *chatSession) maybeCompactHistory(ctx context.Context, history *ChatHis
 		{Role: "system", Content: "You summarize a conversation between a user and an AI assistant working in Perchline. Produce a compact summary (under 400 words) that captures: the user's goals, the state of the app as understood (operators/providers/secrets/runs discussed), any staged proposals and their status, and pending decisions. Keep it plain, factual, and skimmable. Return ONLY the summary."},
 		{Role: "user", Content: sb.String()},
 	}
-	resp, err := callChatCompletion(ctx, tgt.provider, tgt.key, tgt.model.ID, summaryMsgs, nil)
+	resp, err := cs.completion().Complete(ctx, chatCompletionRequest{
+		Provider: tgt.provider,
+		Key:      tgt.key,
+		Model:    tgt.model.ID,
+		Messages: summaryMsgs,
+	})
 	if err != nil {
 		logfErr("chat compaction: summarization failed: %v", err)
 		return

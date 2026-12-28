@@ -115,6 +115,8 @@ go test -race ./...
   (tests that need a store live in package `perchline_test`).
 - **`ContainerLauncher` interface** — `dockerLauncher` is the prod impl; tests inject a
   fake (see `perchline/container_test.go`).
+- **`PiLauncher` interface** — `newPiLauncher` is the prod impl (over `piadapter`); tests
+  inject a fake (see `perchline/pisession_test.go`).
 - **`FireForTest`** — deterministically exercise the scheduler's missed-run policy.
 
 ## Conventions

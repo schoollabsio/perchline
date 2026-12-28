@@ -266,6 +266,11 @@ Notes:
   `perchline`). Tests inject `store.NewMemory()` to avoid the cycle and a real DB.
 - `piadapter` deliberately knows nothing about Perchline's domain — it only manages the
   pi process and its raw event stream. The `executor` does the domain work.
+- Both execution modes are reached through an injectable seam, so neither the process nor
+  the wire protocol leaks into the orchestration code: `PiLauncher`/`PiSession`
+  (`perchline/pisession.go`) starts the in-process sidecar, and `ContainerLauncher`
+  (`perchline/container.go`) starts the container. Tests inject a fake instead of
+  spawning a process.
 - The Deno extension (`deno_run.ts` or `delegate.ts`) is embedded via `tools` and copied into each
   operator's `.pi/extensions/` at execution time — no runtime filesystem dependency. An operator with
   `delegate_targets` gets `delegate.ts` instead of `deno_run.ts`; it enforces the whitelist
@@ -374,6 +379,7 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | Core `Server` (wiring)     | `perchline/perchline.go`                                        |
 | HTTP API (chi, `/v2`)      | `perchline/http.go`                                       |
 | Execution: drive pi        | `perchline/executor.go`                                   |
+| Pi sidecar launch seam     | `perchline/pisession.go` (`PiLauncher`, `PiSession`)          |
 | pi sidecar wrapper + rpc   | `piadapter/{adapter,lifecycle,protocol}.go`         |
 | Container launch + contract| `perchline/container.go`, `perchline/sandbox.go`                |
 | Container ID tracking + reaper | `perchline/reaper.go`, `perchline/container.go`, `store/sqlite.go` |
