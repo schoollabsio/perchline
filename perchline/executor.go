@@ -339,7 +339,7 @@ func (e *executor) operatorEnv(ctx context.Context, a *Operator) []string {
 // Permissions.Env.
 func (e *executor) providerKeys(ctx context.Context) []string {
 	var out []string
-	for _, name := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"} {
+	for _, name := range standardSecretEnvVars {
 		if v, ok := resolveSecretValue(ctx, e.store, name); ok && v != "" {
 			out = append(out, name+"="+v)
 		}

@@ -407,10 +407,12 @@ kills pi, the container path calls `docker kill`, and the run is marked
 ## 9. Secrets management (env-seeded, store-managed)
 
 Perchline manages a small set of environment secrets **globally by name** — the key
-env vars of every shared provider, the `Permissions.Env` vars of every operator, the
-built-in key env var for operators on built-ins, plus the four standard built-in
-keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
-`OPENROUTER_API_KEY`). The policy lives on the `SecretsManager` collaborator
+env vars of every shared provider, the `Permissions.Env` vars of every operator, and
+the standard built-in key env vars. The built-in provider list and the env vars it reads
+are single-sourced in `perchline/providers.go`: four distinct keys
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`),
+with `google` an alias of `gemini` (both read `GEMINI_API_KEY`). The policy lives on
+the `SecretsManager` collaborator
 (`perchline/secrets_manager.go`), which owns the known names, boot seeding,
 and presence metadata. The environment is read **once at boot** (`SecretsManager.Seed`):
 names with no stored row are seeded, names with a stored row are left alone —

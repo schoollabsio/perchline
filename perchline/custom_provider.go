@@ -35,15 +35,6 @@ type CustomProvider struct {
 	Models     []CustomModel `json:"models" yaml:"models"`
 }
 
-// validModelAPIs are the API types pi's models.json accepts for a custom
-// provider. See pi's docs/models.md.
-var validModelAPIs = map[string]bool{
-	"openai-completions":   true,
-	"openai-responses":     true,
-	"anthropic-messages":   true,
-	"google-generative-ai": true,
-}
-
 // piModel is the camelCase shape pi's models.json expects for one model.
 type piModel struct {
 	ID            string `json:"id"`
@@ -152,9 +143,9 @@ func ProviderEntryProblems(provider string, p CustomProvider, model string) []st
 
 	api := strings.TrimSpace(p.API)
 	if api == "" {
-		problems = append(problems, fmt.Sprintf("provider %s: api is required (openai-completions, openai-responses, anthropic-messages, google-generative-ai)", provider))
+		problems = append(problems, fmt.Sprintf("provider %s: api is required (%s)", provider, modelAPIsHint()))
 	} else if !validModelAPIs[strings.ToLower(api)] {
-		problems = append(problems, fmt.Sprintf("provider %s: unknown api %q (expected openai-completions, openai-responses, anthropic-messages, google-generative-ai)", provider, p.API))
+		problems = append(problems, fmt.Sprintf("provider %s: unknown api %q (expected %s)", provider, p.API, modelAPIsHint()))
 	}
 
 	if strings.TrimSpace(p.APIKeyEnv) == "" {

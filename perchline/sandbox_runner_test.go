@@ -132,6 +132,7 @@ func TestProviderEnvVar(t *testing.T) {
 		{"anthropic", "ANTHROPIC_API_KEY", true},
 		{"OpenAI", "OPENAI_API_KEY", true},
 		{"gemini", "GEMINI_API_KEY", true},
+		{"google", "GEMINI_API_KEY", true}, // alias of "gemini"
 		{"openrouter", "OPENROUTER_API_KEY", true},
 		{"unknown", "", false},
 	}

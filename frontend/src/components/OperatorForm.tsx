@@ -2,9 +2,8 @@ import { useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
 import { envVarNameError } from '../lib/validate'
 import { useFormSubmit } from '../lib/useFormSubmit'
+import { BUILTIN_PROVIDERS } from '../lib/providers'
 import { FormFooter } from './FormFooter'
-
-const BUILTIN_PROVIDERS = ['anthropic', 'openai', 'gemini', 'google', 'openrouter']
 
 interface FormState {
   id: string
