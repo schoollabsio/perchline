@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, type OperatorView, type Run, type RunEvent } from '../lib/api'
-import { errMessage } from '../lib/errors'
+import { useEffect, useState } from 'react'
+import { api, type OperatorView, type Run } from '../lib/api'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { useTimedConfirm } from '../lib/useTimedConfirm'
 import { Badge, statusToBadge } from '../components/Badge'
@@ -22,55 +22,46 @@ function isActive(run: Run | null): boolean {
  * full chat otherwise.
  */
 export function RunDetail({ runId }: { runId: string }) {
-  const [run, setRun] = useState<Run | null>(null)
-  const [events, setEvents] = useState<RunEvent[] | null>(null)
   const [operators, setOperators] = useState<OperatorView[] | null>(null)
+
+  const { data, error: loadError, reload } = usePollingResource(
+    async () => {
+      const [run, events] = await Promise.all([api.run(runId), api.events(runId)])
+      return { run, events }
+    },
+    POLL_INTERVALS.fast,
+    { deps: [runId] },
+  )
+
   // The stop request and the message it can fail with, owned by the lib layer:
   // no per-page busy flag and no per-page try/catch. `submit` is the runner,
   // renamed here because this page already owns a `run` record.
-  const { saving, error, fail, clear, run: submit } = useFormSubmit()
+  const { saving, error: writeError, run: submit } = useFormSubmit()
   // Stopping is destructive, so it asks first — and the ask gives up on its own.
   const { pending, fire } = useTimedConfirm()
 
-  const operator = operators?.find((a) => a.id === run?.operator_id) ?? null
+  // The banner shows the most recent failure: a write's own error wins over a
+  // load's, because a write is the action the user just took.
+  const error = writeError ?? loadError
 
-  const load = useCallback(async () => {
-    try {
-      const [r, ev] = await Promise.all([api.run(runId), api.events(runId)])
-      setRun(r)
-      setEvents(ev)
-      clear()
-    } catch (e) {
-      fail(errMessage(e))
-    }
-  }, [runId, clear, fail])
+  const run = data?.run ?? null
+  const events = data?.events ?? null
+  const operator = operators?.find((a) => a.id === run?.operator_id) ?? null
 
   useEffect(() => {
     api.operators().then(setOperators).catch(() => setOperators([]))
   }, [])
 
-  useEffect(() => {
-    load()
-    const t = setInterval(load, 2000)
-    return () => clearInterval(t)
-  }, [load])
-
   const stopRun = async () => {
     await submit(async () => {
       await api.stop(runId)
-      await load()
+      reload()
     })
   }
 
   const active = isActive(run)
   const badge = statusToBadge(run?.status)
   const [bg, fg] = avatarPalette(operator?.id ?? run?.operator_id ?? '?')
-
-  const banner = error && (
-    <div className="agents-error" role="alert">
-      {error}
-    </div>
-  )
 
   if (!run) {
     return (
@@ -103,7 +94,11 @@ export function RunDetail({ runId }: { runId: string }) {
         ← Back to inspector
       </a>
 
-      {banner}
+      {error && (
+        <div className="agents-error" role="alert">
+          {error}
+        </div>
+      )}
 
       <section className="detail-head">
         <div className="detail-banner">

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
-import { errMessage } from '../lib/errors'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { Avatar } from '../components/library/Avatar'
 import { scheduleLabel } from '../lib/operators'
@@ -30,26 +30,29 @@ function renderPermissions(operator: OperatorView) {
 }
 
 export function OperatorDetail({ operatorId }: { operatorId: string }) {
-  const [operator, setOperator] = useState<OperatorView | null>(null)
   const [operators, setOperators] = useState<OperatorView[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
   const [editing, setEditing] = useState(false)
   // The toggle and delete requests, and the message either can fail with, are
   // owned by the lib layer: no per-page busy flag and no per-page try/catch.
-  const { saving, error, fail, clear, run } = useFormSubmit()
+  const { saving, error: writeError, run } = useFormSubmit()
 
-  const load = useCallback(async () => {
-    try {
-      setOperator(await api.operator(operatorId))
-      clear()
-    } catch (e) {
-      fail(errMessage(e))
-      setOperator(null)
-    }
-  }, [operatorId, clear, fail])
+  const { data: operator, error: loadError, reload, setData } = usePollingResource(
+    () => api.operator(operatorId),
+    POLL_INTERVALS.normal,
+    { deps: [operatorId], clearOnError: true },
+  )
 
+  // The banner shows the most recent failure: a write's own error wins over a
+  // load's, because a write is the action the user just took.
+  const error = writeError ?? loadError
+
+  // The auxiliary lists feed the delegate chips below. They used to refresh whenever
+  // the screen's loader changed — and the loader changed with `operatorId` — so the
+  // effect is keyed on it: navigating between two operator ids in place (App reuses
+  // this component) re-reads both lists instead of leaving the previous operator's
+  // context on screen.
   useEffect(() => {
-    load()
     api
       .providers()
       .then((p) => setProviders(p))
@@ -58,15 +61,13 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
       .operators()
       .then((a) => setOperators(a))
       .catch(() => setOperators([]))
-    const t = setInterval(load, 4000)
-    return () => clearInterval(t)
-  }, [load])
+  }, [operatorId])
 
   const toggleEnable = async () => {
     if (!operator) return
     await run(async () => {
       const updated = await api.update(operator.id, { enabled: !operator.enabled })
-      setOperator(updated)
+      setData(updated)
     })
   }
 
@@ -154,7 +155,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
                 providers={providers}
                 onSaved={() => {
                   setEditing(false)
-                  load()
+                  reload()
                 }}
                 onCancel={() => setEditing(false)}
               />

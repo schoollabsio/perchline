@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, type Secret, type OperatorView } from '../lib/api'
-import { errMessage } from '../lib/errors'
+import { useCallback, useState } from 'react'
+import { api } from '../lib/api'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { operatorsReferencingSecret } from '../lib/secrets'
 import { SecretsList } from '../components/SecretsList'
 import { SecretForm } from '../components/SecretForm'
@@ -9,29 +9,25 @@ import { navigate } from '../lib/router'
 /** Secrets — env-seeded secrets plus manual overrides. Values are never
  *  displayed; only presence and last-touch state. */
 export function Secrets() {
-  const [secrets, setSecrets] = useState<Secret[] | null>(null)
-  const [operators, setOperators] = useState<OperatorView[]>([])
-  const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
-      const [s, a] = await Promise.all([api.secrets(), api.operators()])
-      setSecrets(s)
-      setOperators(a)
-      setError(null)
-    } catch (e) {
-      setError(errMessage(e))
-    }
-  }, [])
+  const { data, error, reload } = usePollingResource(
+    async () => {
+      const [secrets, operators] = await Promise.all([api.secrets(), api.operators()])
+      return { secrets, operators }
+    },
+    POLL_INTERVALS.slow,
+  )
 
-  useEffect(() => {
-    load()
-    const t = setInterval(load, 5000)
-    return () => clearInterval(t)
-  }, [load])
+  const secrets = data?.secrets ?? null
+  const operators = data?.operators ?? []
 
-  const referencedBy = useCallback((name: string): string[] => operatorsReferencingSecret(operators, name), [operators])
+  // The "who declares this secret" rule is owned by the lib layer, so the list page
+  // and the detail page cannot drift into counting different operators.
+  const referencedBy = useCallback(
+    (name: string): string[] => operatorsReferencingSecret(operators, name),
+    [operators],
+  )
 
   const total = secrets?.length ?? 0
   const manualCount = secrets?.filter((s) => s.has_manual).length ?? 0
@@ -61,14 +57,14 @@ export function Secrets() {
             <SecretForm
               onSaved={() => {
                 setCreating(false)
-                load()
+                reload()
               }}
               onCancel={() => setCreating(false)}
             />
           </section>
         )}
         {secrets && secrets.length > 0 && (
-          <SecretsList secrets={secrets} referencedBy={referencedBy} onOpen={(name) => navigate(`/secrets/${encodeURIComponent(name)}`)} onChanged={load} />
+          <SecretsList secrets={secrets} referencedBy={referencedBy} onOpen={(name) => navigate(`/secrets/${encodeURIComponent(name)}`)} onChanged={reload} />
         )}
       </div>
     </main>

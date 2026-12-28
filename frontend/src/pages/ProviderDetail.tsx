@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, type Provider } from '../lib/api'
+import { useState } from 'react'
+import { api } from '../lib/api'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
-import { errMessage } from '../lib/errors'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
@@ -13,27 +13,20 @@ function formatContext(n?: number): string {
 }
 
 export function ProviderDetail({ providerName }: { providerName: string }) {
-  const [provider, setProvider] = useState<Provider | null>(null)
   const [editing, setEditing] = useState(false)
   // The delete request and the message it can fail with, owned by the lib layer:
   // no per-page busy flag and no per-page try/catch.
-  const { saving, error, fail, clear, run } = useFormSubmit()
+  const { saving, error: writeError, run } = useFormSubmit()
 
-  const load = useCallback(async () => {
-    try {
-      setProvider(await api.provider(providerName))
-      clear()
-    } catch (e) {
-      fail(errMessage(e))
-      setProvider(null)
-    }
-  }, [providerName, clear, fail])
+  const { data: provider, error: loadError, reload } = usePollingResource(
+    () => api.provider(providerName),
+    POLL_INTERVALS.normal,
+    { deps: [providerName], clearOnError: true },
+  )
 
-  useEffect(() => {
-    load()
-    const t = setInterval(load, 4000)
-    return () => clearInterval(t)
-  }, [load])
+  // The banner shows the most recent failure: a write's own error wins over a
+  // load's, because a write is the action the user just took.
+  const error = writeError ?? loadError
 
   const inUse = provider?.in_use_by ?? []
 
@@ -107,7 +100,7 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
                 provider={provider}
                 onSaved={() => {
                   setEditing(false)
-                  load()
+                  reload()
                 }}
                 onCancel={() => setEditing(false)}
               />

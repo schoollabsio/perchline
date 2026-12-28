@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, type OperatorView, type Secret } from '../lib/api'
+import { useState } from 'react'
+import { api } from '../lib/api'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
-import { errMessage } from '../lib/errors'
 import { operatorsReferencingSecret, secretBadge, secretStatLabels, secretStatValue } from '../lib/secrets'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { useTimedConfirm } from '../lib/useTimedConfirm'
@@ -12,32 +12,29 @@ import { SecretForm } from '../components/SecretForm'
 import { Badge } from '../components/Badge'
 
 export function SecretDetail({ secretName }: { secretName: string }) {
-  const [secret, setSecret] = useState<Secret | null>(null)
-  const [operators, setOperators] = useState<OperatorView[]>([])
   const [editing, setEditing] = useState(false)
+
+  const { data, error: loadError, reload } = usePollingResource(
+    async () => {
+      const [secrets, operators] = await Promise.all([api.secrets(), api.operators()])
+      return { secret: secrets.find((s) => s.name === secretName) ?? null, operators }
+    },
+    POLL_INTERVALS.slow,
+    { deps: [secretName], clearOnError: true },
+  )
+
+  const secret = data?.secret ?? null
+  const operators = data?.operators ?? []
+
   // The reset request and the message it can fail with, owned by the lib layer:
   // no per-page busy flag and no per-page try/catch.
-  const { saving, error, fail, clear, run } = useFormSubmit()
+  const { saving, error: writeError, run } = useFormSubmit()
   // The reset is destructive, so it asks first — and the ask gives up on its own.
   const { pending, arm, cancel, fire } = useTimedConfirm()
 
-  const load = useCallback(async () => {
-    try {
-      const [s, a] = await Promise.all([api.secrets(), api.operators()])
-      setSecret(s.find((x) => x.name === secretName) ?? null)
-      setOperators(a)
-      clear()
-    } catch (e) {
-      fail(errMessage(e))
-      setSecret(null)
-    }
-  }, [secretName, clear, fail])
-
-  useEffect(() => {
-    load()
-    const t = setInterval(load, 5000)
-    return () => clearInterval(t)
-  }, [load])
+  // The banner shows the most recent failure: a write's own error wins over a
+  // load's, because a write is the action the user just took.
+  const error = writeError ?? loadError
 
   const referencedBy = operatorsReferencingSecret(operators, secretName)
 
@@ -105,7 +102,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                 secret={secret}
                 onSaved={() => {
                   setEditing(false)
-                  load()
+                  reload()
                 }}
                 onCancel={() => setEditing(false)}
               />
