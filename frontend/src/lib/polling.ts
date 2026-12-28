@@ -53,9 +53,11 @@ export interface PollingResource<T> {
   setData: (value: T | null | ((previous: T | null) => T | null)) => void
 }
 
-interface Tick<T> {
-  loader: (previous: T | null) => Promise<T>
+/** The committed value, the last failure text, and the loader and failure policy. */
+interface Request<T> {
+  loader: (getCommitted: () => T | null) => Promise<T>
   value: T | null
+  error: string | null
   dropOnError: boolean
 }
 
@@ -68,58 +70,107 @@ interface Tick<T> {
  * one of its own writes, and uses `setData` / `setError` for the results it produces
  * itself.
  *
- * The tick reads the loader and the committed value from a ref, published after every
- * commit, so a tick always calls the loader of the render the user is looking at and
- * never a stale closure — and a re-render never restarts the interval.
+ * The loader is handed a getter for the committed value, and requests are serialized,
+ * so an overlapping load can never drop committed data:
+ *
+ *  - The getter reads the latest committed value at the moment the loader builds its
+ *    result — after the fetch has returned — so a refresh folds a freshly fetched page
+ *    into the value on screen, and never into a snapshot taken when the request
+ *    started. A run added meanwhile by "load more" through `setData` stays on the
+ *    timeline, exactly as the functional `setRuns` the screens used to write by hand
+ *    did.
+ *  - At most one request is outstanding at a time. A `reload` that lands while a
+ *    request is pending (a tick on a slow response, or a refetch after a write) is
+ *    remembered and runs when the in-flight request finishes, so the later-issued
+ *    response always commits last, and a slow response can never be committed on top
+ *    of a newer one.
  */
 export function usePollingResource<T>(
-  loader: (previous: T | null) => Promise<T>,
+  loader: (getCommitted: () => T | null) => Promise<T>,
   intervalMs: number,
   options: UsePollingResourceOptions = {},
 ): PollingResource<T> {
   const { deps = [], clearOnError = false } = options
-  const [state, setState] = useState<{ data: T | null; error: string | null }>({ data: null, error: null })
 
-  const latest = useRef<Tick<T>>({ loader, value: state.data, dropOnError: clearOnError })
+  // The committed value, the last failure text, and the loader and failure policy, in
+  // one ref. The value and the failure are updated synchronously on every commit;
+  // the loader and the policy are republished on every render, before the next tick
+  // can read them.
+  const current = useRef<Request<T>>({ loader, value: null, error: null, dropOnError: clearOnError })
 
-  // Publish the current loader and committed value before the next tick can read
+  // The request state, and the one rule that keeps overlapping loads from dropping
+  // committed data: at most one request is outstanding at a time, and a reload
+  // requested while one is pending is remembered and runs when the in-flight request
+  // finishes.
+  const inflight = useRef(false)
+  const requested = useRef(false)
+
+  const [view, setView] = useState<{ data: T | null; error: string | null }>({ data: null, error: null })
+
+  // Publish the latest render's loader and policy before the next tick can read
   // them. Declared ahead of the polling effect below, so on the commit that changes
   // the loader the tick sees it before it runs.
   useEffect(() => {
-    latest.current = { loader, value: state.data, dropOnError: clearOnError }
+    current.current.loader = loader
+    current.current.dropOnError = clearOnError
   })
 
-  const reload = useCallback(() => {
-    const { loader: fetch, value, dropOnError } = latest.current
-    void fetch(value).then(
-      (next) => setState({ data: next, error: null }),
-      (e: unknown) => setState((prev) => ({ data: dropOnError ? null : prev.data, error: errMessage(e) })),
-    )
+  const run = useCallback(() => {
+    if (inflight.current) {
+      // A request is already outstanding: remember this reload and run it when that
+      // one finishes, so the two never overlap and the later-issued response always
+      // commits last.
+      requested.current = true
+      return
+    }
+    inflight.current = true
+    void (async () => {
+      for (;;) {
+        const { loader: fetch, dropOnError } = current.current
+        let result: { data: T | null; error: string | null }
+        try {
+          result = { data: await fetch(() => current.current.value), error: null }
+        } catch (e) {
+          result = { data: dropOnError ? null : current.current.value, error: errMessage(e) }
+        }
+        current.current.value = result.data
+        current.current.error = result.error
+        setView(result)
+        if (!requested.current) {
+          inflight.current = false
+          return
+        }
+        requested.current = false
+      }
+    })()
   }, [])
 
   const setError = useCallback((message: string | null) => {
-    setState((prev) => ({ data: prev.data, error: message }))
+    current.current.error = message
+    setView({ data: current.current.value, error: message })
   }, [])
 
   const setData = useCallback(
     (value: T | null | ((previous: T | null) => T | null)) => {
-      setState((prev) => ({
-        error: prev.error,
-        data: typeof value === 'function' ? (value as (previous: T | null) => T | null)(prev.data) : value,
-      }))
+      const data =
+        typeof value === 'function'
+          ? (value as (previous: T | null) => T | null)(current.current.value)
+          : value
+      current.current.value = data
+      setView({ data, error: current.current.error })
     },
     [],
   )
 
   useEffect(() => {
-    reload()
-    const t = setInterval(reload, intervalMs)
+    run()
+    const t = setInterval(run, intervalMs)
     return () => clearInterval(t)
     // Keyed on the interval and on whatever the loader closes over, never on the
     // loader itself: a loader identity that changed on every render would restart
     // the tick each time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [intervalMs, reload, ...deps])
+  }, [intervalMs, run, ...deps])
 
-  return { data: state.data, error: state.error, reload, setError, setData }
+  return { data: view.data, error: view.error, reload: run, setError, setData }
 }

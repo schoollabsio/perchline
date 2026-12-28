@@ -41,6 +41,11 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
     { deps: [operatorId], clearOnError: true },
   )
 
+  // The auxiliary lists feed the delegate chips below. They used to refresh whenever
+  // the screen's loader changed — and the loader changed with `operatorId` — so the
+  // effect is keyed on it: navigating between two operator ids in place (App reuses
+  // this component) re-reads both lists instead of leaving the previous operator's
+  // context on screen.
   useEffect(() => {
     api
       .providers()
@@ -50,7 +55,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
       .operators()
       .then((a) => setOperators(a))
       .catch(() => setOperators([]))
-  }, [])
+  }, [operatorId])
 
   const toggleEnable = async () => {
     if (!operator) return

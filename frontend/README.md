@@ -20,6 +20,7 @@ Any other path serves the SPA (fallback), which renders a small 404 screen.
 ```bash
 npm install
 npm run dev        # Vite dev server on :5173, proxies /v2 to the Go backend on :8080
+npm test           # vitest run — the lib regression tests (e.g. the polling race)
 ```
 
 Run the backend alongside it:

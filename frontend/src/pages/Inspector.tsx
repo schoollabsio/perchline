@@ -46,11 +46,14 @@ export function Inspector() {
   const sentinelRef = useRef<HTMLDivElement>(null)
 
   // A refresh merges the newest page into the list already on screen, so the older
-  // pages the user has scrolled to stay put.
+  // pages the user has scrolled to stay put. The merge reads the committed value
+  // through the getter the hook hands the loader, after the fetch has returned — the
+  // same functional `setRuns` the screen used to write by hand — so a run added
+  // meanwhile by "load more" is never dropped by a slower response.
   const { data, error, setError, setData } = usePollingResource<Timeline>(
-    async (previous) => {
+    async (getCommitted) => {
       const [operators, page] = await Promise.all([api.operators(), api.runs({ limit: PAGE_SIZE })])
-      return { operators, runs: mergeRuns(previous?.runs ?? [], page) }
+      return { operators, runs: mergeRuns(getCommitted()?.runs ?? [], page) }
     },
     POLL_INTERVALS.normal,
   )
