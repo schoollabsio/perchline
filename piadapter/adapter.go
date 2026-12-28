@@ -40,6 +40,7 @@ type Client struct {
 	exitErr  error
 	readDone chan struct{}
 	waitFn   func() error
+	killFn   func() error
 
 	// Wait result caching makes Wait() idempotent (safe to call more than
 	// once, e.g. from both a terminal-event path and a cleanup path).
@@ -226,6 +227,16 @@ func (c *Client) failAllPending(err error) {
 		ch <- pendingResult{err: err}
 		delete(c.pending, id)
 	}
+}
+
+// Kill asks the underlying process to stop immediately, so a run that is being
+// cancelled unblocks its event loop. killFn is nil for a client that owns no
+// process, where Kill is a no-op.
+func (c *Client) Kill() error {
+	if c.killFn == nil {
+		return nil
+	}
+	return c.killFn()
 }
 
 // Wait blocks until the underlying process exits (if process-backed) and
