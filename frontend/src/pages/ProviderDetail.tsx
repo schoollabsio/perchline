@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, type Provider } from '../lib/api'
+import { useState } from 'react'
+import { api } from '../lib/api'
+import { errMessage } from '../lib/errors'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
@@ -11,26 +13,14 @@ function formatContext(n?: number): string {
 }
 
 export function ProviderDetail({ providerName }: { providerName: string }) {
-  const [provider, setProvider] = useState<Provider | null>(null)
   const [editing, setEditing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
-      setProvider(await api.provider(providerName))
-      setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      setProvider(null)
-    }
-  }, [providerName])
-
-  useEffect(() => {
-    load()
-    const t = setInterval(load, 4000)
-    return () => clearInterval(t)
-  }, [load])
+  const { data: provider, error, reload, setError } = usePollingResource(
+    () => api.provider(providerName),
+    POLL_INTERVALS.normal,
+    { deps: [providerName], clearOnError: true },
+  )
 
   const inUse = provider?.in_use_by ?? []
 
@@ -43,7 +33,7 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
       await api.deleteProvider(provider.name)
       navigate('/providers')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
       setDeleting(false)
     }
   }
@@ -109,7 +99,7 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
                 provider={provider}
                 onSaved={() => {
                   setEditing(false)
-                  load()
+                  reload()
                 }}
                 onCancel={() => setEditing(false)}
               />

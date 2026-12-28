@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, type Provider } from '../lib/api'
+import { useState } from 'react'
+import { api } from '../lib/api'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { ProvidersGrid } from '../components/ProvidersGrid'
 import { ProviderForm } from '../components/ProviderForm'
 import { navigate } from '../lib/router'
@@ -7,24 +8,8 @@ import { BUILTIN_PROVIDERS } from '../lib/providers'
 
 /** Providers — the shared custom-provider registry as a clickable grid. */
 export function Providers() {
-  const [providers, setProviders] = useState<Provider[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
-
-  const load = useCallback(async () => {
-    try {
-      setProviders(await api.providers())
-      setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    }
-  }, [])
-
-  useEffect(() => {
-    load()
-    const t = setInterval(load, 4000)
-    return () => clearInterval(t)
-  }, [load])
+  const { data: providers, error, reload } = usePollingResource(() => api.providers(), POLL_INTERVALS.normal)
 
   return (
     <main className="content">
@@ -52,7 +37,7 @@ export function Providers() {
             <ProviderForm
               onSaved={() => {
                 setCreating(false)
-                load()
+                reload()
               }}
               onCancel={() => setCreating(false)}
             />

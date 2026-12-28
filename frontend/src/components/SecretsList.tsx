@@ -3,6 +3,7 @@ import { api, type Secret } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { secretBadge, secretStatus } from '../lib/secrets'
 import { relTimeOf, timeMs } from '../lib/format'
+import { errMessage } from '../lib/errors'
 import { Avatar } from './library/Avatar'
 import { Badge } from './Badge'
 
@@ -161,7 +162,7 @@ function SecretRow({
       setValue('')
       onSaved()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
     } finally {
       setSaving(false)
     }
