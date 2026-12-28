@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, type OperatorView, type Secret } from '../lib/api'
+import { useEffect, useState } from 'react'
+import { api } from '../lib/api'
+import { errMessage } from '../lib/errors'
+import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { secretBadge, secretStatLabels, secretStatValue } from '../lib/secrets'
 import { stampOf } from '../lib/format'
@@ -9,30 +11,21 @@ import { SecretForm } from '../components/SecretForm'
 import { Badge } from '../components/Badge'
 
 export function SecretDetail({ secretName }: { secretName: string }) {
-  const [secret, setSecret] = useState<Secret | null>(null)
-  const [operators, setOperators] = useState<OperatorView[]>([])
   const [editing, setEditing] = useState(false)
   const [confirmingReset, setConfirmingReset] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [resetting, setResetting] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
-      const [s, a] = await Promise.all([api.secrets(), api.operators()])
-      setSecret(s.find((x) => x.name === secretName) ?? null)
-      setOperators(a)
-      setError(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-      setSecret(null)
-    }
-  }, [secretName])
+  const { data, error, reload, setError } = usePollingResource(
+    async () => {
+      const [secrets, operators] = await Promise.all([api.secrets(), api.operators()])
+      return { secret: secrets.find((s) => s.name === secretName) ?? null, operators }
+    },
+    POLL_INTERVALS.slow,
+    { deps: [secretName], clearOnError: true },
+  )
 
-  useEffect(() => {
-    load()
-    const t = setInterval(load, 5000)
-    return () => clearInterval(t)
-  }, [load])
+  const secret = data?.secret ?? null
+  const operators = data?.operators ?? []
 
   useEffect(() => {
     if (!confirmingReset) return
@@ -50,7 +43,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
       await api.deleteSecret(secretName)
       navigate('/secrets')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errMessage(e))
       setResetting(false)
     }
   }
@@ -112,7 +105,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                 secret={secret}
                 onSaved={() => {
                   setEditing(false)
-                  load()
+                  reload()
                 }}
                 onCancel={() => setEditing(false)}
               />
