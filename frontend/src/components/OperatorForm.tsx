@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
-import { envVarNameError } from '../lib/validate'
+import { envVarNameError } from '../lib/envVarName'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { BUILTIN_PROVIDERS } from '../lib/providers'
 import { FormFooter } from './FormFooter'
@@ -65,15 +65,15 @@ function formFrom(operator: OperatorView): FormState {
   }
 }
 
-/** Parse a comma-separated list of env var names, validating each one. */
+/** Parse a comma-separated list of env var names, validating each one with the shared rule. */
 function parseEnv(raw: string): { names: string[]; error: string | null } {
   const names = raw
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
   for (const n of names) {
-    const invalid = envVarNameError(n)
-    if (invalid) return { names: [], error: invalid }
+    const problem = envVarNameError('Env var name', n)
+    if (problem) return { names: [], error: problem }
   }
   return { names, error: null }
 }

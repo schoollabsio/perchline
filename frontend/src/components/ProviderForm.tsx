@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, type Provider, type ProviderModel } from '../lib/api'
-import { envVarNameError } from '../lib/validate'
+import { envVarNameError } from '../lib/envVarName'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { BUILTIN_PROVIDERS, MODEL_APIS, DEFAULT_MODEL_API } from '../lib/providers'
 import { FormFooter } from './FormFooter'
@@ -82,8 +82,8 @@ function validateForm(f: FormState, isCreate: boolean): string | null {
   if (!MODEL_APIS.includes(api)) return `Unknown API type "${api}"`
   const env = f.api_key_env.trim()
   if (!env) return 'API key env var name is required'
-  const invalid = envVarNameError(env)
-  if (invalid) return invalid
+  const envProblem = envVarNameError('API key env var name', env)
+  if (envProblem) return envProblem
   const models = f.models.filter((m) => m.id.trim() !== '' || m.name.trim() !== '' || m.context_window.trim() !== '' || m.max_tokens.trim() !== '')
   if (models.length === 0) return 'At least one model is required'
   const seen = new Set<string>()

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type Secret } from '../lib/api'
+import { envVarNameError } from '../lib/envVarName'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { FormFooter } from './FormFooter'
 
@@ -22,6 +23,10 @@ export function SecretForm({
     const v = value.trim()
     if (!n) return fail('A secret name is required')
     if (!v) return fail('A value is required')
+    // The shared rule, checked before the round trip: an invalid or over-length
+    // name is rejected here, exactly as the server would reject it.
+    const nameProblem = envVarNameError('Secret name', n)
+    if (nameProblem) return fail(nameProblem)
     await run(async () => {
       await api.setSecret(n, v)
       setName('')

@@ -36,13 +36,14 @@ func validationErrAt(err error) error {
 
 // newCustomProvider builds a CustomProvider from a create request body. The
 // provider name travels alongside (in providerIn.Name / the URL), not inside
-// the struct.
+// the struct. The env var name is stored trimmed, so what the registry holds
+// is byte-identical to the name the rule validated.
 func newCustomProvider(in providerIn) CustomProvider {
 	return CustomProvider{
 		BaseURL:    in.BaseURL,
 		API:        in.API,
 		AuthHeader: in.AuthHeader,
-		APIKeyEnv:  in.APIKeyEnv,
+		APIKeyEnv:  strings.TrimSpace(in.APIKeyEnv),
 		Models:     in.Models,
 	}
 }
@@ -63,7 +64,9 @@ func mergeProviderUpdate(existing *CustomProvider, in providerUpdate) CustomProv
 		merged.AuthHeader = *in.AuthHeader
 	}
 	if in.APIKeyEnv != nil {
-		merged.APIKeyEnv = *in.APIKeyEnv
+		// The patch is trimmed where it becomes a stored entry, so the value the
+		// registry holds is byte-identical to the name the rule validated.
+		merged.APIKeyEnv = strings.TrimSpace(*in.APIKeyEnv)
 	}
 	if in.Models != nil {
 		merged.Models = *in.Models
@@ -99,6 +102,15 @@ func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool,
 	if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
 		return false, err
 	}
+	// An operator may only declare env var names the rule accepts — the same
+	// rule the secrets routes and the provider registry enforce.
+	if err := validateEnvVarNames("permissions.env", a.Permissions.Env); err != nil {
+		return false, validationErrAt(err)
+	}
+	// The stored list is the validated list: surrounding whitespace is trimmed
+	// here, the one place the request becomes a stored entry, so the names
+	// reaching launch time are byte-identical to the ones the rule accepted.
+	a.Permissions.Env = normalizeEnvVarNames(a.Permissions.Env)
 	a.Source = SourceAPI
 	if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
 		return false, validationErrAt(err)
@@ -239,6 +251,14 @@ func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdat
 	if err := s.validateDelegateTargets(ctx, id, a.DelegateTargets); err != nil {
 		return nil, validationErrAt(err)
 	}
+	// Same rule on the hot-patch path: a name the secrets routes would reject is
+	// rejected here too, and the stored list is the validated list — trimmed, so
+	// the names reaching launch time are byte-identical to the ones the rule
+	// accepted.
+	if err := validateEnvVarNames("permissions.env", a.Permissions.Env); err != nil {
+		return nil, validationErrAt(err)
+	}
+	a.Permissions.Env = normalizeEnvVarNames(a.Permissions.Env)
 	a.ID = id
 	a.Source = SourceAPI
 	a.UpdatedAt = time.Now().UTC()
