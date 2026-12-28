@@ -1,0 +1,113 @@
+name: Build and release
+
+on:
+  pull_request:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test and vet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test
+        run: go test -race ./...
+      - name: Vet
+        run: go vet ./...
+
+  build:
+    name: Build macOS artifact
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - id: meta
+        run: echo "sha=${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
+      - name: Cross-compile for macOS arm64
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          go build -trimpath \
+            -ldflags="-s -w -X main.perchlineVersion=${GITHUB_SHA}" \
+            -o dist/perchline-darwin-arm64 \
+            ./cmd/perchline
+      - name: Generate checksum
+        working-directory: dist
+        run: sha256sum perchline-darwin-arm64 > perchline-darwin-arm64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perchline-darwin-arm64-${{ steps.meta.outputs.sha }}
+          path: |
+            dist/perchline-darwin-arm64
+            dist/perchline-darwin-arm64.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish release and container image
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: |
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/perchline-base" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: perchline-darwin-arm64-${{ needs.build.outputs.sha }}
+          path: dist
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USERNAME: ${{ github.actor }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+      - name: Build and push the linux/arm64 container image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          docker buildx build \
+            --platform linux/arm64 \
+            --tag "${IMAGE}:${TAG}" \
+            --tag "${IMAGE}:${SHA}" \
+            --tag "${IMAGE}:latest" \
+            --push .
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          chmod 0755 dist/perchline-darwin-arm64
+          gh release create "$TAG" \
+            dist/perchline-darwin-arm64 \
+            dist/perchline-darwin-arm64.sha256 \
+            --title "Perchline $TAG" \
+            --notes "Built from $SHA. Includes the macOS arm64 binary and the linux/arm64 container image."
