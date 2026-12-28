@@ -44,8 +44,8 @@ if [ -z "$release_tag" ]; then
     usage
     exit 2
 fi
-printf '%s' "$release_tag" | grep -Eq '^v[0-9A-Za-z._-]+$' || \
-    die "release tag must look like v1.2.3"
+printf '%s' "$release_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z-]+)*$' || \
+    die "release tag must look like v1.2.3 (x.y.z, optional .rc1 or -rc1 suffix)"
 
 repo="${GITHUB_REPOSITORY:-}"
 if [ -z "$repo" ]; then
@@ -136,15 +136,6 @@ elif [ -f "$current" ]; then
     cp -p "$current" "$backup"
     previous="$backup"
 fi
-if [ -n "$previous" ]; then
-    printf '%s\n' "$previous" > "$app_dir/perchline.previous"
-fi
-ln -sfn "perchline-$release_tag" "$current"
-
-if [ "$install_launchdaemon" != "1" ]; then
-    printf 'Artifacts installed in %s; launchd changes skipped.\n' "$app_dir"
-    exit 0
-fi
 
 restart_service() {
     sudo launchctl bootout "system/$label" >/dev/null 2>&1 || true
@@ -152,22 +143,54 @@ restart_service() {
     sudo launchctl kickstart -k "system/$label" >/dev/null
 }
 
-rollback() {
-    printf 'Rolling back to the previous binary.\n' >&2
+restore_previous() {
+    printf 'deploy-mac: rolling back to the previous binary.\n' >&2
     if [ -n "$previous" ] && [ -e "$previous" ]; then
         ln -sfn "$previous" "$current"
     else
         rm -f "$current"
     fi
-    restart_service >/dev/null 2>&1 || true
+    if [ "$install_launchdaemon" = "1" ]; then
+        restart_service >/dev/null 2>&1 || true
+    fi
 }
 
-sudo -v
-sudo install -o root -g wheel -m 0644 \
-    "$app_dir/$plist_name" "/Library/LaunchDaemons/$plist_name"
+# The rollback record and the symlink swap share one safety net. The
+# perchline.previous record is only written after the new version passes the
+# health check; until then, any failure or signal (set -e, a cancelled sudo
+# prompt, disk full) restores the old symlink and restarts the old binary.
+swap_done=0
+committed=0
+
+cleanup() {
+    rc=$?
+    if [ "$rc" -ne 0 ] && [ "$swap_done" = "1" ] && [ "$committed" = "0" ]; then
+        restore_previous
+    fi
+    rm -rf "$tmp_dir"
+}
+trap cleanup EXIT
+
+# The plist install is the one step that needs root, so it runs before the
+# symlink swap: a failure here must not leave a half-swapped install behind.
+if [ "$install_launchdaemon" = "1" ]; then
+    sudo -v
+    sudo install -o root -g wheel -m 0644 \
+        "$app_dir/$plist_name" "/Library/LaunchDaemons/$plist_name"
+fi
+
+ln -sfn "perchline-$release_tag" "$current"
+swap_done=1
+
+if [ "$install_launchdaemon" != "1" ]; then
+    if [ -n "$previous" ]; then
+        printf '%s\n' "$previous" > "$app_dir/perchline.previous"
+    fi
+    printf 'Artifacts installed in %s; launchd changes skipped.\n' "$app_dir"
+    exit 0
+fi
 
 if ! restart_service; then
-    rollback
     die "launchd could not start the new release"
 fi
 
@@ -181,9 +204,14 @@ for ((attempt = 0; attempt < 30; attempt++)); do
     sleep 1
 done
 if [ "$healthy" -ne 1 ]; then
-    rollback
     die "health check failed; previous version restored"
 fi
+
+# The new version is now known-good, so the rollback record may be written.
+if [ -n "$previous" ]; then
+    printf '%s\n' "$previous" > "$app_dir/perchline.previous"
+fi
+committed=1
 
 printf 'Deployed %s successfully.\n' "$release_tag"
 printf '  binary: %s -> perchline-%s\n' "$current" "$release_tag"

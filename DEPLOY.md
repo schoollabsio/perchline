@@ -32,6 +32,11 @@ The release job runs only for a manual dispatch on `main`. After the tests,
 binary build, and container-image push succeed, it creates the `v<version>` tag
 at that commit and publishes the GitHub Release. No separate tag push is needed.
 
+The publish step is idempotent: if a release for the tag already exists, the
+re-run replaces the release assets in place instead of failing. A failed run can
+therefore be retried as-is, without bumping `VERSION` or deleting the tag
+first.
+
 The release includes:
 
 - `perchline-darwin-arm64` and its SHA-256 checksum;
@@ -77,7 +82,16 @@ To install only the artifacts without changing launchd:
 INSTALL_LAUNCHDAEMON=0 ./scripts/deploy-mac.sh v1.2.3
 ```
 
-`PERCHLINE_APP_DIR` overrides the default `~/apps/perchline` directory.
+`PERCHLINE_APP_DIR` overrides the default `~/apps/perchline` directory. Note that
+the installed plist and `run.sh` hardcode `/Users/jschool/apps/perchline`, so the
+override only yields a coherent install when `INSTALL_LAUNCHDAEMON=0` is also set:
+with the LaunchDaemon enabled, launchd always runs the hardcoded path regardless
+of the override.
+
+The script only writes the `perchline.previous` rollback record after the new
+version passes the health check. If any step fails before that, the symlink swap
+is undone and the previous binary is left in place, so the rollback record is
+never destroyed by a failed deploy.
 
 ## Manual rollback
 

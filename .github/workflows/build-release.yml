@@ -54,8 +54,16 @@ jobs:
           fi
           version="${version#v}"
           version="${version#V}"
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+          # Strict shape: x.y.z plus any number of dot/hyphen-separated
+          # segments, each starting with an alphanumeric, so "1.2.3..",
+          # "1.2.3-..", "1.2.3.", and "1.2.3-" are all rejected.
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z-]+)*$'; then
             echo "Invalid version: $version" >&2
+            exit 1
+          fi
+          # Belt and braces: git itself decides what may be a tag name.
+          if ! git check-ref-format "refs/tags/v$version"; then
+            echo "Invalid version: $version (not usable as a tag name)" >&2
             exit 1
           fi
           echo "sha=${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
@@ -125,16 +133,26 @@ jobs:
             --tag "${IMAGE}:${SHA}" \
             --tag "${IMAGE}:latest" \
             --push .
-      - name: Create GitHub release
+      - name: Create or refresh the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
           SHA: ${{ github.sha }}
         run: |
           chmod 0755 dist/perchline-darwin-arm64
-          gh release create "$TAG" \
-            dist/perchline-darwin-arm64 \
-            dist/perchline-darwin-arm64.sha256 \
-            --target "$SHA" \
-            --title "Perchline $TAG" \
-            --notes "Built from $SHA. Includes the macOS arm64 binary and the linux/arm64 container image."
+          # Re-running the workflow must not fail just because the tag already
+          # exists: refresh the assets of an existing release in place.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refreshing its assets."
+            gh release upload "$TAG" \
+              dist/perchline-darwin-arm64 \
+              dist/perchline-darwin-arm64.sha256 \
+              --clobber
+          else
+            gh release create "$TAG" \
+              dist/perchline-darwin-arm64 \
+              dist/perchline-darwin-arm64.sha256 \
+              --target "$SHA" \
+              --title "Perchline $TAG" \
+              --notes "Built from $SHA. Includes the macOS arm64 binary and the linux/arm64 container image."
+          fi
