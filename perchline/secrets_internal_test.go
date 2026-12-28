@@ -62,8 +62,12 @@ func TestEnvVarNamesRuleIsOneRule(t *testing.T) {
 	if err := validateEnvVarNames("permissions.env", nil); err != nil {
 		t.Fatalf("validateEnvVarNames(nil) = %v, want nil", err)
 	}
-	if err := validateEnvVarNames("permissions.env", []string{""}); err != nil {
-		t.Fatalf("validateEnvVarNames([empty]) = %v, want nil", err)
+	// An empty entry is not an empty list: it is not a valid env var name, so
+	// the rule rejects it on every route rather than skipping it.
+	for _, bad := range [][]string{{""}, {"   "}, {"GOOD_NAME", ""}, {"", "BAD NAME"}} {
+		if err := validateEnvVarNames("permissions.env", bad); err == nil {
+			t.Fatalf("validateEnvVarNames(%q) = nil, want the empty entry rejected", bad)
+		}
 	}
 	err := validateEnvVarNames("permissions.env", []string{"GOOD_NAME", "BAD NAME"})
 	if err == nil {
@@ -71,6 +75,21 @@ func TestEnvVarNamesRuleIsOneRule(t *testing.T) {
 	}
 	if got := err.Error(); got == "" {
 		t.Fatal("validateEnvVarNames returned an empty message")
+	}
+}
+
+// TestNormalizeEnvVarNames pins the normalization the mutation paths run
+// before storing: the stored list is byte-identical to the names the rule
+// validated, with surrounding whitespace removed and no entry dropped (an
+// empty entry never survives validation).
+func TestNormalizeEnvVarNames(t *testing.T) {
+	if got := normalizeEnvVarNames(nil); got != nil {
+		t.Fatalf("normalizeEnvVarNames(nil) = %v, want nil", got)
+	}
+	got := normalizeEnvVarNames([]string{"  MY_KEY  ", "GOOD_NAME\t"})
+	want := []string{"MY_KEY", "GOOD_NAME"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("normalizeEnvVarNames = %q, want %q", got, want)
 	}
 }
 
