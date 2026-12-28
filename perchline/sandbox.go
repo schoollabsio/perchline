@@ -42,7 +42,7 @@ func RunOperator(ctx context.Context, dataDir, piBinary, denoBinary string, a *O
 	providers map[string]CustomProvider,
 	emit func(*RunEvent), finish func(*Run)) *Run {
 	var final *Run
-	e := &executor{dataDir: dataDir, piBinary: piBinary, denoBinary: denoBinary}
+	e := &executor{dataDir: dataDir, piBinary: piBinary, denoBinary: denoBinary, pi: newPiLauncher()}
 	e.drive(ctx, a, r, providers,
 		emit,
 		func(fr *Run) { final = fr; finish(fr) },
