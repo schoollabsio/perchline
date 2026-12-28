@@ -2,7 +2,8 @@ package perchline
 
 // Chat history persistence: the turn types, the single <DataDir>/chat.json
 // file they live in, and the history → provider-message expansion used by the
-// LLM client.
+// LLM client. The expansion itself lives in chat_llm.go, next to the wire
+// types it converts to.
 //
 // See chat.go for the HTTP/SSE transport, chat_llm.go for the provider client,
 // chat_tools.go for tool definitions and dispatch, and chat_session.go for the
@@ -87,35 +88,13 @@ func saveChatHistory(dataDir string, h ChatHistory) error {
 	return os.Rename(tmp, chatPath(dataDir))
 }
 
-// expandHistory rebuilds the message list from a persisted history.
+// expandHistory rebuilds the message list to send to the provider from a
+// persisted history: the system prompt, the running summary when present, and
+// the verbatim turns via the shared conversion.
 func expandHistory(h ChatHistory, system string) []openAIMessage {
 	msgs := []openAIMessage{{Role: "system", Content: system}}
 	if h.Summary != "" {
 		msgs = append(msgs, openAIMessage{Role: "system", Content: "Summary of earlier conversation (older than the verbatim tail):\n" + h.Summary})
 	}
-	for _, m := range h.Messages {
-		if m.Role == "user" {
-			msgs = append(msgs, openAIMessage{Role: "user", Content: m.Content})
-			continue
-		}
-		if m.Role == "assistant" {
-			msg := openAIMessage{Role: "assistant", Content: m.Content}
-			if len(m.ToolCalls) > 0 {
-				msg.ToolCalls = make([]openAIToolCall, 0, len(m.ToolCalls))
-				for _, tc := range m.ToolCalls {
-					msg.ToolCalls = append(msg.ToolCalls, openAIToolCall{
-						ID:       tc.ID,
-						Type:     "function",
-						Function: openAIFunction{Name: tc.Name, Arguments: string(tc.Arguments)},
-					})
-				}
-			}
-			msgs = append(msgs, msg)
-			for _, tr := range m.ToolResults {
-				content, _ := json.Marshal(tr.Result)
-				msgs = append(msgs, openAIMessage{Role: "tool", ToolCallID: tr.CallID, Content: string(content)})
-			}
-		}
-	}
-	return msgs
+	return append(msgs, toWireMessages(h.Messages)...)
 }

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { api, type Provider, type ProviderModel } from '../lib/api'
-import { errMessage } from '../lib/errors'
+import { envVarNameError } from '../lib/validate'
+import { useFormSubmit } from '../lib/useFormSubmit'
+import { FormFooter } from './FormFooter'
 
 const APIS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
 const BUILTIN_NAMES = new Set(['anthropic', 'openai', 'gemini', 'google', 'openrouter'])
@@ -82,8 +84,8 @@ function validateForm(f: FormState, isCreate: boolean): string | null {
   if (!APIS.includes(api)) return `Unknown API type "${api}"`
   const env = f.api_key_env.trim()
   if (!env) return 'API key env var name is required'
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(env))
-    return 'API key env var name must be a valid env var name (letters, digits, underscores, not starting with a digit)'
+  const invalid = envVarNameError(env)
+  if (invalid) return invalid
   const models = f.models.filter((m) => m.id.trim() !== '' || m.name.trim() !== '' || m.context_window.trim() !== '' || m.max_tokens.trim() !== '')
   if (models.length === 0) return 'At least one model is required'
   const seen = new Set<string>()
@@ -106,9 +108,8 @@ export function ProviderForm({
   onCancel?: () => void
 }) {
   const isCreate = !provider
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState<FormState>(() => (provider ? formFrom(provider) : defaultForm()))
+  const { saving, error, fail, run } = useFormSubmit()
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((f) => ({ ...f, [key]: value }))
@@ -124,12 +125,10 @@ export function ProviderForm({
 
   const save = async () => {
     const validationError = validateForm(form, isCreate)
-    if (validationError) return setError(validationError)
+    if (validationError) return fail(validationError)
 
     const models = form.models.filter((m) => m.id.trim() !== '').map(toProviderModel)
-    setSaving(true)
-    setError(null)
-    try {
+    await run(async () => {
       if (isCreate) {
         await api.createProvider({
           name: form.name.trim(),
@@ -149,11 +148,7 @@ export function ProviderForm({
         })
       }
       onSaved()
-    } catch (e) {
-      setError(errMessage(e))
-    } finally {
-      setSaving(false)
-    }
+    })
   }
 
   return (
@@ -216,14 +211,14 @@ export function ProviderForm({
         The API key is never stored — Perchline injects the env var value into pi at launch. Models must match exactly what operators pass as their model field.
       </span>
       {error && <div className="agent-form-error">{error}</div>}
-      <div className="agent-form-footer">
-        <button type="button" className="btn-ghost" onClick={onCancel} disabled={saving}>
-          Cancel
-        </button>
-        <button type="button" className="btn-primary" onClick={save} disabled={saving}>
-          {saving ? (isCreate ? 'Creating…' : 'Saving…') : isCreate ? 'Create' : 'Save'}
-        </button>
-      </div>
+      <FormFooter
+        saving={saving}
+        isCreate={isCreate}
+        onCancel={onCancel}
+        onSubmit={save}
+        createLabel="Create"
+        editLabel="Save"
+      />
     </div>
   )
 }

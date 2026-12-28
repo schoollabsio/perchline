@@ -1,35 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { api, type Secret } from '../lib/api'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
-import { Avatar } from './library/Avatar'
-import { Badge, type BadgeKind } from './Badge'
+import { secretBadge, secretStatus } from '../lib/secrets'
+import { relTimeOf, timeMs } from '../lib/format'
 import { errMessage } from '../lib/errors'
-
-function badgeMeta(secret: Secret): { status: 'manual' | 'env' | 'unset'; kind: BadgeKind; text: string } {
-  const status = secret.has_manual ? 'manual' : secret.has_env ? 'env' : 'unset'
-  const kind: BadgeKind = status === 'manual' ? 'idle' : status === 'env' ? 'run' : 'off'
-  const text = status === 'manual' ? 'manual override' : status === 'env' ? 'from env' : 'not set'
-  return { status, kind, text }
-}
-
-function relUpdated(iso: string): string {
-  if (!hasTime(iso)) return 'never'
-  const t = new Date(iso)
-  const ms = Date.now() - t.getTime()
-  const mins = Math.floor(ms / 60000)
-  if (mins < 1) return 'just now'
-  if (mins < 60) return `${mins}m ago`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  if (days < 30) return `${days}d ago`
-  return t.toLocaleDateString()
-}
-
-function hasTime(iso: string): boolean {
-  if (!iso || iso.startsWith('0001-01-01')) return false
-  return !Number.isNaN(new Date(iso).getTime())
-}
+import { Avatar } from './library/Avatar'
+import { Badge } from './Badge'
 
 const statusOrder = { manual: 0, env: 1, unset: 2 } as const
 
@@ -64,12 +40,12 @@ export function SecretsList({
     if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name))
     else if (sort === 'status')
       list.sort(
-        (a, b) => statusOrder[badgeMeta(a).status] - statusOrder[badgeMeta(b).status] || a.name.localeCompare(b.name),
+        (a, b) => statusOrder[secretStatus(a)] - statusOrder[secretStatus(b)] || a.name.localeCompare(b.name),
       )
     else
       list.sort((a, b) => {
-        const at = hasTime(a.updated_at) ? new Date(a.updated_at).getTime() : null
-        const bt = hasTime(b.updated_at) ? new Date(b.updated_at).getTime() : null
+        const at = timeMs(a.updated_at)
+        const bt = timeMs(b.updated_at)
         if (at === null && bt === null) return a.name.localeCompare(b.name)
         if (at === null) return 1
         if (bt === null) return -1
@@ -153,7 +129,7 @@ function SecretRow({
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const { kind, text } = badgeMeta(secret)
+  const { kind, text } = secretBadge(secret)
   const [bg, fg] = avatarPalette(secret.name)
   const hasValue = secret.has_manual || secret.has_env
   const subline = secret.has_manual ? 'manual present' : secret.has_env ? 'env seeded' : 'no value'
@@ -306,7 +282,7 @@ function SecretRow({
           <span className="sl-dash">—</span>
         )}
       </span>
-      <span className="sl-updated">{relUpdated(secret.updated_at)}</span>
+      <span className="sl-updated">{relTimeOf(secret.updated_at)}</span>
       <span className="sl-chev" aria-hidden="true">
         ›
       </span>

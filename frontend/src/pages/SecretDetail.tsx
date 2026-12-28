@@ -3,17 +3,12 @@ import { api } from '../lib/api'
 import { errMessage } from '../lib/errors'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { secretBadge, secretStatLabels, secretStatValue } from '../lib/secrets'
+import { stampOf } from '../lib/format'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
 import { SecretForm } from '../components/SecretForm'
-import { Badge, type BadgeKind } from '../components/Badge'
-
-function formatUpdated(iso: string): string {
-  if (!iso || iso.startsWith('0001-01-01')) return 'never'
-  const t = new Date(iso)
-  if (Number.isNaN(t.getTime())) return iso
-  return t.toLocaleString()
-}
+import { Badge } from '../components/Badge'
 
 export function SecretDetail({ secretName }: { secretName: string }) {
   const [editing, setEditing] = useState(false)
@@ -53,9 +48,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
     }
   }
 
-  const status = secret ? (secret.has_manual ? 'manual' : secret.has_env ? 'env' : 'unset') : 'unset'
-  const badgeKind: BadgeKind = status === 'manual' ? 'idle' : status === 'env' ? 'run' : 'off'
-  const badgeText = status === 'manual' ? 'manual override' : status === 'env' ? 'from env' : 'not set'
+  const { kind: badgeKind, text: badgeText } = secretBadge(secret)
   const [discBg, discFg] = avatarPalette(secretName)
 
   return (
@@ -81,7 +74,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
               <h1 className="detail-title mono" style={{ marginBottom: 2, fontFamily: 'var(--font-mono)', fontSize: 18, letterSpacing: '0.02em' }}>
                 {secret.name}
               </h1>
-              <div className="agent-id-line">last updated {formatUpdated(secret.updated_at)}</div>
+              <div className="agent-id-line">last updated {stampOf(secret.updated_at)}</div>
             </div>
             <div className="detail-actions">
               <div className="hero-actions">
@@ -142,19 +135,19 @@ export function SecretDetail({ secretName }: { secretName: string }) {
               <aside className="agent-facts-col">
                 <div className="fact">
                   <div className="k">Source</div>
-                  <div className="v">{status === 'manual' ? 'Manual override' : status === 'env' ? 'Environment' : 'Not set'}</div>
+                  <div className="v">{badgeText}</div>
                 </div>
                 <div className="fact">
-                  <div className="k">From env</div>
-                  <div className="v">{secret.has_env ? 'yes' : 'no'}</div>
+                  <div className="k">{secretStatLabels.fromEnv}</div>
+                  <div className="v">{secretStatValue(secret, 'fromEnv')}</div>
                 </div>
                 <div className="fact">
-                  <div className="k">Manual</div>
-                  <div className="v">{secret.has_manual ? 'yes' : 'no'}</div>
+                  <div className="k">{secretStatLabels.manual}</div>
+                  <div className="v">{secretStatValue(secret, 'manual')}</div>
                 </div>
                 <div className="fact">
                   <div className="k">Last updated</div>
-                  <div className="v">{formatUpdated(secret.updated_at)}</div>
+                  <div className="v">{stampOf(secret.updated_at)}</div>
                 </div>
               </aside>
               <div className="agent-main">

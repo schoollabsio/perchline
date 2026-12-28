@@ -51,12 +51,17 @@ dev server inherently serves it (it isn't gated by the Go gate).
 - `src/lib/polling.ts` — `usePollingResource`: the load/poll/error scaffold every
   screen shares, plus `POLL_INTERVALS` (the 2000 / 4000 / 5000 ms tiers, defined once)
 - `src/lib/errors.ts` — `errMessage`, the one place a thrown value becomes text
-- `src/lib/format.ts` — durations, costs, ids
-- `src/lib/events.ts` — raw pi event → inspectable trace row
+- `src/lib/format.ts` — durations, costs, ids, and the absolute/relative timestamp labels
+- `src/lib/validate.ts` — validation rules shared by the forms (the env var name rule)
+- `src/lib/useFormSubmit.ts` — the saving/error state and the request wrapper the forms share
+- `src/lib/secrets.ts` — the secret status-to-badge mapping and the canonical stat labels
+- `src/components/FormFooter.tsx` — the Cancel/Save button pair every form ends with
 - `src/pages/Operators.tsx` — the operators configuration screen (inline edit → `PUT /v2/operators/{id}` hot-patch); schedule is editable right on the card (None / Cron / Interval + run input); **Add** a new operator via a create card (`POST /v2/operators`) and **Delete** one per card (`DELETE /v2/operators/{id}` — soft delete, confirmation dialog; the record and its runs survive but are hidden)
-- `src/components/` — Topbar, Panel, Badge, StatusDot, GhostButton, Toggle, EventRow,
-  TriggerPill, SendMessageDialog, CardGrid (the shared `ag-grid` / `ag-card-head` /
-  `ag-stats` markup and the stat rows each entity screen fills in)
+- `src/components/` — Topbar, Panel, Badge, StatusDot, GhostButton, Toggle,
+  TriggerPill, SendMessageDialog, ChatDrawer, SessionCard, FormFooter,
+  CardGrid (the shared `ag-grid` / `ag-card-head` / `ag-stats` markup and the
+  stat rows each entity screen fills in) and SecretsList (the secrets rows with
+  inline value editing)
 - `src/pages/` — Inspector, Operators, Components
 - `src/styles/index.css` — design tokens + component classes (the storyboard's
   palette is the source of truth: `docs/ui-mockups/03-storyboard.html`)
