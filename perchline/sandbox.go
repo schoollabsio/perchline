@@ -69,24 +69,6 @@ func RunStream(ctx context.Context, in io.Reader, out io.Writer, dataDir, piBina
 	return nil
 }
 
-// ProviderEnvVar maps a provider name to the environment variable pi reads for
-// its API key. Perchline uses it to supply only the key an operator declares (least
-// privilege); the runner relies on Perchline having passed that variable in.
-func ProviderEnvVar(provider string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "anthropic":
-		return "ANTHROPIC_API_KEY", true
-	case "openai":
-		return "OPENAI_API_KEY", true
-	case "gemini", "google":
-		return "GEMINI_API_KEY", true
-	case "openrouter":
-		return "OPENROUTER_API_KEY", true
-	default:
-		return "", false
-	}
-}
-
 // providerEnv resolves the API-key env var for an operator: an explicit Provider
 // field wins; otherwise the provider is inferred from the model string
 // (e.g. "anthropic/claude-..." -> "anthropic").

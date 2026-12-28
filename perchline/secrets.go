@@ -22,15 +22,6 @@ func validSecretName(name string) bool {
 	return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`).MatchString(name)
 }
 
-// standardSecretEnvVars are the API-key env vars Perchline passes through to pi
-// for the built-in providers, regardless of which operator uses them.
-var standardSecretEnvVars = []string{
-	"ANTHROPIC_API_KEY",
-	"OPENAI_API_KEY",
-	"GEMINI_API_KEY",
-	"OPENROUTER_API_KEY",
-}
-
 // SeedSecrets is a thin delegation to the SecretsManager collaborator, kept
 // as the boot-time seeding entry point for the CLI and tests.
 func (s *Server) SeedSecrets(ctx context.Context) (int, error) {
