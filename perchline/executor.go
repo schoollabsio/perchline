@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -21,6 +20,9 @@ type executor struct {
 	piBinary   string
 	denoBinary string
 	hub        *eventHub
+	// pi starts the pi sidecar. It is never nil: the wiring layer resolves it to
+	// the production (piadapter-backed) launcher when none was injected.
+	pi PiLauncher
 	// baseURL is the Perchline server URL the delegate extension must reach (e.g.
 	// "http://127.0.0.1:8080" in-process, "http://host.docker.internal:8080" in
 	// container mode). Empty means "not set" — the extension stays inert.
@@ -102,25 +104,25 @@ func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map
 		return
 	}
 
-	client, cmd, err := e.spawnPi(ctx, a, providers)
+	session, err := e.spawnPi(ctx, a, providers)
 	if err != nil {
 		settle(StatusError, "", fmt.Sprintf("spawn pi: %v", err), 0, 0, 0)
 		e.logError("spawn %s: %v", a.ID, err)
 		return
 	}
-	defer func() { _ = cmd.Process.Kill() }()
+	defer func() { _ = session.Kill() }()
 	// Kill pi as soon as the run is cancelled (StopRun) so the event loop unblocks.
 	stopKill := make(chan struct{})
 	defer close(stopKill)
 	go func() {
 		select {
 		case <-ctx.Done():
-			_ = cmd.Process.Kill()
+			_ = session.Kill()
 		case <-stopKill:
 		}
 	}()
 
-	resp, err := client.SendPrompt(ctx, piadapter.Prompt{
+	resp, err := session.SendPrompt(ctx, piadapter.Prompt{
 		Message: firstNonEmpty(strings.TrimSpace(r.Input), a.Prompt),
 	})
 	if err != nil {
@@ -152,7 +154,7 @@ func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map
 		usageCost     float64
 	)
 
-	for ev := range client.Events() {
+	for ev := range session.Events() {
 		switch ev.Type {
 		case piadapter.EventMessageUpdate:
 			var mu struct {
@@ -224,7 +226,7 @@ func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map
 		settle(StatusOK, output, "", usageIn, usageOut, usageCost)
 	default:
 		// pi exited without agent_settled; reap to learn its status.
-		exitErr := client.Wait()
+		exitErr := session.Wait()
 		if exitErr != nil {
 			settle(StatusError, output, fmt.Sprintf("pi exited: %v", exitErr), usageIn, usageOut, usageCost)
 		} else {
@@ -232,8 +234,8 @@ func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map
 		}
 	}
 
-	_ = client.Close()
-	_ = client.Wait() // reap (idempotent)
+	_ = session.Close()
+	_ = session.Wait() // reap (idempotent)
 }
 
 // prepareOperator ensures the operator's on-disk layout exists and writes its pi
@@ -280,8 +282,9 @@ func (e *executor) prepareOperator(a *Operator, providers map[string]CustomProvi
 	return nil
 }
 
-// spawnPi builds the launch env and starts pi.
-func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[string]CustomProvider) (*piadapter.Client, *exec.Cmd, error) {
+// spawnPi builds the launch env and starts pi. It returns the session that
+// drives the sidecar, so the caller never sees the process itself.
+func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[string]CustomProvider) (PiSession, error) {
 	dir := OperatorDir(e.dataDir, a.ID)
 	extPath := filepath.Join(dir, ".pi", "extensions", a.extensionFile())
 
@@ -308,7 +311,7 @@ func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[strin
 	// Resolve the provider explicitly so pi routes to the right backend.
 	provider := resolveProviderForOperator(a.Provider, a.Model)
 
-	cfg := piadapter.LaunchConfig{
+	return e.pi.Start(piadapter.LaunchConfig{
 		Binary:       e.piBinary,
 		Dir:          filepath.Join(dir, "workspace"),
 		Extension:    extPath,
@@ -317,8 +320,7 @@ func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[strin
 		Model:        a.Model,
 		SystemPrompt: operatorSystemPrompt(a),
 		Env:          env,
-	}
-	return piadapter.StartProcess(cfg)
+	})
 }
 
 // operatorEnv passes through the operator's allowed env vars, resolved from the

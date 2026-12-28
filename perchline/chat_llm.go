@@ -121,24 +121,63 @@ func toPersistedTurn(msg openAIMessage, calls []ChatToolCall, results []ChatTool
 	}
 }
 
-// callChatCompletion posts one chat completion request to the provider.
-func callChatCompletion(ctx context.Context, provider CustomProvider, key, model string, msgs []openAIMessage, tools []chatToolDef) (*openAIResponse, error) {
-	endpoint := strings.TrimRight(provider.BaseURL, "/") + "/chat/completions"
-	body, err := json.Marshal(openAIRequest{Model: model, Messages: msgs, Tools: tools})
+// defaultCompletionTimeout bounds one provider call. Completions arrive in
+// one piece (the client is non-streaming), and slow generations — both the
+// tool loop and compaction wait on the whole response — can run for minutes,
+// so the budget is deliberately long; a short timeout would cut off
+// legitimate calls.
+const defaultCompletionTimeout = 10 * time.Minute
+
+// chatCompletionRequest is one outbound completion call: the resolved
+// provider and its key, the model, and the conversation (plus tool definitions)
+// to send.
+type chatCompletionRequest struct {
+	Provider CustomProvider
+	Key      string
+	Model    string
+	Messages []openAIMessage
+	Tools    []chatToolDef
+}
+
+// completionClient posts completion requests to a provider and returns the
+// reply. It is an interface so the session's tool loop and compaction depend
+// on the call, not on the wire mechanism, and tests can inject a fake
+// without an httptest server.
+type completionClient interface {
+	Complete(ctx context.Context, req chatCompletionRequest) (*openAIResponse, error)
+}
+
+// httpCompletionClient is the production completionClient: an explicit,
+// configurable *http.Client (never http.DefaultClient) speaking the
+// OpenAI-compatible wire protocol.
+type httpCompletionClient struct {
+	hc *http.Client
+}
+
+// newHTTPCompletionClient returns the production client, with the documented
+// default timeout for LLM calls.
+func newHTTPCompletionClient() *httpCompletionClient {
+	return &httpCompletionClient{hc: &http.Client{Timeout: defaultCompletionTimeout}}
+}
+
+// Complete posts one chat completion request to the provider.
+func (c *httpCompletionClient) Complete(ctx context.Context, req chatCompletionRequest) (*openAIResponse, error) {
+	endpoint := strings.TrimRight(req.Provider.BaseURL, "/") + "/chat/completions"
+	body, err := json.Marshal(openAIRequest{Model: req.Model, Messages: req.Messages, Tools: req.Tools})
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if provider.AuthHeader {
-		req.Header.Set("Authorization", "Bearer "+key)
+	httpReq.Header.Set("Content-Type", "application/json")
+	if req.Provider.AuthHeader {
+		httpReq.Header.Set("Authorization", "Bearer "+req.Key)
 	} else {
-		req.Header.Set("x-api-key", key)
+		httpReq.Header.Set("x-api-key", req.Key)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := c.hc.Do(httpReq)
 	if err != nil {
 		return nil, err
 	}
