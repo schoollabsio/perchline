@@ -4,29 +4,41 @@ GitHub Actions builds the release artifacts; the Mac deployment script downloads
 and installs them. This keeps the Android/Linux build host separate from the
 macOS runtime without requiring Go on the Mac.
 
-## What CI builds
+## Version and CI builds
 
-Pull requests run `go test -race ./...` and `go vet ./...`, then cross-compile a
-macOS/arm64 binary and upload it as a temporary Actions artifact.
+The root `VERSION` file is the default release version (currently `0.1.0`).
+Pull requests and pushes to `main` run `go test -race ./...` and `go vet ./...`,
+then cross-compile a macOS/arm64 binary and upload it as a temporary Actions
+artifact.
 
-Pushing a `v*` tag also:
+## Publish a release
 
-- publishes `perchline-darwin-arm64` and its SHA-256 checksum as a GitHub Release;
-- builds and pushes a `linux/arm64` image to GHCR;
-- tags that image with the release tag, the short commit SHA, and `latest`.
+1. Bump `VERSION` on `main` and merge that change.
+2. Open **GitHub Actions → Build and release → Run workflow**, select `main`,
+   and click **Run workflow**. The release uses the version in `VERSION`.
+3. To override it for one run, enter a version such as `1.2.4` or `v1.2.4` in
+   the **Version** input before starting the workflow. An override does not
+   modify the `VERSION` file.
 
-The GHCR image is `ghcr.io/<repository-owner>/perchline-base`.
-
-## Cut a release
-
-From a clean checkout with permission to push tags:
+The equivalent CLI commands are:
 
 ```bash
-git tag v1.2.3
-git push origin v1.2.3
+gh workflow run build-release.yml --repo schoollabsio/perchline --ref main
+# Optional one-off override:
+gh workflow run build-release.yml --repo schoollabsio/perchline --ref main -f version=1.2.4
 ```
 
-The tag must already exist when the release job creates the GitHub Release.
+The release job runs only for a manual dispatch on `main`. After the tests,
+binary build, and container-image push succeed, it creates the `v<version>` tag
+at that commit and publishes the GitHub Release. No separate tag push is needed.
+
+The release includes:
+
+- `perchline-darwin-arm64` and its SHA-256 checksum;
+- a `linux/arm64` GHCR image tagged with the release, short commit SHA, and
+  `latest`.
+
+The GHCR image is `ghcr.io/<repository-owner>/perchline-base`.
 
 ## Deploy on enceladus
 
