@@ -33,9 +33,13 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
   const [operators, setOperators] = useState<OperatorView[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
   const [editing, setEditing] = useState(false)
-  // The toggle and delete requests, and the message either can fail with, are
-  // owned by the lib layer: no per-page busy flag and no per-page try/catch.
-  const { saving, error: writeError, run } = useFormSubmit()
+  // The toggle and the delete are two distinct requests, so each one owns its own
+  // in-flight flag and message: the scaffold is still owned by the lib layer, but
+  // a button disables and shows its "…" label only while its own request is in
+  // flight — flipping the Enabled switch never makes the Delete button read
+  // "Deleting…".
+  const { saving: toggleSaving, error: toggleError, run: runToggle } = useFormSubmit()
+  const { saving: deleteSaving, error: deleteError, run: runDelete } = useFormSubmit()
 
   const { data: operator, error: loadError, reload, setData } = usePollingResource(
     () => api.operator(operatorId),
@@ -45,7 +49,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
 
   // The banner shows the most recent failure: a write's own error wins over a
   // load's, because a write is the action the user just took.
-  const error = writeError ?? loadError
+  const error = toggleError ?? deleteError ?? loadError
 
   // The auxiliary lists feed the delegate chips below. They used to refresh whenever
   // the screen's loader changed — and the loader changed with `operatorId` — so the
@@ -65,7 +69,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
 
   const toggleEnable = async () => {
     if (!operator) return
-    await run(async () => {
+    await runToggle(async () => {
       const updated = await api.update(operator.id, { enabled: !operator.enabled })
       setData(updated)
     })
@@ -75,7 +79,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
     if (!operator) return
     const name = operator.name ?? operator.id
     if (!window.confirm(`Delete operator "${name}"? The operator stays in the store but is hidden from the UI — its runs are hidden too.`)) return
-    await run(async () => {
+    await runDelete(async () => {
       await api.delete(operator.id)
       navigate('/operators')
     })
@@ -121,7 +125,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
                     onChange={toggleEnable}
                     label="Enable operator"
                     hideLabel
-                    disabled={saving}
+                    disabled={toggleSaving}
                   />
                 </div>
               )}
@@ -135,8 +139,8 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
                     <button type="button" className="btn-ghost" onClick={() => setEditing(true)}>
                       Edit
                     </button>
-                    <button type="button" className="btn-danger" onClick={deleteOperator} disabled={saving}>
-                      {saving ? 'Deleting…' : 'Delete'}
+                    <button type="button" className="btn-danger" onClick={deleteOperator} disabled={deleteSaving}>
+                      {deleteSaving ? 'Deleting…' : 'Delete'}
                     </button>
                   </>
                 )}

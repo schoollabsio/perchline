@@ -15,8 +15,6 @@ export interface FormSubmit {
   /** Show a message without making a request, for client-side validation and
    *  for a read that failed. */
   fail: (message: string) => void
-  /** Drop the message, because a later request succeeded. */
-  clear: () => void
   /**
    * Run a request: sets `saving`, clears any earlier message, turns a thrown
    * value into one, and always clears `saving` when it settles.
@@ -35,7 +33,6 @@ export function useFormSubmit(): FormSubmit {
   const [error, setError] = useState<string | null>(null)
 
   const fail = useCallback((message: string) => setError(message), [])
-  const clear = useCallback(() => setError(null), [])
 
   const run = useCallback(async (task: () => Promise<void>) => {
     setSaving(true)
@@ -49,5 +46,5 @@ export function useFormSubmit(): FormSubmit {
     }
   }, [])
 
-  return { saving, error, fail, clear, run }
+  return { saving, error, fail, run }
 }
