@@ -58,7 +58,10 @@ dev server inherently serves it (it isn't gated by the Go gate).
   name imports it instead of carrying its own copy
 - `src/lib/useFormSubmit.ts` — the in-flight flag, the message and the request
   wrapper every screen's action shares: a form's save, a detail page's delete /
-  reset / stop
+  reset / stop. `useFormSubmit` is one flag and one message for a screen with a
+  single request; `useFormActions` is one flag per action and one message for the
+  screen that owns more than one, so a request that starts always takes the banner
+  and the most recent failure is the one it shows
 - `src/lib/useTimedConfirm.ts` — the "click again to confirm" gate and its
   auto-cancel window, so no screen carries its own timer
 - `src/lib/secrets.ts` — the secret vocabulary: status → badge mapping, the
