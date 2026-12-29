@@ -1,4 +1,18 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+
+/* ---- where to look for class names ----
+ *
+ * Class names come from the app's own markup and nothing else. Tailwind's
+ * automatic source detection walks the project directory, which includes the
+ * committed build output in ../dist, so a rebuild read its own previous
+ * stylesheet back as input and re-emitted the class names it found there —
+ * `transition`, `resize`, `filter` and friends, which appear in the emitted CSS
+ * as property names rather than as classes. The bundle grew a rule or two on
+ * every build, and the committed output depended on whether ../dist happened to
+ * be clean. Declaring the sources explicitly makes the build a function of the
+ * source tree alone. */
+@source "../../index.html";
+@source "../**/*.{ts,tsx}";
 
 /* ---- bundled fonts (offline) — same woff2 the storyboards use ---- */
 @font-face {
