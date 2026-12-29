@@ -33,9 +33,14 @@ export interface GridCardProps {
   nameMono?: boolean
 }
 
-/** Grid — the card grid wrapper. */
-export function Grid({ children }: { children: ReactNode }) {
-  return <div className="ag-grid">{children}</div>
+/**
+ * Grid — the card grid wrapper. The class list defaults to the shared grid; a
+ * screen that needs different column behavior (the operators grid, which drops
+ * to one column at phone widths and uses the standard breakpoints) passes its
+ * own utility classes instead.
+ */
+export function Grid({ children, className = 'ag-grid' }: { children: ReactNode; className?: string }) {
+  return <div className={className}>{children}</div>
 }
 
 /**
