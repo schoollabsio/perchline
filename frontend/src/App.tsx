@@ -58,7 +58,7 @@ export default function App() {
 
   return (
     <div
-      className={`flex h-screen min-h-0 flex-col transition-[padding] ${chatOpen ? 'sm:pr-[420px]' : ''}`}
+      className={`flex h-screen min-h-0 flex-col transition-[padding] ${chatOpen ? 'xl:pr-[420px]' : ''}`}
     >
       {route !== 'library' && (
         <Topbar onMessage={route === 'inspector' ? () => setSendOpen(true) : undefined} onChat={() => setChatOpen(true)} />

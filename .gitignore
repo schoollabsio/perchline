@@ -35,3 +35,7 @@ coverage.out
 node_modules/
 # NOTE: frontend/dist/ is committed — it is what the Go binary embeds.
 # Rebuild it with `npm run build` inside frontend/ when you change the UI.
+
+# --- Playwright responsive checks ---
+frontend/test-results/
+frontend/playwright-report/
