@@ -382,6 +382,15 @@ body {
 .provider-add-model { align-self: flex-start; height: 26px; font-size: 11px; }
 
 /* ---- chat markdown + tool chips (shared by the drawer and run-detail session cards) ---- */
+/* message rows — the run-detail session cards (SessionCard) render these classes */
+.chat-msg { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
+.chat-msg.user { align-items: flex-end; }
+.chat-msg.assistant { align-items: stretch; }
+.chat-msg-body { max-width: 88%; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.chat-msg.user .chat-msg-body { background: var(--color-accent); color: #17332E; border-bottom-right-radius: 4px; }
+.chat-msg.assistant .chat-msg-body { max-width: 100%; padding: 0; background: transparent; color: var(--color-bright); }
+.chat-error { align-self: stretch; padding: 8px 10px; border: 1px solid rgba(255, 120, 120, 0.4); background: rgba(255, 120, 120, 0.08); color: #ffb3b3; border-radius: 10px; font-size: 12px; }
+
 /* assistant markdown (full-width, no bubble) */
 .chat-md { max-width: 100%; font-size: 13.5px; line-height: 1.6; color: var(--color-bright); word-break: break-word; }
 .chat-md p { margin: 0 0 10px; }

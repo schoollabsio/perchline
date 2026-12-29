@@ -81,14 +81,14 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[rgba(18,24,29,0.66)] p-5 backdrop-blur-[3px]"
+      className="fixed inset-0 z-50 flex justify-center overflow-y-auto bg-[rgba(18,24,29,0.66)] p-5 backdrop-blur-[3px]"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Send a message"
-        className="flex w-full max-w-[460px] flex-col gap-2.5 rounded-[10px] border border-line bg-panel px-5 pt-5 pb-4 shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
+        className="my-auto flex w-full max-w-[460px] flex-col gap-2.5 rounded-[10px] border border-line bg-panel px-5 pt-5 pb-4 shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
       >
         <div className="mb-0.5 flex items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
@@ -99,7 +99,7 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="h-[30px] w-[30px] shrink-0 rounded-md border border-line-2 bg-transparent text-[17px] leading-none text-dim transition-colors hover:bg-panel-2 hover:text-bright"
+            className="h-[30px] w-[30px] shrink-0 cursor-pointer rounded-md border border-line-2 bg-transparent text-[17px] leading-none text-dim transition-colors hover:bg-panel-2 hover:text-bright"
           >
             ×
           </button>

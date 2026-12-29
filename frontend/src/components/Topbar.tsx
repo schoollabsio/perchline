@@ -41,7 +41,7 @@ export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?:
             key={t.to}
             type="button"
             onClick={() => navigate(t.to)}
-            className={`shrink-0 whitespace-nowrap rounded-full px-[15px] py-2 text-[13px] font-semibold tracking-[0.01em] transition-colors ${
+            className={`shrink-0 cursor-pointer whitespace-nowrap rounded-full px-[15px] py-2 text-[13px] font-semibold tracking-[0.01em] transition-colors ${
               t.active ? 'bg-panel-2 text-bright' : 'text-dim hover:text-text'
             }`}
           >
@@ -59,7 +59,7 @@ export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?:
           onClick={onChat}
           title="AI assistant"
           aria-label="AI assistant"
-          className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-line bg-[#1c232b] px-3.5 text-xs font-semibold text-[#e9eef1] transition-[filter] hover:brightness-110"
+          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-line bg-[#1c232b] px-3.5 text-xs font-semibold text-[#e9eef1] transition-[filter] hover:brightness-110"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -71,7 +71,7 @@ export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?:
         <button
           type="button"
           onClick={onMessage}
-          className="inline-flex h-[38px] shrink-0 items-center rounded-full bg-accent px-[18px] text-xs font-bold tracking-[0.05em] text-[#17332E] shadow-[0_0_14px_rgba(178,237,223,0.28)] transition-[filter] hover:brightness-110"
+          className="inline-flex h-[38px] shrink-0 cursor-pointer items-center rounded-full bg-accent px-[18px] text-xs font-bold tracking-[0.05em] text-[#17332E] shadow-[0_0_14px_rgba(178,237,223,0.28)] transition-[filter] hover:brightness-110"
         >
           + Invoke
         </button>

@@ -137,7 +137,7 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
             type="button"
             title="Reset chat"
             onClick={onReset}
-            className="h-[30px] rounded-lg border border-line bg-transparent px-2.5 text-xs text-dim transition-colors hover:border-accent hover:text-bright"
+            className="h-[30px] cursor-pointer rounded-lg border border-line bg-transparent px-2.5 text-xs text-dim transition-colors hover:border-accent hover:text-bright"
           >
             Reset
           </button>
@@ -145,7 +145,7 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
             type="button"
             title="Close"
             onClick={onClose}
-            className="h-[30px] rounded-lg border border-line bg-transparent px-2.5 text-xs text-dim transition-colors hover:border-accent hover:text-bright"
+            className="h-[30px] cursor-pointer rounded-lg border border-line bg-transparent px-2.5 text-xs text-dim transition-colors hover:border-accent hover:text-bright"
           >
             ✕
           </button>
@@ -230,7 +230,7 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
           type="button"
           onClick={send}
           disabled={streaming || !draft.trim() || !provider || !model}
-          className="h-10 rounded-[10px] bg-accent px-4 text-xs font-bold text-[#17332E] disabled:cursor-not-allowed disabled:opacity-45"
+          className="h-10 cursor-pointer rounded-[10px] bg-accent px-4 text-xs font-bold text-[#17332E] disabled:cursor-not-allowed disabled:opacity-45"
         >
           Send
         </button>
@@ -268,7 +268,7 @@ function ToolRow({ tool, expanded, onToggle }: { tool: { id: string; name: strin
         type="button"
         onClick={onToggle}
         title="Show details"
-        className="flex w-full items-center gap-2 rounded-lg border border-line bg-bg-2 px-2.5 py-1.5 text-left text-[11px] text-dim transition-colors hover:border-accent hover:text-bright"
+        className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-line bg-bg-2 px-2.5 py-1.5 text-left text-[11px] text-dim transition-colors hover:border-accent hover:text-bright"
       >
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
         <span>{tool.description || tool.name || 'tool'}</span>
@@ -299,7 +299,7 @@ function ProposalCard({ proposal, onApprove }: { proposal: Proposal; onApprove: 
         </span>
         <span className="font-mono text-[11px] text-dim">{proposal.target}</span>
       </div>
-      <button type="button" onClick={() => setExpanded((e) => !e)} className="border-0 bg-none p-0 text-left font-sans text-[13px] text-bright">
+      <button type="button" onClick={() => setExpanded((e) => !e)} className="cursor-pointer border-0 bg-none p-0 text-left font-sans text-[13px] text-bright">
         {proposal.description}
       </button>
       {expanded && (
@@ -314,14 +314,14 @@ function ProposalCard({ proposal, onApprove }: { proposal: Proposal; onApprove: 
             <button
               type="button"
               onClick={() => onApprove('apply')}
-              className="rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-[#17332E]"
+              className="cursor-pointer rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-[#17332E]"
             >
               Apply
             </button>
             <button
               type="button"
               onClick={() => onApprove('reject')}
-              className="rounded-lg border border-line bg-transparent px-3.5 py-1.5 text-xs text-dim"
+              className="cursor-pointer rounded-lg border border-line bg-transparent px-3.5 py-1.5 text-xs text-dim"
             >
               Reject
             </button>
