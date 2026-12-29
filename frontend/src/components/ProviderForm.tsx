@@ -36,6 +36,18 @@ const modelControlBase =
 /** One model-editor row: stacks to one column below md, five columns from md up. */
 const modelRowCls = 'grid grid-cols-1 gap-1.5 items-center md:grid-cols-[1.4fr_1.2fr_0.8fr_0.8fr_26px]'
 
+/** The model-editor buttons, styled entirely with utilities. A shared stylesheet
+ *  class (`.btn-ghost`) was deliberately not reused here: unlayered rules beat
+ *  the `@layer utilities` cascade, so it silently overrode the sizing and type
+ *  utilities below (`height: 40px`, `padding: 0 16px`, 14px Inter). Pure
+ *  utilities keep the buttons inside their grid tracks — 26px square remove
+ *  button in the last track from md up, 11px monospace "+ model" button. */
+const modelButtonBase =
+  'inline-flex cursor-pointer items-center justify-center rounded-md border border-line-2 bg-transparent text-text transition-[color,border-color,background] duration-150 hover:border-dim hover:text-bright'
+
+/** The remove-model button: a 26px square that fits its 26px grid track. */
+const removeModelBtnCls = `${modelButtonBase} h-[26px] min-w-[26px] px-0 py-0 text-sm font-bold leading-none tracking-[0.03em]`
+
 interface ModelDraft {
   id: string
   name: string
@@ -266,7 +278,7 @@ export function ProviderForm({
               />
               <button
                 type="button"
-                className="btn-ghost h-[26px] min-w-[26px] justify-center px-0 py-0 text-sm leading-none"
+                className={removeModelBtnCls}
                 onClick={() => removeModel(i)}
                 aria-label="Remove model"
               >
@@ -277,7 +289,7 @@ export function ProviderForm({
         </div>
         <button
           type="button"
-          className="btn-ghost mt-1.5 self-start font-mono text-[11px] tracking-[0.06em]"
+          className={`${modelButtonBase} mt-1.5 h-[26px] self-start px-4 font-mono text-[11px] font-bold tracking-[0.06em]`}
           onClick={addModel}
         >
           + model
