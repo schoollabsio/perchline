@@ -151,10 +151,21 @@ func TestCustomProviderEnv(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 
+	// envFor runs CustomProviderEnv against the shared registry and fails the
+	// test on an infrastructure error, so only the entry assertions remain.
+	envFor := func(s perchline.SecretStore, provider string) []string {
+		t.Helper()
+		env, err := perchline.CustomProviderEnv(ctx, s, radianceRegistry(), provider)
+		if err != nil {
+			t.Fatalf("CustomProviderEnv: %v", err)
+		}
+		return env
+	}
+
 	if err := st.SeedSecret(ctx, "RADIANCE_API_KEY", "env-value-never-written"); err != nil {
 		t.Fatal(err)
 	}
-	env := perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	env := envFor(st, "radiance")
 	var found bool
 	for _, e := range env {
 		if e == "RADIANCE_API_KEY=env-value-never-written" {
@@ -169,7 +180,7 @@ func TestCustomProviderEnv(t *testing.T) {
 	if err := st.SetSecret(ctx, "RADIANCE_API_KEY", "manual-value-override"); err != nil {
 		t.Fatal(err)
 	}
-	env = perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	env = envFor(st, "radiance")
 	found = false
 	for _, e := range env {
 		if e == "RADIANCE_API_KEY=manual-value-override" {
@@ -184,7 +195,7 @@ func TestCustomProviderEnv(t *testing.T) {
 	if err := st.DeleteSecret(ctx, "RADIANCE_API_KEY"); err != nil {
 		t.Fatal(err)
 	}
-	env = perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	env = envFor(st, "radiance")
 	found = false
 	for _, e := range env {
 		if e == "RADIANCE_API_KEY=env-value-never-written" {
@@ -197,12 +208,12 @@ func TestCustomProviderEnv(t *testing.T) {
 
 	// Missing env var -> omit, never leak an empty value.
 	st2 := store.NewMemory()
-	if env := perchline.CustomProviderEnv(ctx, st2, radianceRegistry(), "radiance"); len(env) != 0 {
+	if env := envFor(st2, "radiance"); len(env) != 0 {
 		t.Fatalf("env = %v, want empty", env)
 	}
 
 	// Unknown provider -> no env at all.
-	if env := perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "nonexistent"); len(env) != 0 {
+	if env := envFor(st, "nonexistent"); len(env) != 0 {
 		t.Fatalf("env = %v, want empty", env)
 	}
 }

@@ -180,14 +180,23 @@ type RunStore interface {
 // write and simply does not exist until then, so absence is reported through
 // the return values, never through an error. Every mutation method here is an
 // upsert (or an idempotent no-op), and an unknown name is not an error.
+// ResolveSecret keeps that shape but adds an error channel, so the two failure
+// modes stay distinct: a name that simply has no stored value resolves to
+// ("", false, nil), while a failed database query or an undecryptable
+// ciphertext is a genuine infrastructure failure that propagates as an
+// ordinary error (with an empty value and found=false) instead of
+// masquerading as an absent secret.
 type SecretStore interface {
 	// ListSecrets returns metadata for every stored name, ordered by name.
 	// An empty registry yields an empty list, never an error.
 	ListSecrets(ctx context.Context) ([]SecretMeta, error)
 	// ResolveSecret returns the effective value for name — the manual override
 	// if one is set, otherwise the environment-seeded value. An unknown name
-	// (or an undecryptable row) is reported as ("", false), never as an error.
-	ResolveSecret(ctx context.Context, name string) (string, bool)
+	// (or a row whose ciphers are both empty) is reported as ("", false, nil),
+	// never as an error. A failed database query or an undecryptable
+	// ciphertext propagates as an ordinary infrastructure error, with the
+	// value empty and found=false.
+	ResolveSecret(ctx context.Context, name string) (value string, found bool, err error)
 	// SeedSecret inserts the environment-seeded value only when the name is
 	// not yet stored: stored values win, and a second seed is a no-op, not a
 	// conflict.
@@ -232,8 +241,10 @@ type SecretStore interface {
 // The secret methods follow their own, upsert-shaped semantics rather than
 // the not-found/conflict sentinels: SeedSecret is a no-op on a stored name,
 // SetSecret upserts the manual value, DeleteSecret is idempotent (an unknown
-// name returns nil), and ResolveSecret reports absence through its bool
-// return. See SecretStore for the per-method contract.
+// name returns nil), and ResolveSecret reports absence through its bool return
+// while propagating infrastructure failures (a failed query, an undecryptable
+// ciphertext) as an ordinary error. See SecretStore for the per-method
+// contract.
 //
 // The typed sentinels are the only errors a caller can codes against; their
 // message text is not a contract. Any other error a method returns (a failed
