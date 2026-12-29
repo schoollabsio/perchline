@@ -33,7 +33,7 @@ export function Operators() {
         </span>
         <button
           type="button"
-          className="ml-auto h-[34px] shrink-0 rounded-md border-0 bg-accent px-[15px] font-sans text-xs font-bold text-[#17332E] shadow-[0_0_14px_rgba(178,237,223,0.22)] transition-[filter] hover:brightness-110"
+          className="cursor-pointer ml-auto h-[34px] shrink-0 rounded-md border-0 bg-accent px-[15px] font-sans text-xs font-bold text-[#17332E] shadow-[0_0_14px_rgba(178,237,223,0.22)] transition-[filter] hover:brightness-110"
           onClick={() => setCreating(true)}
         >
           + Add operator
