@@ -56,8 +56,17 @@ dev server inherently serves it (it isn't gated by the Go gate).
 - `src/lib/envVarName.ts` — the one client-side rule for "what is a valid env var
   name" (pattern + 127-character cap) and its message; every form that asks for a
   name imports it instead of carrying its own copy
-- `src/lib/useFormSubmit.ts` — the saving/error state and the request wrapper the forms share
-- `src/lib/secrets.ts` — the secret status-to-badge mapping and the canonical stat labels
+- `src/lib/useFormSubmit.ts` — the in-flight flag, the message and the request
+  wrapper every screen's action shares: a form's save, a detail page's delete /
+  reset / stop. `useFormSubmit` is one flag and one message for a screen with a
+  single request; `useFormActions` is one flag per action and one message for the
+  screen that owns more than one, so a request that starts always takes the banner
+  and the most recent failure is the one it shows
+- `src/lib/useTimedConfirm.ts` — the "click again to confirm" gate and its
+  auto-cancel window, so no screen carries its own timer
+- `src/lib/secrets.ts` — the secret vocabulary: status → badge mapping, the
+  "From env" / "Manual" stat labels and the "which operators declare this
+  secret" rule
 - `src/components/FormFooter.tsx` — the Cancel/Save button pair every form ends with
 - `src/pages/Operators.tsx` — the operators configuration screen (inline edit → `PUT /v2/operators/{id}` hot-patch); schedule is editable right on the card (None / Cron / Interval + run input); **Add** a new operator via a create card (`POST /v2/operators`) and **Delete** one per card (`DELETE /v2/operators/{id}` — soft delete, confirmation dialog; the record and its runs survive but are hidden)
 - `src/components/` — Topbar, Panel, Badge, StatusDot, GhostButton, Toggle,

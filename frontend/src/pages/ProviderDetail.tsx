@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { api } from '../lib/api'
-import { errMessage } from '../lib/errors'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { useFormSubmit } from '../lib/useFormSubmit'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
 import { ProviderForm } from '../components/ProviderForm'
@@ -14,28 +14,29 @@ function formatContext(n?: number): string {
 
 export function ProviderDetail({ providerName }: { providerName: string }) {
   const [editing, setEditing] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  // The delete request and the message it can fail with, owned by the lib layer:
+  // no per-page busy flag and no per-page try/catch.
+  const { saving, error: writeError, run } = useFormSubmit()
 
-  const { data: provider, error, reload, setError } = usePollingResource(
+  const { data: provider, error: loadError, reload } = usePollingResource(
     () => api.provider(providerName),
     POLL_INTERVALS.normal,
     { deps: [providerName], clearOnError: true },
   )
+
+  // The banner shows the most recent failure: a write's own error wins over a
+  // load's, because a write is the action the user just took.
+  const error = writeError ?? loadError
 
   const inUse = provider?.in_use_by ?? []
 
   const deleteProvider = async () => {
     if (!provider || inUse.length > 0) return
     if (!window.confirm(`Delete provider "${provider.name}"? Operators referencing it will fail to launch.`)) return
-    setDeleting(true)
-    setError(null)
-    try {
+    await run(async () => {
       await api.deleteProvider(provider.name)
       navigate('/providers')
-    } catch (e) {
-      setError(errMessage(e))
-      setDeleting(false)
-    }
+    })
   }
 
   const name = provider?.name ?? providerName
@@ -79,10 +80,10 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
                       type="button"
                       className="btn-danger"
                       onClick={deleteProvider}
-                      disabled={deleting || inUse.length > 0}
+                      disabled={saving || inUse.length > 0}
                       title={inUse.length > 0 ? `In use by ${inUse.join(', ')}` : undefined}
                     >
-                      {deleting ? 'Deleting…' : 'Delete'}
+                      {saving ? 'Deleting…' : 'Delete'}
                     </button>
                   </>
                 )}

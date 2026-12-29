@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from '../lib/api'
-import { errMessage } from '../lib/errors'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
-import { secretBadge, secretStatLabels, secretStatValue } from '../lib/secrets'
+import { operatorsReferencingSecret, secretBadge, secretStatLabels, secretStatValue } from '../lib/secrets'
+import { useFormSubmit } from '../lib/useFormSubmit'
+import { useTimedConfirm } from '../lib/useTimedConfirm'
 import { stampOf } from '../lib/format'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
@@ -12,10 +13,8 @@ import { Badge } from '../components/Badge'
 
 export function SecretDetail({ secretName }: { secretName: string }) {
   const [editing, setEditing] = useState(false)
-  const [confirmingReset, setConfirmingReset] = useState(false)
-  const [resetting, setResetting] = useState(false)
 
-  const { data, error, reload, setError } = usePollingResource(
+  const { data, error: loadError, reload } = usePollingResource(
     async () => {
       const [secrets, operators] = await Promise.all([api.secrets(), api.operators()])
       return { secret: secrets.find((s) => s.name === secretName) ?? null, operators }
@@ -27,25 +26,23 @@ export function SecretDetail({ secretName }: { secretName: string }) {
   const secret = data?.secret ?? null
   const operators = data?.operators ?? []
 
-  useEffect(() => {
-    if (!confirmingReset) return
-    const t = setTimeout(() => setConfirmingReset(false), 5000)
-    return () => clearTimeout(t)
-  }, [confirmingReset])
+  // The reset request and the message it can fail with, owned by the lib layer:
+  // no per-page busy flag and no per-page try/catch.
+  const { saving, error: writeError, run } = useFormSubmit()
+  // The reset is destructive, so it asks first — and the ask gives up on its own.
+  const { pending, arm, cancel, fire } = useTimedConfirm()
 
-  const referencedBy = operators.filter((a) => a.permissions?.env?.includes(secretName)).map((a) => a.id)
+  // The banner shows the most recent failure: a write's own error wins over a
+  // load's, because a write is the action the user just took.
+  const error = writeError ?? loadError
+
+  const referencedBy = operatorsReferencingSecret(operators, secretName)
 
   const reset = async () => {
-    setConfirmingReset(false)
-    setResetting(true)
-    setError(null)
-    try {
+    await run(async () => {
       await api.deleteSecret(secretName)
       navigate('/secrets')
-    } catch (e) {
-      setError(errMessage(e))
-      setResetting(false)
-    }
+    })
   }
 
   const { kind: badgeKind, text: badgeText } = secretBadge(secret)
@@ -87,8 +84,8 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                     <button type="button" className="btn-ghost" onClick={() => setEditing(true)}>
                       {secret.has_manual ? 'Replace' : 'Override'}
                     </button>
-                    {secret.has_manual && !confirmingReset && (
-                      <button type="button" className="btn-danger" onClick={() => setConfirmingReset(true)} disabled={resetting}>
+                    {secret.has_manual && !pending && (
+                      <button type="button" className="btn-danger" onClick={arm} disabled={saving}>
                         Reset
                       </button>
                     )}
@@ -110,7 +107,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                 onCancel={() => setEditing(false)}
               />
             </div>
-          ) : confirmingReset ? (
+          ) : pending ? (
             <div className="agent-edit-area">
               <div className="agent-form">
                 <label>
@@ -121,11 +118,11 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                   </span>
                 </label>
                 <div className="agent-form-footer">
-                  <button type="button" className="btn-ghost" onClick={() => setConfirmingReset(false)} disabled={resetting}>
+                  <button type="button" className="btn-ghost" onClick={cancel} disabled={saving}>
                     Cancel
                   </button>
-                  <button type="button" className="btn-danger" onClick={reset} disabled={resetting}>
-                    {resetting ? '…' : 'Confirm reset'}
+                  <button type="button" className="btn-danger" onClick={() => fire(reset)} disabled={saving}>
+                    {saving ? '…' : 'Confirm reset'}
                   </button>
                 </div>
               </div>

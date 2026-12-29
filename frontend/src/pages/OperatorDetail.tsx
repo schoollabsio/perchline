@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
-import { errMessage } from '../lib/errors'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
+import { useFormActions } from '../lib/useFormSubmit'
 import { Avatar } from '../components/library/Avatar'
 import { scheduleLabel } from '../lib/operators'
 import { navigate } from '../lib/router'
@@ -33,13 +33,23 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
   const [operators, setOperators] = useState<OperatorView[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
   const [editing, setEditing] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  // The toggle and the delete are two distinct requests, so each one owns its own
+  // in-flight flag: a button disables and shows its "…" label only while its own
+  // request is in flight — flipping the Enabled switch never makes the Delete button
+  // read "Deleting…". The message is shared, though, because the screen has one
+  // banner: a request that starts drops the message the earlier one left, so the
+  // banner always shows the failure of the request the user took last.
+  const { saving, error: writeError, run } = useFormActions<'toggle' | 'delete'>()
 
-  const { data: operator, error, reload, setError, setData } = usePollingResource(
+  const { data: operator, error: loadError, reload, setData } = usePollingResource(
     () => api.operator(operatorId),
     POLL_INTERVALS.normal,
     { deps: [operatorId], clearOnError: true },
   )
+
+  // The banner shows the most recent failure: a write's own error wins over a
+  // load's, because a write is the action the user just took.
+  const error = writeError ?? loadError
 
   // The auxiliary lists feed the delegate chips below. They used to refresh whenever
   // the screen's loader changed — and the loader changed with `operatorId` — so the
@@ -59,26 +69,20 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
 
   const toggleEnable = async () => {
     if (!operator) return
-    try {
+    await run('toggle', async () => {
       const updated = await api.update(operator.id, { enabled: !operator.enabled })
       setData(updated)
-    } catch (e) {
-      setError(errMessage(e))
-    }
+    })
   }
 
   const deleteOperator = async () => {
     if (!operator) return
     const name = operator.name ?? operator.id
     if (!window.confirm(`Delete operator "${name}"? The operator stays in the store but is hidden from the UI — its runs are hidden too.`)) return
-    setDeleting(true)
-    try {
+    await run('delete', async () => {
       await api.delete(operator.id)
       navigate('/operators')
-    } catch (e) {
-      setError(errMessage(e))
-      setDeleting(false)
-    }
+    })
   }
 
   const name = operator?.name ?? operator?.id ?? 'Operator'
@@ -116,7 +120,13 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
               {!editing && (
                 <div className="switch-row">
                   <span className="switch-label">Enabled</span>
-                  <Switch checked={!!operator.enabled} onChange={toggleEnable} label="Enable operator" hideLabel />
+                  <Switch
+                    checked={!!operator.enabled}
+                    onChange={toggleEnable}
+                    label="Enable operator"
+                    hideLabel
+                    disabled={saving('toggle')}
+                  />
                 </div>
               )}
               <div className="hero-actions">
@@ -129,8 +139,8 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
                     <button type="button" className="btn-ghost" onClick={() => setEditing(true)}>
                       Edit
                     </button>
-                    <button type="button" className="btn-danger" onClick={deleteOperator} disabled={deleting}>
-                      {deleting ? 'Deleting…' : 'Delete'}
+                    <button type="button" className="btn-danger" onClick={deleteOperator} disabled={saving('delete')}>
+                      {saving('delete') ? 'Deleting…' : 'Delete'}
                     </button>
                   </>
                 )}

@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { api } from '../lib/api'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
+import { operatorsReferencingSecret } from '../lib/secrets'
 import { SecretsList } from '../components/SecretsList'
 import { SecretForm } from '../components/SecretForm'
 import { navigate } from '../lib/router'
@@ -21,14 +22,10 @@ export function Secrets() {
   const secrets = data?.secrets ?? null
   const operators = data?.operators ?? []
 
+  // The "who declares this secret" rule is owned by the lib layer, so the list page
+  // and the detail page cannot drift into counting different operators.
   const referencedBy = useCallback(
-    (name: string): string[] => {
-      const out: string[] = []
-      for (const a of operators) {
-        if (a.permissions?.env?.includes(name)) out.push(a.id)
-      }
-      return out
-    },
+    (name: string): string[] => operatorsReferencingSecret(operators, name),
     [operators],
   )
 

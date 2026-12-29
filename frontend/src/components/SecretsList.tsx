@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { api, type Secret } from '../lib/api'
+import { errMessage } from '../lib/errors'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { secretBadge, secretStatus } from '../lib/secrets'
 import { relTimeOf, timeMs } from '../lib/format'
-import { errMessage } from '../lib/errors'
 import { Avatar } from './library/Avatar'
 import { Badge } from './Badge'
 
