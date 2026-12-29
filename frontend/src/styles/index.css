@@ -682,3 +682,15 @@ body {
   .sl-toolbar { flex-wrap: wrap; }
   .sl-count { margin-left: 0; }
 }
+
+/* ---- small screens: keep the shell and overlays usable down to 375px ---- */
+@media (max-width: 900px) {
+  .topbar { gap: 12px; padding: 0 14px; }
+  .brand-name { display: none; }
+  .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .env-pill { display: none; }
+  .spacer-r { display: none; }
+  /* The drawer covers the page instead of reserving a 420px side column. */
+  .shell.has-chat { padding-right: 0; }
+}

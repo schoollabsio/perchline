@@ -1,0 +1,40 @@
+name: Responsive UI checks
+
+# Structural Playwright checks (fixed viewport widths, mocked /v2 fixtures) that
+# keep the shell, chat drawer, and send-message dialog usable on small screens.
+# Runs on every pull request; no backend required.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  responsive:
+    name: Playwright layout checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Playwright browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run responsive layout checks
+        working-directory: frontend
+        run: npm run test:responsive
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: responsive-test-results
+          path: frontend/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
