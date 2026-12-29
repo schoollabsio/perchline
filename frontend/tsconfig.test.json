@@ -1,0 +1,16 @@
+{
+  // Type-checks the Node-side files the browser tsconfig intentionally skips:
+  // the Playwright specs, the Playwright config, and the Vite/Vitest configs.
+  // The build itself only type-checks src (see tsconfig.json); this covers the
+  // test tooling, which runs under Node and therefore needs @types/node.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "vite.config.ts",
+    "vitest.config.ts",
+    "playwright.config.ts",
+    "tests"
+  ]
+}
