@@ -256,22 +256,6 @@ body {
 .btn-danger:hover:not(:disabled) { border-color: rgba(255, 122, 122, 0.65); background: rgba(255, 122, 122, 0.14); }
 .btn-danger:disabled { opacity: 0.4; cursor: not-allowed; }
 
-/* ---- inspector: timeline ---- */
-.tl-rail { position: relative; display: flex; flex-direction: column; padding: 4px 0; }
-.tl-rail::before { content: ""; position: absolute; left: 110px; top: 6px; bottom: 6px; width: 2px; background: var(--color-line); z-index: 0; }
-.tl-row { display: grid; grid-template-columns: 74px 1fr; gap: 10px; align-items: center; padding: 7px 10px; text-decoration: none; color: inherit; background: transparent; border: 0; cursor: pointer; text-align: left; border-radius: 6px; position: relative; z-index: 1; transition: background 150ms ease; }
-.tl-row:hover { background: var(--color-panel-2); }
-.tl-time { font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--color-bright); font-variant-numeric: tabular-nums; }
-.tl-body { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.tl-t1 { font-family: var(--font-sans); font-size: 13.5px; font-weight: 600; color: var(--color-bright); letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.tl-rmeta { margin-left: auto; display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
-.tl-ago { font-family: var(--font-mono); font-size: 10.5px; color: var(--color-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
-
-/* ---- inspector: lazy timeline ---- */
-.tl-sentinel { min-height: 12px; display: flex; justify-content: center; align-items: center; }
-.tl-loading { font-family: var(--font-mono); font-size: 10.5px; color: var(--color-dim); }
-.tl-end { text-align: center; font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-dim); padding: 6px 0 4px; }
-
 /* ---- inspector: section heading + agent grid ---- */
 .sect-title { display: flex; align-items: center; gap: 12px; padding: 2px 2px 0; }
 .sect-title h2 { margin: 0; font-family: var(--font-display); font-size: 14px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-bright); }
