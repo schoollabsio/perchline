@@ -486,7 +486,10 @@ func TestStoreConformanceListingMethodsUnknownID(t *testing.T) {
 // rather than registry-shaped. SeedSecret is a no-op on a stored name, SetSecret
 // upserts the manual value, DeleteSecret clears the manual override and is
 // idempotent (an unknown name returns nil), and ResolveSecret reports absence
-// through its bool return — no method reports a missing name with an error.
+// through its bool return — no mutation method reports a missing name with an
+// error. A failed query or an undecryptable ciphertext, on the other hand, is a
+// genuine infrastructure failure: ResolveSecret propagates it as an ordinary
+// error with an empty value and found=false, never as an absent secret.
 func TestStoreConformanceSecretsDomain(t *testing.T) {
 	for _, impl := range conformanceStores(t) {
 		t.Run(impl.name, func(t *testing.T) {
@@ -494,9 +497,19 @@ func TestStoreConformanceSecretsDomain(t *testing.T) {
 			defer done()
 			ctx := context.Background()
 
+			// resolve is the conformance call shape: absence is ("", false, nil).
+			resolve := func(name string) (string, bool) {
+				t.Helper()
+				v, found, err := st.ResolveSecret(ctx, name)
+				if err != nil {
+					t.Fatalf("ResolveSecret(%q): unexpected error %v", name, err)
+				}
+				return v, found
+			}
+
 			// An unknown name resolves to absence, never an error, and the
 			// registry starts empty.
-			if v, ok := st.ResolveSecret(ctx, "GHOST_TOKEN"); ok || v != "" {
+			if v, ok := resolve("GHOST_TOKEN"); ok || v != "" {
 				t.Fatalf("ResolveSecret on unknown name = (%q, %t), want (\"\", false)", v, ok)
 			}
 
@@ -504,14 +517,14 @@ func TestStoreConformanceSecretsDomain(t *testing.T) {
 			if err := st.SeedSecret(ctx, "SEED_TOKEN", "env-value"); err != nil {
 				t.Fatalf("seed secret: %v", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "env-value" {
+			if v, ok := resolve("SEED_TOKEN"); !ok || v != "env-value" {
 				t.Fatalf("ResolveSecret after seed = (%q, %t), want (env-value, true)", v, ok)
 			}
 			// ... and is a no-op when the name is already stored: stored wins.
 			if err := st.SeedSecret(ctx, "SEED_TOKEN", "replacement"); err != nil {
 				t.Fatalf("second seed: %v", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "env-value" {
+			if v, ok := resolve("SEED_TOKEN"); !ok || v != "env-value" {
 				t.Fatalf("second seed overwrote the stored value: (%q, %t), want (env-value, true)", v, ok)
 			}
 
@@ -523,7 +536,7 @@ func TestStoreConformanceSecretsDomain(t *testing.T) {
 			if err := st.SetSecret(ctx, "SET_TOKEN", "manual-two"); err != nil {
 				t.Fatalf("overwrite secret: %v", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "SET_TOKEN"); !ok || v != "manual-two" {
+			if v, ok := resolve("SET_TOKEN"); !ok || v != "manual-two" {
 				t.Fatalf("ResolveSecret after re-set = (%q, %t), want (manual-two, true)", v, ok)
 			}
 
@@ -533,13 +546,13 @@ func TestStoreConformanceSecretsDomain(t *testing.T) {
 			if err := st.SetSecret(ctx, "SEED_TOKEN", "manual-override"); err != nil {
 				t.Fatalf("set secret over a seeded name: %v", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "manual-override" {
+			if v, ok := resolve("SEED_TOKEN"); !ok || v != "manual-override" {
 				t.Fatalf("ResolveSecret = (%q, %t), want (manual-override, true)", v, ok)
 			}
 			if err := st.DeleteSecret(ctx, "SEED_TOKEN"); err != nil {
 				t.Fatalf("delete secret: %v", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "env-value" {
+			if v, ok := resolve("SEED_TOKEN"); !ok || v != "env-value" {
 				t.Fatalf("ResolveSecret after delete = (%q, %t), want (env-value, true)", v, ok)
 			}
 			if err := st.DeleteSecret(ctx, "SET_TOKEN"); err != nil {
@@ -562,7 +575,7 @@ func TestStoreConformanceSecretsDomain(t *testing.T) {
 			if err := st.DeleteSecret(ctx, "GHOST_TOKEN"); err != nil {
 				t.Fatalf("DeleteSecret on an unknown name: %v, want nil", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "GHOST_TOKEN"); ok || v != "" {
+			if v, ok := resolve("GHOST_TOKEN"); ok || v != "" {
 				t.Fatalf("ResolveSecret after rejected delete = (%q, %t), want (\"\", false)", v, ok)
 			}
 			metas, err = st.ListSecrets(ctx)
@@ -573,6 +586,50 @@ func TestStoreConformanceSecretsDomain(t *testing.T) {
 				t.Fatalf("ListSecrets returned %d entries after a rejected delete, want 1 (unchanged)", len(metas))
 			}
 		})
+	}
+}
+
+// TestSQLiteResolveSecretDistinguishesAbsenceFromFailure pins the distinction
+// the secret-resolution path depends on: a name with no stored value resolves
+// to absence ("", false, nil) — never an error — while a failed database
+// access is a genuine infrastructure failure that propagates as an ordinary
+// error with an empty value and found=false, instead of masquerading as an
+// absent secret. The memory store has no failure mode of its own, so the
+// infrastructure half is exercised here against the real driver: a closed
+// handle is the reproducible "the query itself failed" case.
+func TestSQLiteResolveSecretDistinguishesAbsenceFromFailure(t *testing.T) {
+	db := openSQLiteTemp(t)
+	ctx := context.Background()
+
+	// An unknown name is absence, never an error.
+	v, found, err := db.ResolveSecret(ctx, "GHOST_TOKEN")
+	if err != nil {
+		t.Fatalf("ResolveSecret on unknown name: %v, want no error", err)
+	}
+	if found || v != "" {
+		t.Fatalf("ResolveSecret on unknown name = (%q, %t), want (\"\", false)", v, found)
+	}
+
+	// A stored value resolves through the absence-free path.
+	if err := db.SetSecret(ctx, "MY_KEY", "value"); err != nil {
+		t.Fatalf("set secret: %v", err)
+	}
+	if v, found, err = db.ResolveSecret(ctx, "MY_KEY"); err != nil || !found || v != "value" {
+		t.Fatalf("ResolveSecret after set = (%q, %t, %v), want (value, true, nil)", v, found, err)
+	}
+
+	// A failed query is an infrastructure failure, never absence: the error
+	// surfaces with an empty value and found=false, so callers can tell a
+	// broken store apart from an unset secret.
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	v, found, err = db.ResolveSecret(ctx, "MY_KEY")
+	if err == nil {
+		t.Fatal("ResolveSecret on a closed store returned no error, want the driver failure")
+	}
+	if found || v != "" {
+		t.Fatalf("ResolveSecret on a closed store = (%q, %t), want an empty value and found=false", v, found)
 	}
 }
 

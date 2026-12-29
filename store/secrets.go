@@ -5,7 +5,9 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -106,15 +108,21 @@ func (s *SQLite) ListSecrets(ctx context.Context) ([]perchline.SecretMeta, error
 }
 
 // ResolveSecret returns the effective value for name: the manual override if
-// one is set, otherwise the environment-seeded value. Missing/corrupt rows
-// return ("", false) — the run then fails at the LLM request with a clear
-// missing-credential error instead of hanging.
-func (s *SQLite) ResolveSecret(ctx context.Context, name string) (string, bool) {
+// one is set, otherwise the environment-seeded value. A name with no stored
+// value returns ("", false, nil) — the run then fails at the LLM request with
+// a clear missing-credential error instead of hanging. A failed query or an
+// undecryptable ciphertext is a genuine infrastructure failure and propagates
+// as an ordinary error, never as an absent secret.
+func (s *SQLite) ResolveSecret(ctx context.Context, name string) (string, bool, error) {
 	var envCipher, manualCipher string
 	err := s.db.QueryRowContext(ctx,
 		"SELECT env_cipher, manual_cipher FROM secrets WHERE name=?", name).Scan(&envCipher, &manualCipher)
 	if err != nil {
-		return "", false
+		if errors.Is(err, sql.ErrNoRows) {
+			// The name simply has no row: absence is a return value, not an error.
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("read secret %q: %w", name, err)
 	}
 	var ciphertext string
 	switch {
@@ -123,13 +131,13 @@ func (s *SQLite) ResolveSecret(ctx context.Context, name string) (string, bool) 
 	case envCipher != "":
 		ciphertext = envCipher
 	default:
-		return "", false
+		return "", false, nil
 	}
 	v, err := decryptSecret(s.key, ciphertext)
 	if err != nil {
-		return "", false
+		return "", false, fmt.Errorf("decrypt secret %q: %w", name, err)
 	}
-	return v, true
+	return v, true, nil
 }
 
 // SeedSecret inserts a row seeded from Perchline's environment. No-op when the
@@ -194,20 +202,20 @@ func (m *Memory) ListSecrets(ctx context.Context) ([]perchline.SecretMeta, error
 	return out, nil
 }
 
-func (m *Memory) ResolveSecret(ctx context.Context, name string) (string, bool) {
+func (m *Memory) ResolveSecret(ctx context.Context, name string) (string, bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	s, ok := m.secrets[name]
 	if !ok {
-		return "", false
+		return "", false, nil
 	}
 	if s.manual != "" {
-		return s.manual, true
+		return s.manual, true, nil
 	}
 	if s.env != "" {
-		return s.env, true
+		return s.env, true, nil
 	}
-	return "", false
+	return "", false, nil
 }
 
 func (m *Memory) SeedSecret(ctx context.Context, name, value string) error {

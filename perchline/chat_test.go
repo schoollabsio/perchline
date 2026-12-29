@@ -40,9 +40,9 @@ func (s chatTestStore) GetProvider(ctx context.Context, name string) (*CustomPro
 	return &p, nil
 }
 
-func (s chatTestStore) ResolveSecret(ctx context.Context, name string) (string, bool) {
+func (s chatTestStore) ResolveSecret(ctx context.Context, name string) (string, bool, error) {
 	v, ok := s.secrets[name]
-	return v, ok && v != ""
+	return v, ok && v != "", nil
 }
 
 func (s chatTestStore) ListOperators(ctx context.Context, _ ListOpts) ([]*Operator, error) {

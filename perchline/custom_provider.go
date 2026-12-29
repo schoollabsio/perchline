@@ -201,37 +201,46 @@ func ProviderProblems(registry map[string]CustomProvider, provider, model string
 // pi receives it at launch, where models.json resolves it from the same variable.
 // When the store is nil (the container runner, which receives secrets via the
 // container environment) the value falls back to the process environment.
+// An absent secret (no row, or no stored value) simply yields no entries; a
+// failed query or an undecryptable ciphertext is a genuine infrastructure
+// failure and propagates as an ordinary error, never as an absent secret.
 // The store parameter is typed as the narrow SecretStore: only ResolveSecret
 // is needed, and any Store (or SecretStore) satisfies it.
-func CustomProviderEnv(ctx context.Context, store SecretStore, registry map[string]CustomProvider, providerName string) []string {
+func CustomProviderEnv(ctx context.Context, store SecretStore, registry map[string]CustomProvider, providerName string) ([]string, error) {
 	if providerName == "" {
-		return nil
+		return nil, nil
 	}
 	p, ok := registry[providerName]
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	name := strings.TrimSpace(p.APIKeyEnv)
 	if name == "" {
-		return nil
+		return nil, nil
 	}
-	if v, ok := resolveSecretValue(ctx, store, name); ok && v != "" {
-		return []string{name + "=" + v}
+	v, found, err := resolveSecretValue(ctx, store, name)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	if !found || v == "" {
+		return nil, nil
+	}
+	return []string{name + "=" + v}, nil
 }
 
 // resolveSecretValue is the one place Perchline reads a secret by name: the store
 // when present, the process environment otherwise. Secrets are never read
-// from anywhere else.
-func resolveSecretValue(ctx context.Context, store SecretStore, name string) (string, bool) {
+// from anywhere else. Infrastructure failures from the store (a failed query,
+// an undecryptable ciphertext) propagate as an ordinary error; only a name that
+// simply has no stored value resolves to absence (found=false, no error).
+func resolveSecretValue(ctx context.Context, store SecretStore, name string) (string, bool, error) {
 	if store != nil {
 		return store.ResolveSecret(ctx, name)
 	}
 	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
-		return v, true
+		return v, true, nil
 	}
-	return "", false
+	return "", false, nil
 }
 
 // providersForOperator returns a minimal providers snapshot for one operator: just
