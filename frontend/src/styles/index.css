@@ -507,13 +507,6 @@ body {
 .agent-form-error { font-family: var(--font-mono); font-size: 10.5px; color: var(--color-err); letter-spacing: 0.03em; }
 .agent-form-footer { display: flex; justify-content: flex-end; gap: 10px; padding-top: 2px; }
 
-/* Provider dropdown + model editor */
-.provider-model-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
-.provider-model-row { display: grid; grid-template-columns: 1.4fr 1.2fr 0.8fr 0.8fr 26px; gap: 6px; align-items: center; }
-.provider-model-row input { min-width: 0; padding: 7px 9px; font-size: 12px; }
-.provider-model-remove { height: 26px; min-width: 26px; padding: 0; justify-content: center; font-size: 14px; line-height: 1; }
-.provider-add-model { align-self: flex-start; height: 26px; font-size: 11px; }
-
 /* ---- AI chat drawer ---- */
 .shell { transition: padding-right 220ms ease; }
 .shell.has-chat { padding-right: 420px; }
