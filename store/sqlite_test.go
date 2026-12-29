@@ -379,3 +379,212 @@ func TestSQLiteDelegateTargetsRoundTrip(t *testing.T) {
 		t.Fatalf("delegate targets not cleared: %+v", again.DelegateTargets)
 	}
 }
+
+// writeLegacySchema writes the given statements to a throwaway database file
+// and returns the path. The statements mimic a database written by an older
+// build of the store, with the column under test missing, so reopening it via
+// store.OpenSQLite exercises the missing-column migration paths.
+func writeLegacySchema(t *testing.T, stmts ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range stmts {
+		if _, err := raw.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// legacyAgentsWithoutDeletedAt is the agents table as it existed before the
+// deleted_at column: no provider, deleted_at, or delegate_targets column.
+const legacyAgentsWithoutDeletedAt = `CREATE TABLE agents (
+	id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+	prompt TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
+	model_opts TEXT NOT NULL DEFAULT '{}', permissions TEXT NOT NULL DEFAULT '{}',
+	imports TEXT NOT NULL DEFAULT '{}', schedule TEXT, webhook_secret TEXT,
+	max_runtime TEXT NOT NULL DEFAULT '3m', max_rounds INTEGER NOT NULL DEFAULT 5,
+	enabled INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'yaml',
+	created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`
+
+// TestSQLiteDeletedAtColumnMigration verifies that a database created before the
+// deleted_at column existed gains the column on open, and the column takes
+// effect: the pre-existing row reads back as not deleted, and a soft delete
+// through the store API hides the operator from listings.
+func TestSQLiteDeletedAtColumnMigration(t *testing.T) {
+	path := writeLegacySchema(t,
+		legacyAgentsWithoutDeletedAt,
+		`INSERT INTO agents (id,name,prompt,model,created_at,updated_at) VALUES('old','Old','p','anthropic/x','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z')`,
+	)
+	ctx := context.Background()
+	db, err := store.OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	got, err := db.GetOperator(ctx, "old")
+	if err != nil {
+		t.Fatalf("get after migration: %v", err)
+	}
+	if got.Deleted() {
+		t.Fatal("migrated deleted_at = non-nil, want the legacy operator to read back as not deleted")
+	}
+
+	if err := db.DeleteOperator(ctx, "old"); err != nil {
+		t.Fatalf("delete operator: %v", err)
+	}
+	list, err := db.ListOperators(ctx, perchline.ListOpts{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("list after soft delete = %+v, want empty", list)
+	}
+}
+
+// TestSQLiteDelegateTargetsColumnMigration verifies that a database created
+// before the delegate_targets column existed gains the column (with an empty
+// JSON-list default) on open, and values written after the migration
+// round-trip through it.
+func TestSQLiteDelegateTargetsColumnMigration(t *testing.T) {
+	path := writeLegacySchema(t,
+		legacyAgentsWithoutDeletedAt,
+		`INSERT INTO agents (id,name,prompt,model,created_at,updated_at) VALUES('old','Old','p','anthropic/x','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z')`,
+	)
+	ctx := context.Background()
+	db, err := store.OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// The migrated column defaults to the empty JSON list: the legacy operator
+	// reads back with an empty delegate-target list.
+	got, err := db.GetOperator(ctx, "old")
+	if err != nil {
+		t.Fatalf("get after migration: %v", err)
+	}
+	if len(got.DelegateTargets) != 0 {
+		t.Fatalf("legacy operator delegate targets = %+v, want empty", got.DelegateTargets)
+	}
+
+	// The column takes effect: values written after the migration read back.
+	a := &perchline.Operator{
+		ID: "dispatcher", Name: "Dispatcher", Prompt: "p", Model: "anthropic/x",
+		MaxRuntime: "30s", Enabled: true, Source: perchline.SourceAPI,
+		DelegateTargets: []string{"builder"},
+	}
+	if err := db.CreateOperator(ctx, a); err != nil {
+		t.Fatalf("create operator: %v", err)
+	}
+	got2, err := db.GetOperator(ctx, "dispatcher")
+	if err != nil {
+		t.Fatalf("get operator: %v", err)
+	}
+	if len(got2.DelegateTargets) != 1 || got2.DelegateTargets[0] != "builder" {
+		t.Fatalf("delegate targets = %+v, want [builder]", got2.DelegateTargets)
+	}
+}
+
+// TestSQLiteRunContainerIDColumnMigration verifies that a database created
+// before the runs.container_id column existed gains the column (with an empty
+// string default) on open, and the column takes effect: the pre-existing run
+// reads back with an empty container ID, and SetContainerID through the store
+// API updates the value that reads back.
+func TestSQLiteRunContainerIDColumnMigration(t *testing.T) {
+	path := writeLegacySchema(t,
+		legacyAgentsWithoutDeletedAt,
+		`INSERT INTO agents (id,name,prompt,model,created_at,updated_at) VALUES('old','Old','p','anthropic/x','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z')`,
+		`CREATE TABLE runs (
+			id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, trigger TEXT NOT NULL, input TEXT,
+			status TEXT NOT NULL DEFAULT 'pending', output TEXT, error TEXT,
+			tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0,
+			cost_usd REAL NOT NULL DEFAULT 0.0, started_at TEXT, ended_at TEXT, duration_ms INTEGER)`,
+		`INSERT INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms) VALUES('r1','old','http','','pending','','',0,0,0.0,NULL,NULL,NULL)`,
+	)
+	ctx := context.Background()
+	db, err := store.OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	got, err := db.GetRun(ctx, "r1")
+	if err != nil {
+		t.Fatalf("get after migration: %v", err)
+	}
+	if got.ContainerID != "" {
+		t.Fatalf("migrated container_id = %q, want empty", got.ContainerID)
+	}
+
+	if err := db.SetContainerID(ctx, "r1", "ctr-1"); err != nil {
+		t.Fatalf("set container id: %v", err)
+	}
+	got2, err := db.GetRun(ctx, "r1")
+	if err != nil {
+		t.Fatalf("get after set: %v", err)
+	}
+	if got2.ContainerID != "ctr-1" {
+		t.Fatalf("container_id = %q, want ctr-1", got2.ContainerID)
+	}
+}
+
+// TestSQLiteRunEventsCreatedAtColumnMigration verifies that a database created
+// before the run_events.created_at column existed gains the column on open,
+// and the column takes effect: pre-existing events read back with a nil
+// created_at, and events written after the migration carry one.
+func TestSQLiteRunEventsCreatedAtColumnMigration(t *testing.T) {
+	path := writeLegacySchema(t,
+		legacyAgentsWithoutDeletedAt,
+		`INSERT INTO agents (id,name,prompt,model,created_at,updated_at) VALUES('old','Old','p','anthropic/x','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z')`,
+		`CREATE TABLE runs (
+			id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, trigger TEXT NOT NULL, input TEXT,
+			status TEXT NOT NULL DEFAULT 'pending', output TEXT, error TEXT,
+			tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0,
+			cost_usd REAL NOT NULL DEFAULT 0.0, started_at TEXT, ended_at TEXT, duration_ms INTEGER)`,
+		`CREATE TABLE run_events (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			run_id TEXT NOT NULL, seq INTEGER NOT NULL,
+			type TEXT NOT NULL, data TEXT NOT NULL)`,
+		`INSERT INTO runs (id,agent_id,trigger,input,status,output,error,tokens_in,tokens_out,cost_usd,started_at,ended_at,duration_ms) VALUES('r1','old','http','','pending','','',0,0,0.0,NULL,NULL,NULL)`,
+		`INSERT INTO run_events (run_id,seq,type,data) VALUES('r1',1,'text','{"x":1}')`,
+	)
+	ctx := context.Background()
+	db, err := store.OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// The pre-existing event reads back with a nil created_at.
+	events, err := db.ListEvents(ctx, "r1", 0)
+	if err != nil {
+		t.Fatalf("list events: %v", err)
+	}
+	if len(events) != 1 || events[0].CreatedAt != nil {
+		t.Fatalf("events after migration = %+v, want one event with nil created_at", events)
+	}
+
+	// The column takes effect: events written after the migration carry one.
+	if _, err := db.GetRun(ctx, "r1"); err != nil {
+		t.Fatalf("get run: %v", err)
+	}
+	e := &perchline.RunEvent{RunID: "r1", Type: perchline.EventText, Data: `{"x":2}`}
+	if err := db.AppendEvent(ctx, e); err != nil {
+		t.Fatalf("append event: %v", err)
+	}
+	events, err = db.ListEvents(ctx, "r1", 0)
+	if err != nil {
+		t.Fatalf("list events: %v", err)
+	}
+	if len(events) != 2 || events[1].CreatedAt == nil {
+		t.Fatalf("appended event missing created_at: %+v", events)
+	}
+}
