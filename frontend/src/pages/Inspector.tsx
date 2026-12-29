@@ -106,7 +106,11 @@ export function Inspector() {
         {error && <div className="empty">{error}</div>}
         {data === null && !error && <div className="empty">loading runs…</div>}
         {data !== null && runs.length === 0 && !error && <div className="empty">no runs yet</div>}
-        <div className="tl-rail">
+        {/* Timeline rows: below sm the time sits on its own line above the run; from
+            sm up the row is a two-column grid (time | run). Every row fits the
+            viewport at phone widths — the name truncates, the badge and duration stay
+            fixed and right-aligned — so the page never scrolls sideways. */}
+        <div className="relative flex flex-col py-1 before:pointer-events-none before:absolute before:inset-y-1.5 before:z-0 before:w-0.5 before:bg-line before:content-[''] max-sm:before:hidden sm:before:left-[110px]">
           {runs.map((r) => {
             const operator = operatorById.get(r.operator_id)
             const b = statusToBadge(r.status)
@@ -115,17 +119,23 @@ export function Inspector() {
               <button
                 key={r.id}
                 type="button"
-                className="tl-row"
+                className="relative z-1 flex w-full cursor-pointer flex-col items-start gap-1.5 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-inherit transition-colors duration-150 hover:bg-panel-2 sm:grid sm:grid-cols-[74px_minmax(0,1fr)] sm:items-center sm:gap-x-2.5 lg:grid-cols-[82px_minmax(0,1fr)] lg:gap-x-3"
                 title={`${shortId(r.id)} · ${r.status} — open the run`}
                 onClick={() => navigate(`/runs/${encodeURIComponent(r.id)}`)}
               >
-                <span className="tl-time">{dayTimeOf(r.started_at)}</span>
-                <span className="tl-body">
+                <span className="font-mono text-[11px] font-bold text-dim tabular-nums sm:text-xs sm:text-bright">
+                  {dayTimeOf(r.started_at)}
+                </span>
+                <span className="flex w-full min-w-0 items-center gap-2.5 md:gap-3">
                   <Avatar letter={avatarLetter(operator?.name ?? r.operator_id)} color={bg} fg={fg} size="md" />
-                  <span className="tl-t1">{operator?.name ?? r.operator_id}</span>
-                  <span className="tl-rmeta">
+                  <span className="min-w-0 flex-1 truncate font-sans text-[13px] font-semibold tracking-[0.01em] text-bright md:text-[13.5px]">
+                    {operator?.name ?? r.operator_id}
+                  </span>
+                  <span className="ml-auto flex shrink-0 items-center gap-2.5 md:gap-3">
                     <Badge kind={b.kind}>{b.label}</Badge>
-                    <span className="tl-ago">{durationOf(r.duration_ms)}</span>
+                    <span className="whitespace-nowrap font-mono text-[10.5px] text-dim tabular-nums">
+                      {durationOf(r.duration_ms)}
+                    </span>
                   </span>
                 </span>
               </button>
@@ -134,11 +144,15 @@ export function Inspector() {
         </div>
 
         {runs.length > 0 && !exhausted && (
-          <div ref={sentinelRef} className="tl-sentinel" aria-hidden="true">
-            {loadingMore && <span className="tl-loading">loading older runs…</span>}
+          <div ref={sentinelRef} className="flex min-h-3 items-center justify-center" aria-hidden="true">
+            {loadingMore && <span className="font-mono text-[10.5px] text-dim">loading older runs…</span>}
           </div>
         )}
-        {runs.length > 0 && exhausted && <div className="tl-end">no older runs</div>}
+        {runs.length > 0 && exhausted && (
+          <div className="pt-1.5 pb-1 text-center font-mono text-[9.5px] uppercase tracking-[0.1em] text-dim">
+            no older runs
+          </div>
+        )}
       </Panel>
     </main>
   )
