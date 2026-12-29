@@ -80,27 +80,44 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
   const operator = operators?.find((a) => a.id === operatorId)
 
   return (
-    <div className="dialog-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog-panel" role="dialog" aria-modal="true" aria-label="Send a message">
-        <div className="dialog-head">
-          <div className="dialog-headtext">
-            <div className="dialog-kicker">Send a message</div>
-            <div className="dialog-title">Invoke an operator</div>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[rgba(18,24,29,0.66)] p-5 backdrop-blur-[3px]"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Send a message"
+        className="flex w-full max-w-[460px] flex-col gap-2.5 rounded-[10px] border border-line bg-panel px-5 pt-5 pb-4 shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
+      >
+        <div className="mb-0.5 flex items-start justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <div className="font-mono text-[9.5px] font-bold uppercase tracking-[0.2em] text-accent">Send a message</div>
+            <div className="mt-0.5 font-display text-[19px] font-medium tracking-[0.01em] text-bright">Invoke an operator</div>
           </div>
-          <button type="button" className="dialog-close" onClick={onClose} aria-label="Close dialog">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="h-[30px] w-[30px] shrink-0 rounded-md border border-line-2 bg-transparent text-[17px] leading-none text-dim transition-colors hover:bg-panel-2 hover:text-bright"
+          >
             ×
           </button>
         </div>
 
-        <label className="dialog-label" htmlFor="dialog-agent">Operator</label>
+        <label htmlFor="dialog-agent" className="font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] text-dim">
+          Operator
+        </label>
         {operators === null ? (
-          <div className="dialog-loading">loading operators…</div>
+          <div className="flex h-[38px] items-center rounded-md border border-line bg-bg-2 px-2.5 font-mono text-[9.5px] uppercase tracking-[0.12em] text-dim">
+            loading operators…
+          </div>
         ) : (
           <select
             id="dialog-agent"
-            className="dialog-agent"
             value={operatorId}
             onChange={(e) => setOperatorId(e.target.value)}
+            className="h-[38px] w-full rounded-md border border-line bg-bg-2 px-2.5 text-xs text-bright outline-none transition-[border-color,box-shadow] focus:border-accent focus:shadow-[0_0_0_3px_rgba(178,237,223,0.14)]"
           >
             {operators.map((a) => (
               <option key={a.id} value={a.id} disabled={a.enabled === false}>
@@ -111,11 +128,12 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
           </select>
         )}
 
-        <label className="dialog-label" htmlFor="dialog-input">Message</label>
+        <label htmlFor="dialog-input" className="font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] text-dim">
+          Message
+        </label>
         <textarea
           id="dialog-input"
           ref={inputRef}
-          className="dialog-input"
           rows={4}
           placeholder="Message for the operator — it becomes the run's input."
           value={input}
@@ -123,11 +141,12 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') send()
           }}
+          className="min-h-[92px] max-h-[240px] w-full resize-y rounded-md border border-line bg-bg-2 px-3 py-2.5 text-[13px] leading-relaxed text-bright outline-none transition-[border-color,box-shadow] focus:border-accent focus:shadow-[0_0_0_3px_rgba(178,237,223,0.14)] placeholder:text-dim"
         />
 
-        {error ? <div className="dialog-error">{error}</div> : null}
+        {error ? <div className="font-mono text-[10.5px] tracking-[0.03em] text-err">{error}</div> : null}
 
-        <div className="dialog-footer">
+        <div className="flex items-center justify-end gap-2.5 pt-1">
           <button type="button" className="btn-ghost" onClick={onClose}>
             Cancel
           </button>
