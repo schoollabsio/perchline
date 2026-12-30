@@ -3,6 +3,7 @@ package perchline
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -111,8 +112,7 @@ func (s *lifecycleStoreStub) DeleteSecret(ctx context.Context, name string) erro
 // and tears down cleanly on unregister.
 func TestIntervalTickerLifecycle(t *testing.T) {
 	st := &lifecycleStoreStub{}
-	srv := &Server{store: st}
-	sched := newScheduler(srv)
+	sched := newScheduler(st, st, newChannelQueue(nil, &atomic.Int64{}), newCronEngine())
 	defer sched.stop()
 
 	operator := &Operator{

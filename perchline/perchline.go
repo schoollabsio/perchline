@@ -208,7 +208,7 @@ func New(opts Options) (*Server, error) {
 			s.launcher = newDockerLauncher(opts.DockerBinary)
 		}
 	}
-	s.sched = newScheduler(s)
+	s.sched = newScheduler(s.store, s.store, newChannelQueue(s.jobs, &s.queued), newCronEngine())
 	s.secrets = NewSecretsManager(s.store)
 	s.configSync = NewConfigSync(s.store, opts.DataDir, s.sched)
 	return s, nil
