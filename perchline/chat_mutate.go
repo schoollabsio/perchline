@@ -230,8 +230,11 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 			return nil, err
 		}
 		s.configSync.SyncSnapshot(ctx)
-		operators, _ := s.store.ListOperators(ctx, ListOpts{})
-		return map[string]any{"provider": providerViewFor(in.Name, pv, operators)}, nil
+		view, err := s.singleProviderView(ctx, in.Name, pv)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"provider": view}, nil
 
 	case ProposalProviderUpdate:
 		var in providerUpdate
@@ -243,8 +246,11 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 			return nil, err
 		}
 		s.configSync.SyncSnapshot(ctx)
-		operators, _ := s.store.ListOperators(ctx, ListOpts{})
-		return map[string]any{"provider": providerViewFor(p.Target, *merged, operators)}, nil
+		view, err := s.singleProviderView(ctx, p.Target, *merged)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"provider": view}, nil
 
 	case ProposalProviderDelete:
 		if err := s.deleteProvider(ctx, p.Target); err != nil {

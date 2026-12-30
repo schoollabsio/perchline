@@ -393,6 +393,54 @@ func providerViewFor(name string, p CustomProvider, operators []*Operator) provi
 	}
 }
 
+// ---- shared provider views ----
+//
+// The two builders below are the single owners of "read the providers and the
+// operators, then build the API views": the four /v2/providers handlers and
+// the provider proposal paths all call them instead of re-implementing the
+// block, so the view and its error policy are defined once.
+//
+// Error policy: a store failure while listing providers or operators is always
+// returned as an error and never rendered as an empty list or zero-count
+// view. HTTP handlers surface it through writeAPIError (the standard error
+// envelope); the proposal and chat-tool paths surface it as an error result,
+// like their sibling read-only cases.
+
+// providerViews lists every configured provider and builds its API view, sorted
+// by provider name, with InUseBy resolved from the operator list.
+func (s *Server) providerViews(ctx context.Context) ([]providerView, error) {
+	providers, err := s.store.ListProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	operators, err := s.store.ListOperators(ctx, ListOpts{})
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(providers))
+	for name := range providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]providerView, 0, len(names))
+	for _, name := range names {
+		out = append(out, providerViewFor(name, providers[name], operators))
+	}
+	return out, nil
+}
+
+// singleProviderView builds the API view for one provider. The provider
+// definition is supplied by the caller (the value the mutation just wrote),
+// and the operator list is read here so the in-use references are the same
+// ones providerViews reports.
+func (s *Server) singleProviderView(ctx context.Context, name string, p CustomProvider) (providerView, error) {
+	operators, err := s.store.ListOperators(ctx, ListOpts{})
+	if err != nil {
+		return providerView{}, err
+	}
+	return providerViewFor(name, p, operators), nil
+}
+
 // validProviderName enforces the name contract: a slug-like name (lowercase
 // letters, digits, dot, underscore, dash) that is not a built-in provider.
 // It becomes the key in models.json and the string operators reference.
@@ -427,29 +475,14 @@ type providerIn struct {
 }
 
 func (s *Server) handleListProviders(w http.ResponseWriter, req *http.Request) {
-	ctx := req.Context()
-	providers, err := s.store.ListProviders(ctx)
+	views, err := s.providerViews(req.Context())
 	if err != nil {
 		s.writeAPIError(w, err, "")
 		return
-	}
-	operators, err := s.store.ListOperators(ctx, ListOpts{})
-	if err != nil {
-		s.writeAPIError(w, err, "")
-		return
-	}
-	names := make([]string, 0, len(providers))
-	for name := range providers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	out := make([]providerView, 0, len(names))
-	for _, name := range names {
-		out = append(out, providerViewFor(name, providers[name], operators))
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Providers []providerView `json:"providers"`
-	}{Providers: out})
+	}{Providers: views})
 }
 
 func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) {
@@ -469,13 +502,13 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, in.Name)
 		return
 	}
-	operators, err := s.store.ListOperators(req.Context(), ListOpts{})
+	view, err := s.singleProviderView(req.Context(), in.Name, p)
 	if err != nil {
 		s.writeAPIError(w, err, in.Name)
 		return
 	}
 	s.configSync.SyncSnapshot(req.Context())
-	writeJSON(w, http.StatusCreated, providerViewFor(in.Name, p, operators))
+	writeJSON(w, http.StatusCreated, view)
 }
 func (s *Server) handleGetProvider(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
@@ -485,12 +518,12 @@ func (s *Server) handleGetProvider(w http.ResponseWriter, req *http.Request) {
 		s.writeAPIError(w, err, name)
 		return
 	}
-	operators, err := s.store.ListOperators(ctx, ListOpts{})
+	view, err := s.singleProviderView(ctx, name, *p)
 	if err != nil {
 		s.writeAPIError(w, err, name)
 		return
 	}
-	writeJSON(w, http.StatusOK, providerViewFor(name, *p, operators))
+	writeJSON(w, http.StatusOK, view)
 }
 
 // providerUpdate is the request body for PUT /v2/providers/{name}: every field
@@ -521,13 +554,13 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, name)
 		return
 	}
-	operators, err := s.store.ListOperators(ctx, ListOpts{})
+	view, err := s.singleProviderView(ctx, name, *merged)
 	if err != nil {
 		s.writeAPIError(w, err, name)
 		return
 	}
 	s.configSync.SyncSnapshot(ctx)
-	writeJSON(w, http.StatusOK, providerViewFor(name, *merged, operators))
+	writeJSON(w, http.StatusOK, view)
 }
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
