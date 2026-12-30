@@ -30,7 +30,7 @@ flowchart LR
 
     subgraph perchline["Perchline process — cmd/perchline serve"]
         API["HTTP API (chi router, /v2 paths)"]
-        Q["Job queue (chan Job, cap 1024)"]
+        Q["Run queue (runQueue, chan Job, cap 1024)"]
         WP["Worker pool (maxConc goroutines)"]
         SCHEDULER["scheduler (robfig/cron/v3)"]
         EXEC["executor.drive"]
@@ -61,10 +61,19 @@ flowchart LR
 **Key properties**
 
 - **Bounded concurrency = natural backpressure.** The queue is a buffered channel
-  (cap 1024); the worker pool is fixed at `maxConc`. When the queue is full, new
-  invokes get `ErrQueueFull` and scheduled runs are recorded as *missed* (see §4).
+  (cap 1024) owned by one collaborator (`runQueue`, `perchline/runqueue.go`)
+  that both entry points enqueue through: the scheduler's timers (`fire`) and the
+  request handlers (`Server.Invoke`). The worker pool is fixed at `maxConc`. When
+  the queue is full, a request is refused with `ErrQueueFull` (**429**).
+- **A queue-full drop has one outcome, on both paths.** The run record is written
+  before the queue is tried, so a refusal settles the record instead of abandoning
+  it: terminal status `error` with `error: "queue full"`, plus one `missed` event
+  (`{"reason":"queue_full"}`). A run is never left in `pending` because its
+  invocation was refused. Only the request path has a caller to report 429 to;
+  the timer path has none, so it only records the drop. In the store, the drop
+  looks the same whichever path met it.
 - **Missed runs are never backfilled.** If an operator is disabled, unknown, or the
-  queue was full at fire time, the run is recorded `missed` and no retry happens.
+  queue was full at fire time, no execution is attempted and nothing is retried.
 - **Cost comes from pi.** `pi` reports cumulative `usage.cost.total`; Perchline records
   it as `cost_usd`. Perchline keeps no price table.
 
@@ -79,6 +88,7 @@ sequenceDiagram
     participant C as Client (HTTP)
     participant API as handleInvokeOperator
     participant S as Server.Invoke
+    participant Q as runQueue
     participant W as Worker
     participant E as executor.drive
     participant PI as pi sidecar
@@ -87,9 +97,11 @@ sequenceDiagram
 
     C->>API: POST /v2/operators/:id/invoke {input}
     API->>S: Invoke(id, input, "http")
-    S->>DB: GetOperator + InsertRun(status=pending)
+    S->>DB: GetOperator
+    S->>Q: submit(id, input, "http")
+    Q->>DB: InsertRun(status=pending)
     S-->>C: 202 {"run_id": "..."}
-    S->>W: enqueue Job
+    Q->>W: enqueue Job
     Note over W: bounded by maxConc, queue caps at 1024
     W->>E: executeOperatorRun(ctx, r, a)   [in-process mode]
     W->>S: runInContainer(ctx, r, a)    [container mode]
@@ -102,6 +114,14 @@ sequenceDiagram
     end
     E->>DB: UpdateRun(status, cost_usd, tokens_in/out, duration_ms)
 ```
+
+**Queue-full outcome.** A saturated queue rejects the invocation instead of
+abandoning it. `runQueue` settles the record it just wrote — status `error`,
+`error: "queue full"`, one `missed` event with `{"reason":"queue_full"}` — and
+the caller gets **429 `queue_full`**. A scheduled run refused the same way is
+settled the same way; the only difference is that a timer has no caller to
+report the refusal to, so it only records the drop. No run is ever left in
+`pending` because its invocation was refused.
 
 **Event mapping.** `piadapter` passes pi's raw events through; `executor.drive`
 maps them onto Perchline's `RunEvent` taxonomy:
@@ -208,7 +228,11 @@ Custom providers live in a **shared registry** (`custom_providers` in SQLite, to
 
 `scheduler` wraps `robfig/cron/v3`. On startup and after every successful operator mutation (create/update/delete and a manual `/v2/reload`) it
 re-arms one arm per scheduled operator (cron expression or interval ticker). `fire`
-enqueues a scheduled `Job`; the missed-run policy applies here (see §1).
+enqueues a scheduled `Job` through the run queue, the one owner of the
+create-and-enqueue rules (see §1); the missed-run policy applies here. A run the
+timer path could not queue is settled the same way a refused request is:
+status `error` (`error: "queue full"`) plus one `missed` event, and it is never
+retried.
 Schedules are validated at write time (`perchline.ValidateSchedule` — parsed cron,
 parsed interval, the two mutually exclusive), so only armable schedules reach the
 scheduler: a bad PUT is rejected with 400 and never armed.
@@ -221,9 +245,12 @@ flowchart TB
     REGISTER --> TICK["interval schedule → ticker goroutine"]
     CRON --> FIRE["fire(operatorID, input)"]
     TICK --> FIRE
-    FIRE --> CHECK{"operator enabled & known & queue not full?"}
-    CHECK -- no --> MISS["record run = missed; no execution"]
-    CHECK -- yes --> ENQ["InsertRun(pending) + enqueue Job"]
+    FIRE --> CHECK{"operator enabled & known?"}
+    CHECK -- no --> MISS["no run record; no execution; no retry"]
+    CHECK -- yes --> ENQ["runQueue: InsertRun(pending) + enqueue Job"]
+    ENQ --> FULL{"queue has room?"}
+    FULL -- yes --> RUN["worker picks the job up"]
+    FULL -- no --> DROP["settle the run: status error 'queue full' + one missed event"]
 ```
 
 ---
@@ -238,7 +265,7 @@ flowchart TB
         FAKEPI["cmd/fakepi — test double for pi"]
     end
     subgraph core["perchline — core domain"]
-        C["Server, executor, scheduler, worker, container, http, hub, sandbox"]
+        C["Server, executor, scheduler, run queue, worker, container, http, hub, sandbox"]
     end
     PIAD["piadapter — pi sidecar lifecycle + JSONL rpc protocol"]
     TOOLS["tools — embedded extension (deno_run.ts | delegate.ts)"]
@@ -385,6 +412,7 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | Container ID tracking + reaper | `perchline/reaper.go`, `perchline/container.go`, `store/sqlite.go` |
 | Container entrypoint       | `cmd/sandbox/main.go` (`perchline.RunStream`)             |
 | Worker pool                | `perchline/worker.go`                                     |
+| Run queue (create + enqueue)| `perchline/runqueue.go` (`runQueue`)                          |
 | Scheduler                  | `perchline/scheduler.go`                                  |
 | YAML snapshot + re-arm     | `perchline/config_sync.go` (`ConfigSync`)                |
 | SSE hub                    | `perchline/hub.go`                                        |

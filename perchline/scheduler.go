@@ -2,6 +2,7 @@ package perchline
 
 import (
 	"context"
+	"errors"
 	"hash/fnv"
 	"sync"
 	"time"
@@ -200,30 +201,14 @@ func (sc *scheduler) fire(operatorID, input string) {
 		logf("perchline: scheduled run for %q missed: operator disabled", operatorID)
 		return
 	}
-	now := time.Now().UTC()
-	r := &Run{
-		ID:         newID(),
-		OperatorID: operatorID,
-		Trigger:    "schedule",
-		Input:      input,
-		Status:     StatusPending,
-		StartedAt:  &now,
-	}
-	if err := sc.srv.store.InsertRun(ctx, r); err != nil {
-		logf("perchline: scheduled run for %q missed: %v", operatorID, err)
-		return
-	}
-	select {
-	case sc.srv.jobs <- Job{RunID: r.ID, OperatorID: operatorID, Input: input, Trigger: "schedule"}:
-		sc.srv.queued.Add(1)
-	default:
-		// Queue full: this scheduled run is missed. Record it and do not
-		// retry (missed-run policy).
-		logf("perchline: scheduled run for %q missed: queue full", operatorID)
-		r.Status = StatusError
-		r.Error = "queue full"
-		_ = sc.srv.store.UpdateRun(ctx, r)
-		_ = sc.srv.store.AppendEvent(ctx, &RunEvent{RunID: r.ID, Type: EventMissed, Data: `{"reason":"queue_full"}`})
+	// Run creation and enqueue belong to the run queue, so a run dropped here
+	// carries exactly the outcome a dropped invocation on the request path gets.
+	if _, err := sc.srv.queue.submit(ctx, operatorID, input, "schedule"); err != nil {
+		if errors.Is(err, ErrQueueFull) {
+			logf("perchline: scheduled run for %q missed: queue full", operatorID)
+		} else {
+			logf("perchline: scheduled run for %q missed: %v", operatorID, err)
+		}
 	}
 }
 

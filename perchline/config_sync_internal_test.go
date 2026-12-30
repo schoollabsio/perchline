@@ -180,7 +180,7 @@ func newScheduleProbe(t *testing.T) (*Server, string) {
 		},
 	}
 
-	srv := &Server{store: st, opts: Options{DataDir: dataDir, MaxConc: 1}}
+	srv := &Server{store: st, opts: Options{DataDir: dataDir, MaxConc: 1}, queue: newRunQueue(st)}
 	srv.sched = newScheduler(srv)
 	srv.configSync = NewConfigSync(st, dataDir, srv.sched)
 	t.Cleanup(srv.sched.stop)
