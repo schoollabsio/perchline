@@ -61,10 +61,18 @@ body {
   flex-direction: column;
   height: 100vh;
   min-height: 0;
+  /* The shell is the query container the topbar rules below are written
+     against, so the chrome collapses on the width the topbar actually gets
+     (the viewport minus whatever the open drawer reserves) instead of on the
+     raw viewport width. Containment here does not affect the drawer: it stays
+     fixed to the viewport. */
+  container-type: inline-size;
+  container-name: shell;
 }
 
 .topbar {
   flex: 0 0 auto;
+  min-width: 0;
   height: 64px;
   background: var(--color-bg-2);
   border-bottom: 1px solid var(--color-line);
@@ -108,12 +116,20 @@ body {
   color: var(--color-bright);
 }
 
+/* The tab strip gives up width before anything in the topbar is pushed out from
+   under the drawer, so the strip scrolls instead of overflowing. */
 .tabs {
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   gap: 4px;
   height: 100%;
   align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+
+.tabs::-webkit-scrollbar { display: none; }
 
 .tab {
   padding: 8px 15px;
@@ -665,4 +681,25 @@ body {
   .sl-filter { width: 100%; }
   .sl-toolbar { flex-wrap: wrap; }
   .sl-count { margin-left: 0; }
+}
+
+/* ---- small screens: keep the shell and overlays usable down to 375px ---- */
+
+/* This one has to read the viewport, not the container: it decides how much
+   width the container gets, so keying it off that width would be circular. */
+@media (max-width: 900px) {
+  /* The drawer covers the page instead of reserving a 420px side column. */
+  .shell.has-chat { padding-right: 0; }
+}
+
+/* Everything else in the topbar collapses on the width it actually has. The
+   open drawer reserves a fixed 420px side column, so a 1024px screen leaves the
+   topbar 604px to lay out in. A media query cannot see that: it only knows the
+   viewport. A container query on the shell can, because the shell's content box
+   is exactly the width the topbar is laid out in. */
+@container shell (max-width: 900px) {
+  .topbar { gap: 12px; padding: 0 14px; }
+  .brand-name { display: none; }
+  .env-pill { display: none; }
+  .spacer-r { display: none; }
 }
