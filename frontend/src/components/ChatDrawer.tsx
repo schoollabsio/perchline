@@ -6,7 +6,15 @@ import { usePathname } from '../lib/router'
 import { loadChat, resetChat, sendChat, approveProposal, type ChatHistory, type ChatMessage, type ChatToolResult, type ChatEvent, type Proposal } from '../lib/chat'
 
 /** Floating right-side chat drawer. Rendered in App.tsx. */
-export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function ChatDrawer({
+  open,
+  onClose,
+  escapeEnabled = true,
+}: {
+  open: boolean
+  onClose: () => void
+  escapeEnabled?: boolean
+}) {
   const path = usePathname()
   const [history, setHistory] = useState<ChatHistory>({ messages: [] })
   const [providers, setProviders] = useState<{ name: string; models: { id: string }[] }[]>([])
@@ -29,17 +37,23 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
     const drawer = drawerRef.current
     if (drawer) focusFirst(drawer)
 
+    return () => {
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+    }
+  }, [open])
+
+  // App disables this handler while the send dialog is topmost, so one Escape
+  // keypress cannot dismiss both open overlays.
+  useEffect(() => {
+    if (!open || !escapeEnabled) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
       onCloseRef.current()
     }
     document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('keydown', onKeyDown)
-      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
-    }
-  }, [open])
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [open, escapeEnabled])
 
   // Load providers once.
   useEffect(() => {

@@ -63,7 +63,11 @@ export default function App() {
       {route !== 'library' && (
         <Topbar onMessage={route === 'inspector' ? () => setSendOpen(true) : undefined} onChat={() => setChatOpen(true)} />
       )}
-      <ChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} />
+      <ChatDrawer
+        open={chatOpen}
+        onClose={() => setChatOpen(false)}
+        escapeEnabled={!sendOpen}
+      />
       <SendMessageDialog
         open={sendOpen}
         onClose={() => setSendOpen(false)}

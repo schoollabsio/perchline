@@ -239,4 +239,24 @@ test.describe('overlay keyboard accessibility', () => {
     await expect(dialog).toHaveCount(0)
     await expect(trigger).toBeFocused()
   })
+
+  test('Escape closes only the topmost open overlay', async ({ page }) => {
+    await mockApi(page)
+    await page.goto('/')
+    await page.getByRole('button', { name: 'AI assistant' }).click()
+    const drawer = page.locator('aside')
+    await expect(drawer).not.toHaveAttribute('inert', '')
+
+    await page.getByRole('button', { name: '+ Invoke' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Send a message' })
+    await expect(dialog).toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(drawer).not.toHaveAttribute('inert', '')
+
+    // With the modal dismissed, Escape returns to the chat drawer.
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveAttribute('inert', '')
+  })
 })
