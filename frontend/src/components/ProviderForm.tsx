@@ -3,31 +3,8 @@ import { api, type Provider, type ProviderModel } from '../lib/api'
 import { envVarNameError } from '../lib/envVarName'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { BUILTIN_PROVIDERS, MODEL_APIS, DEFAULT_MODEL_API } from '../lib/providers'
+import { captionCls, controlBase, labelCls, monoInput, rowCls } from '../lib/formStyles'
 import { FormFooter } from './FormFooter'
-
-/* ---- form styling ----
- * The form is styled entirely with utilities: field labels are small uppercase
- * mono eyebrows over the control, every two-field row collapses to one column
- * below md, and the five-column model editor stacks to a single column below md,
- * so each input fits the viewport at phone widths without a stylesheet media
- * query. */
-
-/** The field label: the small uppercase caption above a control. */
-const labelCls = 'flex flex-col gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.12em] text-dim'
-
-/** The control itself: dark input face, accent focus ring. Callers append the
- *  font family (`font-sans` or `font-mono`) so exactly one face is emitted. */
-const controlBase =
-  'w-full box-border rounded-md border border-line bg-bg-2 px-[11px] py-[9px] text-[12.5px] text-bright outline-none transition-[border-color,box-shadow] duration-150 focus:border-accent focus:shadow-[0_0_0_3px_rgba(178,237,223,0.14)]'
-
-/** Data fields (ids, env var names, URLs, model ids) render in the mono face. */
-const monoInput = `${controlBase} font-mono`
-
-/** A two-field row: one column below md, two from md up. */
-const rowCls = 'grid grid-cols-1 gap-3 md:grid-cols-2'
-
-/** The small uppercase section captions (Auth). */
-const captionCls = 'font-mono text-[9px] uppercase tracking-[0.12em] text-dim'
 
 /** One model-editor input, a little more compact than a full-width control. */
 const modelControlBase =

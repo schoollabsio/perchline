@@ -3,6 +3,7 @@ import { api, type OperatorView, type Provider } from '../lib/api'
 import { envVarNameError } from '../lib/envVarName'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { BUILTIN_PROVIDERS } from '../lib/providers'
+import { captionCls, controlBase, labelCls, monoInput, rowCls } from '../lib/formStyles'
 import { FormFooter } from './FormFooter'
 
 interface FormState {
@@ -90,29 +91,6 @@ function parseDelegateTargets(raw: string): { targets: string[] } {
   }
   return { targets }
 }
-
-/* ---- form styling ----
- * The form is styled entirely with utilities: field labels are small uppercase
- * mono eyebrows over the control, and every row is a plain grid that collapses
- * from two columns to one below md, so each field fits the viewport at phone
- * widths without a stylesheet media query. */
-
-/** The field label: the small uppercase caption above a control. */
-const labelCls = 'flex flex-col gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.12em] text-dim'
-
-/** The control itself: dark input face, accent focus ring. Callers append the
- *  font family (`font-sans` or `font-mono`) so exactly one face is emitted. */
-const controlBase =
-  'w-full box-border rounded-md border border-line bg-bg-2 px-[11px] py-[9px] text-[12.5px] text-bright outline-none transition-[border-color,box-shadow] duration-150 focus:border-accent focus:shadow-[0_0_0_3px_rgba(178,237,223,0.14)]'
-
-/** Data fields (ids, durations, env names, cron) render in the mono face. */
-const monoInput = `${controlBase} font-mono`
-
-/** A two-field row: one column below md, two from md up. */
-const rowCls = 'grid grid-cols-1 gap-3 md:grid-cols-2'
-
-/** The small uppercase section captions (Status, Schedule). */
-const captionCls = 'font-mono text-[9px] uppercase tracking-[0.12em] text-dim'
 
 const modeBtnBase =
   'cursor-pointer rounded-md border bg-transparent px-[13px] py-1.5 font-mono text-[9.5px] uppercase tracking-[0.1em] transition-colors duration-150'
