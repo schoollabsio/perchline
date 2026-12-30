@@ -837,15 +837,16 @@ func IsTerminalStatus(status string) bool {
 	return false
 }
 
-// writeSSEEvent writes one Server-Sent Event. The RunEvent carries its type,
-// so EventSource clients can listen on the event name ("text", "tool_call",
-// etc.). Per spec §14 the SSE stream carries events, not raw tokens.
-func writeSSEEvent(ev *RunEvent) string {
-	b, err := json.Marshal(ev)
-	if err != nil {
-		return ""
-	}
-	return fmt.Sprintf("event: %s\ndata: %s\n\n", ev.Type, b)
+// writeSSE is the single owner of the SSE wire format: it marshals data to
+// JSON, writes the "event: <name>\ndata: <json>\n\n" frame, and flushes, so
+// every streaming endpoint emits frames from one definition. Callers pass the
+// event name and payload (the RunEvent carries its own type, so EventSource
+// clients can listen on the event name, e.g. "text", "tool_call"). Per spec
+// §14 the SSE stream carries events, not raw tokens.
+func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, data any) {
+	b, _ := json.Marshal(data)
+	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+	flusher.Flush()
 }
 
 // writeSSEHeaders sets the Server-Sent Events response headers and returns the
@@ -903,9 +904,8 @@ func (s *Server) handleStreamRun(w http.ResponseWriter, req *http.Request) {
 				continue
 			}
 			maxSeq = e.Seq
-			w.Write([]byte(writeSSEEvent(e)))
+			writeSSE(w, fw, e.Type, e)
 		}
-		fw.Flush()
 	}
 
 	if events, err := s.store.ListEvents(req.Context(), id, after); err == nil {
@@ -930,8 +930,7 @@ func (s *Server) handleStreamRun(w http.ResponseWriter, req *http.Request) {
 				continue
 			}
 			maxSeq = ev.Seq
-			w.Write([]byte(writeSSEEvent(&ev)))
-			fw.Flush()
+			writeSSE(w, fw, ev.Type, ev)
 			if ev.Type == EventComplete || ev.Type == EventError {
 				return
 			}
