@@ -195,15 +195,25 @@ func ProviderProblems(registry map[string]CustomProvider, provider, model string
 	return ProviderEntryProblems(provider, p, model)
 }
 
+// secretResolver is the whole of the secret-reading surface: one method, the
+// one every helper here needs to turn a name into a value. Declaring it at the
+// point of use keeps each caller's dependency down to the method it calls,
+// rather than the five-method SecretStore domain: a Store, a SecretStore, or a
+// narrower fake all satisfy it, and nothing that compiled against SecretStore
+// stops compiling.
+type secretResolver interface {
+	ResolveSecret(ctx context.Context, name string) (string, bool)
+}
+
 // CustomProviderEnv renders "<NAME>=<value>" entries for the api-key env var
 // of ONE registry provider. The key value is resolved from the shared secret
 // store (environment-seeded or a manual override) and never persisted in files —
 // pi receives it at launch, where models.json resolves it from the same variable.
 // When the store is nil (the container runner, which receives secrets via the
 // container environment) the value falls back to the process environment.
-// The store parameter is typed as the narrow SecretStore: only ResolveSecret
+// The store parameter is typed as secretResolver: only ResolveSecret
 // is needed, and any Store (or SecretStore) satisfies it.
-func CustomProviderEnv(ctx context.Context, store SecretStore, registry map[string]CustomProvider, providerName string) []string {
+func CustomProviderEnv(ctx context.Context, store secretResolver, registry map[string]CustomProvider, providerName string) []string {
 	if providerName == "" {
 		return nil
 	}
@@ -224,7 +234,7 @@ func CustomProviderEnv(ctx context.Context, store SecretStore, registry map[stri
 // resolveSecretValue is the one place Perchline reads a secret by name: the store
 // when present, the process environment otherwise. Secrets are never read
 // from anywhere else.
-func resolveSecretValue(ctx context.Context, store SecretStore, name string) (string, bool) {
+func resolveSecretValue(ctx context.Context, store secretResolver, name string) (string, bool) {
 	if store != nil {
 		return store.ResolveSecret(ctx, name)
 	}

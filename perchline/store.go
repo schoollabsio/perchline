@@ -62,10 +62,15 @@ type RunQuery struct {
 // The persistence surface is split into four role-oriented interfaces, one
 // per domain, so each consumer can depend on only the methods it uses:
 // OperatorStore, ProviderStore, RunStore, and SecretStore. store.SQLite and
-// store.Memory satisfy all four (and therefore the composed Store). Prefer the
-// narrow domain interface when a helper only touches one domain; use the
-// composed Store when the full surface is genuinely needed (e.g. the HTTP
-// handlers and the executor).
+// store.Memory satisfy all four (and therefore the composed Store).
+//
+// Prefer the narrowest interface a consumer actually needs, declared where it is
+// used. The composed Store is the injection point and what Server and the HTTP
+// handlers hold, since they touch every domain; a collaborator that only reads a
+// slice of the surface declares that slice instead. ConfigSync, SecretsManager,
+// and the executor each declare their own interface naming only the methods
+// they call, and the launch-env helpers declare the one method they call
+// (ResolveSecret). No collaborator depends on the full 22-method surface.
 
 // OperatorStore persists the operator registry.
 //

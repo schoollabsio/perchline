@@ -12,11 +12,31 @@ import (
 	"github.com/schoollabsio/perchline/piadapter"
 )
 
+// executorStore is the slice of the persistence surface the executor touches.
+// It names the four methods this file (and the helpers it hands the store to)
+// call: the provider registry it loads at launch, the run writes that record
+// an invocation, and the secret lookup that resolves provider and operator API
+// keys. Everything else in the persistence surface is unreachable from here.
+// A Store satisfies it, as does any narrower type declaring the same four
+// methods, and store may be nil (the container runner's sandbox path, where
+// only drive runs).
+type executorStore interface {
+	// ListProviders returns the shared provider registry, loaded at launch time.
+	ListProviders(ctx context.Context) (map[string]CustomProvider, error)
+	// AppendEvent records one event on the run's stream.
+	AppendEvent(ctx context.Context, e *RunEvent) error
+	// UpdateRun writes the run's finished record back.
+	UpdateRun(ctx context.Context, r *Run) error
+	// ResolveSecret returns the effective value for a name — the manual
+	// override if set, otherwise the environment-seeded value.
+	ResolveSecret(ctx context.Context, name string) (string, bool)
+}
+
 // executor runs a single operator against pi. It owns workspace prep, pi
 // config/env building, spawn, event collection, and run recording.
 type executor struct {
 	dataDir    string
-	store      Store
+	store      executorStore
 	piBinary   string
 	denoBinary string
 	hub        *eventHub
