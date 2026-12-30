@@ -136,10 +136,15 @@ func buildRunQuery(q url.Values) RunQuery {
 }
 
 // writeAPIError maps a typed error to an HTTP status and writes the error
-// envelope.
+// envelope. It is the single owner of the typed-error-to-status mapping:
+// *ValidationError is a 400, the conflict/not-found sentinels are 409/404,
+// and anything unmapped is a 500.
 func (s *Server) writeAPIError(w http.ResponseWriter, err error, operatorID string) {
 	status := http.StatusInternalServerError
+	var ve *ValidationError
 	switch {
+	case errors.As(err, &ve):
+		status = http.StatusBadRequest
 	case errors.Is(err, ErrOperatorNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, ErrOperatorConflict), errors.Is(err, ErrOperatorDisabled):
@@ -256,11 +261,8 @@ func (s *Server) handleCreateOperator(w http.ResponseWriter, req *http.Request) 
 	a := in.Operator
 	created, err := s.createOperator(req.Context(), &a)
 	if err != nil {
-		var ve *ValidationError
-		if errors.As(err, &ve) {
-			writeErr(w, http.StatusBadRequest, err, a.ID)
-			return
-		}
+		// writeAPIError owns the typed-error-to-status mapping (a
+		// *ValidationError is a 400 there, in one place).
 		s.writeAPIError(w, err, a.ID)
 		return
 	}
@@ -345,11 +347,8 @@ func (s *Server) handleUpdateOperator(w http.ResponseWriter, req *http.Request) 
 	}
 	a, err := s.updateOperator(req.Context(), id, in, rawBody)
 	if err != nil {
-		var ve *ValidationError
-		if errors.As(err, &ve) {
-			writeErr(w, http.StatusBadRequest, err, id)
-			return
-		}
+		// writeAPIError owns the typed-error-to-status mapping (a
+		// *ValidationError is a 400 there, in one place).
 		s.writeAPIError(w, err, id)
 		return
 	}
@@ -461,11 +460,8 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) 
 	in.Name = strings.TrimSpace(in.Name)
 	p := newCustomProvider(in)
 	if err := s.createProvider(req.Context(), in.Name, p); err != nil {
-		var ve *ValidationError
-		if errors.As(err, &ve) {
-			writeErr(w, http.StatusBadRequest, err, in.Name)
-			return
-		}
+		// writeAPIError owns the typed-error-to-status mapping (a
+		// *ValidationError is a 400 there, in one place).
 		s.writeAPIError(w, err, in.Name)
 		return
 	}
@@ -513,11 +509,8 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, req *http.Request) 
 	}
 	merged, err := s.updateProvider(ctx, name, in)
 	if err != nil {
-		var ve *ValidationError
-		if errors.As(err, &ve) {
-			writeErr(w, http.StatusBadRequest, err, name)
-			return
-		}
+		// writeAPIError owns the typed-error-to-status mapping (a
+		// *ValidationError is a 400 there, in one place).
 		s.writeAPIError(w, err, name)
 		return
 	}
