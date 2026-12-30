@@ -311,7 +311,7 @@ missing operators return an empty list.
 | `status` | string | filter by run status |
 | `since`  | date   | RFC 3339 or date-only cutoff — keep runs started at or after this |
 | `before` | date   | RFC 3339 or date-only cutoff — keep runs started strictly before this (use for lazy paging) |
-| `limit`  | int    | max rows (default 100) |
+| `limit`  | int    | max rows; absent or 0 = unlimited |
 
 ```json
 [ {"id":"<uuid>","operator_id":"digest","trigger":"http","status":"ok","cost_usd":0.002,"tokens_in":240,"tokens_out":95}, ... ]
@@ -329,7 +329,7 @@ missing) operators are excluded. Same filters as `GET /v2/operators/{id}/runs`, 
 | `status` | string | filter by run status |
 | `since`  | date   | RFC 3339 or date-only cutoff — keep runs started at or after this |
 | `before` | date   | RFC 3339 or date-only cutoff — keep runs started strictly before this (use for lazy paging) |
-| `limit`  | int    | max rows (default 100) |
+| `limit`  | int    | max rows; absent or 0 = unlimited |
 
 ```json
 [ {"id":"<uuid>","operator_id":"digest","trigger":"http","status":"ok","cost_usd":0.002,"tokens_in":240,"tokens_out":95}, ... ]

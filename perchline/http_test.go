@@ -910,6 +910,16 @@ func TestAPIOperatorSoftDelete(t *testing.T) {
 		t.Fatalf("invoke status = %d, want 404", status)
 	}
 
+	// The delegate and webhook routes gate on the same rule: a soft-deleted
+	// operator is invisible, with or without a signature. The gate fires before
+	// any signature check or enqueue.
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators/del/delegate", map[string]any{"input": "hi"}); status != http.StatusNotFound {
+		t.Fatalf("delegate status = %d, want 404", status)
+	}
+	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/webhooks/del", map[string]any{"input": "hi"}); status != http.StatusNotFound {
+		t.Fatalf("webhook status = %d, want 404", status)
+	}
+
 	// Create with the same id does not resurrect the operator: 404.
 	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusNotFound {
 		t.Fatalf("create same id status = %d, want 404", status)

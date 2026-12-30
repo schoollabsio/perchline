@@ -88,6 +88,12 @@ func (s *lifecycleStoreStub) UpdateRun(ctx context.Context, r *Run) error { retu
 func (s *lifecycleStoreStub) ListRuns(ctx context.Context, q RunQuery) ([]*Run, error) {
 	return nil, nil
 }
+func (s *lifecycleStoreStub) RunStats(ctx context.Context, q RunStatsQuery) (RunStats, error) {
+	return RunStats{}, nil
+}
+func (s *lifecycleStoreStub) RunActivity(ctx context.Context, operatorIDs []string) (map[string]*RunActivity, error) {
+	return nil, nil
+}
 func (s *lifecycleStoreStub) SetContainerID(ctx context.Context, runID, id string) error {
 	return nil
 }
