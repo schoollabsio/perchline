@@ -3,7 +3,7 @@ package perchline
 import "errors"
 
 // Typed errors returned by the perchline package. Callers map these to HTTP
-// status codes (404 / 409 / 429 / 500).
+// status codes (400 / 404 / 409 / 429 / 500).
 var (
 	// ErrOperatorNotFound is returned when an operator id does not exist.
 	ErrOperatorNotFound = errors.New("operator_not_found")
@@ -29,6 +29,11 @@ var (
 	ErrRunConflict = errors.New("run_conflict")
 	// ErrRunTerminal is returned when a run is already terminal and cannot be stopped.
 	ErrRunTerminal = errors.New("run_terminal")
+	// ErrInvalidDateBound is returned when a since/before date bound on a
+	// run-listing query cannot be parsed. An unparseable bound is rejected
+	// with this typed sentinel (HTTP 400), never interpreted as "no filter":
+	// no endpoint returns an unbounded result set for a bound it cannot parse.
+	ErrInvalidDateBound = errors.New("invalid_date_bound")
 )
 
 // APIError is an error with a stable type and HTTP status, surfaced in the
@@ -83,6 +88,9 @@ func NewAPIError(err error, status int, operatorID string) *APIError {
 	case errors.Is(err, ErrRunTerminal):
 		typ = "run_terminal"
 		msg = "run '" + operatorID + "' is already terminal"
+	case errors.Is(err, ErrInvalidDateBound):
+		typ = "invalid_date_bound"
+		msg = "invalid date bound: use an RFC 3339 timestamp or a date-only value (YYYY-MM-DD)"
 	}
 	apiErr := &APIError{Type: typ, Message: msg}
 	switch {

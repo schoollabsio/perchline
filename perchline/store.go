@@ -2,6 +2,7 @@ package perchline
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -57,6 +58,32 @@ type RunQuery struct {
 	Since          string // RFC3339 date or date-only, optional
 	Before         string // RFC3339 date or date-only, optional — only runs started before this
 	HasContainerID bool   // only runs with a container ID set
+}
+
+// ParseDateBound parses a since/before date bound of a run-listing query into
+// a single instant. This is the one owner of the date-bound rule: both store
+// backends call it before comparing, so the same bound string is interpreted
+// identically on every backend.
+//
+// The rule tries the layouts in order: time.RFC3339 first (any UTC offset is
+// fine — the result is the instant the timestamp names), then the zero-padded
+// date-only form "2006-01-02" (interpreted as 00:00:00Z, the start of that
+// day in UTC). Anything else is an error wrapping the typed
+// ErrInvalidDateBound sentinel — there is no third layout and no silent
+// fallback, so an unparseable bound is rejected by the store and surfaces as
+// HTTP 400 instead of silently disabling the filter.
+//
+// The comparison side of the contract: stored timestamps are always written as
+// UTC, and parsed bounds are always instants. The two are only comparable
+// after normalization (to an instant, or to the same canonical UTC string the
+// store writes), never as raw user text.
+func ParseDateBound(s string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("invalid date bound %q: %w", s, ErrInvalidDateBound)
 }
 
 // The persistence surface is split into four role-oriented interfaces, one

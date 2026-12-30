@@ -470,13 +470,29 @@ func (s *SQLite) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 		where = append(where, "status=?")
 		args = append(args, q.Status)
 	}
+	// Date bounds are normalized before binding: parse the user text through
+	// the shared helper into an instant, then re-format it as the same
+	// canonical UTC timestamp string the store writes (see dateBoundText).
+	// started_at is TEXT, so the comparison must happen on canonical instant
+	// strings, never on raw user text — an RFC 3339 bound with a non-UTC
+	// offset would otherwise drop the offset and mis-compare. An unparseable
+	// bound is the typed ErrInvalidDateBound error, never a silently
+	// mis-filtered query. since stays inclusive (>=) and before exclusive (<).
 	if q.Since != "" {
+		b, err := perchline.ParseDateBound(q.Since)
+		if err != nil {
+			return nil, err
+		}
 		where = append(where, "started_at >= ?")
-		args = append(args, q.Since)
+		args = append(args, dateBoundText(b))
 	}
 	if q.Before != "" {
+		b, err := perchline.ParseDateBound(q.Before)
+		if err != nil {
+			return nil, err
+		}
 		where = append(where, "started_at < ?")
-		args = append(args, q.Before)
+		args = append(args, dateBoundText(b))
 	}
 	if len(where) > 0 {
 		query += " WHERE " + joinWhere(where)
@@ -745,6 +761,16 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// dateBoundText is the comparison-side counterpart of ptrTime: a parsed date
+// bound is turned into an instant, then into the same canonical UTC
+// timestamp string the store writes, so the text comparison in ListRuns is
+// equivalent to an instant comparison. Stored text is always UTC and parsed
+// bounds are always instants; the two are only comparable after this
+// normalization, never as raw user text.
+func dateBoundText(t time.Time) string {
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 func ptrTime(t *time.Time) sql.NullString {
