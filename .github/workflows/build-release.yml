@@ -32,7 +32,6 @@ jobs:
 
   build:
     name: Build macOS artifact
-    needs: test
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.meta.outputs.sha }}
@@ -95,7 +94,7 @@ jobs:
   release:
     name: Publish release and container image
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
