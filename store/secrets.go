@@ -5,7 +5,9 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -106,15 +108,21 @@ func (s *SQLite) ListSecrets(ctx context.Context) ([]perchline.SecretMeta, error
 }
 
 // ResolveSecret returns the effective value for name: the manual override if
-// one is set, otherwise the environment-seeded value. Missing/corrupt rows
-// return ("", false) — the run then fails at the LLM request with a clear
-// missing-credential error instead of hanging.
-func (s *SQLite) ResolveSecret(ctx context.Context, name string) (string, bool) {
+// one is set, otherwise the environment-seeded value. A name with no stored
+// value returns ("", false, nil) — the run then fails at the LLM request with
+// a clear missing-credential error instead of hanging. Any other failure (a
+// failed query, a canceled context, a closed database, an undecryptable row)
+// is a genuine infrastructure failure: it propagates as an ordinary error,
+// never disguised as absence, per the Store error contract.
+func (s *SQLite) ResolveSecret(ctx context.Context, name string) (string, bool, error) {
 	var envCipher, manualCipher string
 	err := s.db.QueryRowContext(ctx,
 		"SELECT env_cipher, manual_cipher FROM secrets WHERE name=?", name).Scan(&envCipher, &manualCipher)
 	if err != nil {
-		return "", false
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil // genuinely absent, not a failure
+		}
+		return "", false, err // infrastructure failure, never an absence
 	}
 	var ciphertext string
 	switch {
@@ -123,13 +131,13 @@ func (s *SQLite) ResolveSecret(ctx context.Context, name string) (string, bool) 
 	case envCipher != "":
 		ciphertext = envCipher
 	default:
-		return "", false
+		return "", false, nil // the row exists but holds no value
 	}
 	v, err := decryptSecret(s.key, ciphertext)
 	if err != nil {
-		return "", false
+		return "", false, fmt.Errorf("decrypt %s: %w", name, err)
 	}
-	return v, true
+	return v, true, nil
 }
 
 // SeedSecret inserts a row seeded from Perchline's environment. No-op when the
@@ -194,20 +202,23 @@ func (m *Memory) ListSecrets(ctx context.Context) ([]perchline.SecretMeta, error
 	return out, nil
 }
 
-func (m *Memory) ResolveSecret(ctx context.Context, name string) (string, bool) {
+// ResolveSecret returns the effective value for name. An in-memory registry
+// never fails, so the error return is always nil; a name with no stored value
+// is reported as ("", false, nil), matching the SQLite contract.
+func (m *Memory) ResolveSecret(ctx context.Context, name string) (string, bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	s, ok := m.secrets[name]
 	if !ok {
-		return "", false
+		return "", false, nil
 	}
 	if s.manual != "" {
-		return s.manual, true
+		return s.manual, true, nil
 	}
 	if s.env != "" {
-		return s.env, true
+		return s.env, true, nil
 	}
-	return "", false
+	return "", false, nil
 }
 
 func (m *Memory) SeedSecret(ctx context.Context, name, value string) error {

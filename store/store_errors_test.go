@@ -485,8 +485,9 @@ func TestStoreConformanceListingMethodsUnknownID(t *testing.T) {
 // documented contract on both stores: the secret methods are upsert-shaped
 // rather than registry-shaped. SeedSecret is a no-op on a stored name, SetSecret
 // upserts the manual value, DeleteSecret clears the manual override and is
-// idempotent (an unknown name returns nil), and ResolveSecret reports absence
-// through its bool return — no method reports a missing name with an error.
+// idempotent (an unknown name returns nil), and ResolveSecret reports true
+// absence through its bool return, reserving its error return for genuine
+// infrastructure failures — no method reports a missing name with an error.
 func TestStoreConformanceSecretsDomain(t *testing.T) {
 	for _, impl := range conformanceStores(t) {
 		t.Run(impl.name, func(t *testing.T) {
@@ -496,23 +497,23 @@ func TestStoreConformanceSecretsDomain(t *testing.T) {
 
 			// An unknown name resolves to absence, never an error, and the
 			// registry starts empty.
-			if v, ok := st.ResolveSecret(ctx, "GHOST_TOKEN"); ok || v != "" {
-				t.Fatalf("ResolveSecret on unknown name = (%q, %t), want (\"\", false)", v, ok)
+			if v, ok, err := st.ResolveSecret(ctx, "GHOST_TOKEN"); err != nil || (ok || v != "") {
+				t.Fatalf("ResolveSecret on unknown name = (%q, %t, %v), want (\"\", false, nil)", v, ok, err)
 			}
 
 			// SeedSecret inserts the environment value ...
 			if err := st.SeedSecret(ctx, "SEED_TOKEN", "env-value"); err != nil {
 				t.Fatalf("seed secret: %v", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "env-value" {
-				t.Fatalf("ResolveSecret after seed = (%q, %t), want (env-value, true)", v, ok)
+			if v, ok, err := st.ResolveSecret(ctx, "SEED_TOKEN"); err != nil || (!ok || v != "env-value") {
+				t.Fatalf("ResolveSecret after seed = (%q, %t), want (env-value, true) (err=%v)", v, ok, err)
 			}
 			// ... and is a no-op when the name is already stored: stored wins.
 			if err := st.SeedSecret(ctx, "SEED_TOKEN", "replacement"); err != nil {
 				t.Fatalf("second seed: %v", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "env-value" {
-				t.Fatalf("second seed overwrote the stored value: (%q, %t), want (env-value, true)", v, ok)
+			if v, ok, err := st.ResolveSecret(ctx, "SEED_TOKEN"); err != nil || (!ok || v != "env-value") {
+				t.Fatalf("second seed overwrote the stored value: (%q, %t, %v), want (env-value, true, nil)", v, ok, err)
 			}
 
 			// SetSecret is an upsert: it creates the manual value with no prior
@@ -523,8 +524,8 @@ func TestStoreConformanceSecretsDomain(t *testing.T) {
 			if err := st.SetSecret(ctx, "SET_TOKEN", "manual-two"); err != nil {
 				t.Fatalf("overwrite secret: %v", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "SET_TOKEN"); !ok || v != "manual-two" {
-				t.Fatalf("ResolveSecret after re-set = (%q, %t), want (manual-two, true)", v, ok)
+			if v, ok, err := st.ResolveSecret(ctx, "SET_TOKEN"); err != nil || (!ok || v != "manual-two") {
+				t.Fatalf("ResolveSecret after re-set = (%q, %t), want (manual-two, true) (err=%v)", v, ok, err)
 			}
 
 			// A manual override wins over the environment value at resolution
@@ -533,14 +534,14 @@ func TestStoreConformanceSecretsDomain(t *testing.T) {
 			if err := st.SetSecret(ctx, "SEED_TOKEN", "manual-override"); err != nil {
 				t.Fatalf("set secret over a seeded name: %v", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "manual-override" {
-				t.Fatalf("ResolveSecret = (%q, %t), want (manual-override, true)", v, ok)
+			if v, ok, err := st.ResolveSecret(ctx, "SEED_TOKEN"); err != nil || (!ok || v != "manual-override") {
+				t.Fatalf("ResolveSecret = (%q, %t), want (manual-override, true) (err=%v)", v, ok, err)
 			}
 			if err := st.DeleteSecret(ctx, "SEED_TOKEN"); err != nil {
 				t.Fatalf("delete secret: %v", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "SEED_TOKEN"); !ok || v != "env-value" {
-				t.Fatalf("ResolveSecret after delete = (%q, %t), want (env-value, true)", v, ok)
+			if v, ok, err := st.ResolveSecret(ctx, "SEED_TOKEN"); err != nil || (!ok || v != "env-value") {
+				t.Fatalf("ResolveSecret after delete = (%q, %t), want (env-value, true) (err=%v)", v, ok, err)
 			}
 			if err := st.DeleteSecret(ctx, "SET_TOKEN"); err != nil {
 				t.Fatalf("delete secret: %v", err)
@@ -562,8 +563,8 @@ func TestStoreConformanceSecretsDomain(t *testing.T) {
 			if err := st.DeleteSecret(ctx, "GHOST_TOKEN"); err != nil {
 				t.Fatalf("DeleteSecret on an unknown name: %v, want nil", err)
 			}
-			if v, ok := st.ResolveSecret(ctx, "GHOST_TOKEN"); ok || v != "" {
-				t.Fatalf("ResolveSecret after rejected delete = (%q, %t), want (\"\", false)", v, ok)
+			if v, ok, err := st.ResolveSecret(ctx, "GHOST_TOKEN"); err != nil || (ok || v != "") {
+				t.Fatalf("ResolveSecret after rejected delete = (%q, %t, %v), want (\"\", false, nil)", v, ok, err)
 			}
 			metas, err = st.ListSecrets(ctx)
 			if err != nil {

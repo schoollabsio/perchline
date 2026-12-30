@@ -79,8 +79,8 @@ func TestSecretsAPI(t *testing.T) {
 	}
 
 	// Resolve via the store: manual wins.
-	if v, ok := st.ResolveSecret(ctx, "MY_KEY"); !ok || v != "manual-value-xyz" {
-		t.Fatalf("resolved = %q (ok=%v), want manual override", v, ok)
+	if v, ok, err := st.ResolveSecret(ctx, "MY_KEY"); err != nil || (!ok || v != "manual-value-xyz") {
+		t.Fatalf("resolved = %q (ok=%v), want manual override (err=%v)", v, ok, err)
 	}
 
 	// DELETE clears the manual override; the environment seed remains.
@@ -95,8 +95,8 @@ func TestSecretsAPI(t *testing.T) {
 	if after.HasManual || !after.HasEnv {
 		t.Fatalf("after delete: %+v, want has_env && !has_manual", after)
 	}
-	if v, ok := st.ResolveSecret(ctx, "MY_KEY"); !ok || v != "env-value-1234" {
-		t.Fatalf("resolved = %q (ok=%v), want env fallback", v, ok)
+	if v, ok, err := st.ResolveSecret(ctx, "MY_KEY"); err != nil || (!ok || v != "env-value-1234") {
+		t.Fatalf("resolved = %q (ok=%v), want env fallback (err=%v)", v, ok, err)
 	}
 
 	// DELETE on a never-set name is still 200 (idempotent).
@@ -149,14 +149,14 @@ func TestSecretsEncryption(t *testing.T) {
 	}
 
 	// Values resolve correctly.
-	if v, ok := st.ResolveSecret(context.Background(), "SECRET_FOR_TEST"); !ok || v != "manual-secret-value" {
-		t.Fatalf("resolved = %q (ok=%v), want manual override", v, ok)
+	if v, ok, err := st.ResolveSecret(context.Background(), "SECRET_FOR_TEST"); err != nil || (!ok || v != "manual-secret-value") {
+		t.Fatalf("resolved = %q (ok=%v), want manual override (err=%v)", v, ok, err)
 	}
 	if err := st.DeleteSecret(context.Background(), "SECRET_FOR_TEST"); err != nil {
 		t.Fatal(err)
 	}
-	if v, ok := st.ResolveSecret(context.Background(), "SECRET_FOR_TEST"); !ok || v != "top-secret-do-not-leak" {
-		t.Fatalf("resolved = %q (ok=%v), want env fallback", v, ok)
+	if v, ok, err := st.ResolveSecret(context.Background(), "SECRET_FOR_TEST"); err != nil || (!ok || v != "top-secret-do-not-leak") {
+		t.Fatalf("resolved = %q (ok=%v), want env fallback (err=%v)", v, ok, err)
 	}
 
 	// The key file sits next to the DB and is not world-readable.
@@ -169,8 +169,8 @@ func TestSecretsEncryption(t *testing.T) {
 	}
 
 	// The .env-fallback secret (never set in the environment) stays unset.
-	if _, ok := st.ResolveSecret(context.Background(), "UNSET_NAME"); ok {
-		t.Fatal("UNSET_NAME should stay unset")
+	if _, ok, err := st.ResolveSecret(context.Background(), "UNSET_NAME"); err != nil || ok {
+		t.Fatalf("UNSET_NAME should stay unset (err=%v, ok=%v)", err, ok)
 	}
 }
 
@@ -192,8 +192,8 @@ func TestBootSeedingDoesNotOverwrite(t *testing.T) {
 	if _, err := srv.SeedSecrets(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if v, ok := st.ResolveSecret(ctx, "SEED_NAME_TEST"); !ok || v != "manual-already-set" {
-		t.Fatalf("resolved = %q (ok=%v), want stored manual override", v, ok)
+	if v, ok, err := st.ResolveSecret(ctx, "SEED_NAME_TEST"); err != nil || (!ok || v != "manual-already-set") {
+		t.Fatalf("resolved = %q (ok=%v), want stored manual override (err=%v)", v, ok, err)
 	}
 }
 

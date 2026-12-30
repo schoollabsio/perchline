@@ -379,3 +379,55 @@ func TestSQLiteDelegateTargetsRoundTrip(t *testing.T) {
 		t.Fatalf("delegate targets not cleared: %+v", again.DelegateTargets)
 	}
 }
+
+// TestSQLiteResolveSecretErrorContract pins the Store error contract for
+// ResolveSecret: true absence travels in the bool and never in the error,
+// while any other query failure (a closed database, a canceled context) is a
+// genuine infrastructure failure and propagates as an ordinary error — the
+// old behavior collapsed both into ("", false), reporting a broken store as
+// an absent secret.
+func TestSQLiteResolveSecretErrorContract(t *testing.T) {
+	db := openSQLiteTemp(t)
+	defer db.Close()
+	ctx := context.Background()
+
+	// A truly absent name is absence, never an error.
+	if v, ok, err := db.ResolveSecret(ctx, "MISSING_TOKEN"); err != nil || ok || v != "" {
+		t.Fatalf("ResolveSecret on unknown name = (%q, %t, %v), want (\"\", false, nil)", v, ok, err)
+	}
+
+	// A stored value resolves with no error.
+	if err := db.SetSecret(ctx, "PIN_TOKEN", "pin-value"); err != nil {
+		t.Fatalf("set secret: %v", err)
+	}
+	if v, ok, err := db.ResolveSecret(ctx, "PIN_TOKEN"); err != nil || !ok || v != "pin-value" {
+		t.Fatalf("ResolveSecret = (%q, %t, %v), want (pin-value, true, nil)", v, ok, err)
+	}
+}
+
+// TestSQLiteResolveSecretInfrastructureFailure: when the query itself fails —
+// a closed database, or a context that is already canceled — ResolveSecret must
+// propagate the ordinary error, never disguise the failure as absence.
+func TestSQLiteResolveSecretInfrastructureFailure(t *testing.T) {
+	db := openSQLiteTemp(t)
+	ctx := context.Background()
+
+	// A canceled context is an infrastructure failure, not an absent secret.
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if v, ok, err := db.ResolveSecret(canceled, "MISSING_TOKEN"); err == nil {
+		t.Fatalf("ResolveSecret on a canceled context = (%q, %t, nil), want an error", v, ok)
+	} else if ok || v != "" {
+		t.Fatalf("ResolveSecret on a canceled context returned a value: (%q, %t), want absence to travel with err=nil", v, ok)
+	}
+
+	// A closed database is an infrastructure failure too.
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if v, ok, err := db.ResolveSecret(ctx, "MISSING_TOKEN"); err == nil {
+		t.Fatalf("ResolveSecret on a closed database = (%q, %t, nil), want an error", v, ok)
+	} else if ok || v != "" {
+		t.Fatalf("ResolveSecret on a closed database returned a value: (%q, %t)", v, ok)
+	}
+}

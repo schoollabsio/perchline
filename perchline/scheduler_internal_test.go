@@ -99,8 +99,8 @@ func (s *lifecycleStoreStub) ListEvents(ctx context.Context, runID string, after
 func (s *lifecycleStoreStub) ListSecrets(ctx context.Context) ([]SecretMeta, error) {
 	return nil, nil
 }
-func (s *lifecycleStoreStub) ResolveSecret(ctx context.Context, name string) (string, bool) {
-	return "", false
+func (s *lifecycleStoreStub) ResolveSecret(ctx context.Context, name string) (string, bool, error) {
+	return "", false, nil
 }
 func (s *lifecycleStoreStub) SeedSecret(ctx context.Context, name, value string) error { return nil }
 func (s *lifecycleStoreStub) SetSecret(ctx context.Context, name, value string) error  { return nil }
