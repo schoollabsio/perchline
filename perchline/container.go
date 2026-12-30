@@ -273,9 +273,11 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Operator) error 
 		DataDir:    "/perchline",
 		PiBinary:   s.opts.PiBinary,
 		DenoBinary: s.opts.DenoBinary,
-		ExtraEnv:   leastPrivilegeEnv(ctx, s.store, a, registry),
+		// The run environment (provider key, custom-provider keys,
+		// Permissions.Env, and the delegate variables) is assembled by the
+		// single owner in runenv.go, shared with the in-process path.
+		ExtraEnv: resolveRunEnv(ctx, s.store, a, registry, s.baseURL),
 	}
-	cfg.ExtraEnv = append(cfg.ExtraEnv, s.delegateEnv(a)...)
 	if len(a.DelegateTargets) > 0 {
 		cfg.AddHostGateway = true
 	}
@@ -369,42 +371,6 @@ func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
 		r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
 	}
 	_ = s.store.UpdateRun(context.Background(), r)
-}
-
-// leastPrivilegeEnv returns the ["KEY=value"] entries the container needs:
-// the API key for the operator's declared provider (resolved from the shared
-// secret store — the environment-seeded value or a manual override) plus any
-// env vars the operator declares in Permissions.Env (same source, default-deny).
-// Nothing else leaks in.
-func leastPrivilegeEnv(ctx context.Context, store SecretStore, a *Operator, registry map[string]CustomProvider) []string {
-	var env []string
-	if name, ok := providerEnv(a); ok {
-		if v, ok := store.ResolveSecret(ctx, name); ok && v != "" {
-			env = append(env, name+"="+v)
-		}
-	}
-	// Custom-provider api keys (resolved from the shared store). These carry no
-	// other secrets; models.json references them as "$<NAME>".
-	env = append(env, CustomProviderEnv(ctx, store, registry, resolveCustomProvider(a))...)
-	for _, name := range a.Permissions.Env {
-		if v, ok := store.ResolveSecret(ctx, name); ok && v != "" {
-			env = append(env, name+"="+v)
-		}
-	}
-	return env
-}
-
-// delegateEnv returns the ["KEY=value"] entries a delegating container needs:
-// the Perchline API base URL (host.docker.internal:<port>) and the operator's target
-// whitelist. Non-delegating operators get nothing.
-func (s *Server) delegateEnv(a *Operator) []string {
-	if len(a.DelegateTargets) == 0 {
-		return nil
-	}
-	return []string{
-		"PERCHLINE_BASE_URL=" + s.baseURL,
-		"PERCHLINE_DELEGATE_TARGETS=" + strings.Join(a.DelegateTargets, ","),
-	}
 }
 
 // providerEnvForModel returns the API-key env var implied by a model string

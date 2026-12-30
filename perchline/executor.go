@@ -295,18 +295,12 @@ func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[strin
 	}
 
 	env := DenoEnvArgs(allowFlags, imports, e.denoBinary)
-	env = append(env, e.operatorEnv(ctx, a)...)
-	env = append(env, e.providerKeys(ctx)...)
-	env = append(env, CustomProviderEnv(ctx, e.store, providers, resolveCustomProvider(a))...)
+	// The run environment (provider key, custom-provider keys, Permissions.Env,
+	// and the delegate variables) is assembled by the single owner in runenv.go,
+	// shared with the container path.
+	env = append(env, resolveRunEnv(ctx, e.store, a, providers, e.baseURL)...)
 	// pi reads its agent dir (where models.json lives) from PI_CODING_AGENT_DIR.
 	env = append(env, "PI_CODING_AGENT_DIR="+filepath.Join(dir, ".pi", "agent"))
-	// Delegate operators get the server base URL + whitelist so the delegate
-	// extension can call /v2/operators/{id}/delegate. In container mode these
-	// come from the container env (docker -e), so nothing to set here.
-	if len(a.DelegateTargets) > 0 && e.baseURL != "" {
-		env = append(env, "PERCHLINE_BASE_URL="+e.baseURL)
-		env = append(env, "PERCHLINE_DELEGATE_TARGETS="+strings.Join(a.DelegateTargets, ","))
-	}
 
 	// Resolve the provider explicitly so pi routes to the right backend.
 	provider := resolveProviderForOperator(a.Provider, a.Model)
@@ -321,32 +315,6 @@ func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[strin
 		SystemPrompt: operatorSystemPrompt(a),
 		Env:          env,
 	})
-}
-
-// operatorEnv passes through the operator's allowed env vars, resolved from the
-// shared secret store (default-deny: only vars listed in Permissions.Env).
-func (e *executor) operatorEnv(ctx context.Context, a *Operator) []string {
-	var out []string
-	for _, name := range a.Permissions.Env {
-		if v, ok := resolveSecretValue(ctx, e.store, name); ok && v != "" {
-			out = append(out, name+"="+v)
-		}
-	}
-	return out
-}
-
-// providerKeys passes through known LLM provider keys that are present in
-// the shared secret store (environment-seeded or a manual override). These
-// are read by pi (not the Deno sandbox), so they are not gated by
-// Permissions.Env.
-func (e *executor) providerKeys(ctx context.Context) []string {
-	var out []string
-	for _, name := range standardSecretEnvVars {
-		if v, ok := resolveSecretValue(ctx, e.store, name); ok && v != "" {
-			out = append(out, name+"="+v)
-		}
-	}
-	return out
 }
 
 func (e *executor) finish(r *Run, status, output, errMsg, model string, in, out int, cost float64) {
