@@ -4,7 +4,7 @@ package perchline
 // loop, and compaction. It is deliberately free of HTTP types, so the loop,
 // dispatch, and compaction can be exercised without an http.ResponseWriter.
 //
-// See chat.go for the HTTP/SSE transport, chat_history.go for persistence,
+// See chat_http.go for the HTTP/SSE transport, chat_history.go for persistence,
 // chat_llm.go for the provider client, and chat_tools.go for tool definitions.
 
 import (

@@ -215,7 +215,9 @@ func TestApproveProposalNotFound(t *testing.T) {
 }
 
 // TestChatCompaction summarizes older turns when the estimated prompt exceeds
-// 80% of the model's context window, keeping the verbatim tail.
+// 80% of the model's context window, keeping the verbatim tail. It is an
+// external test because it drives the rule end to end through the
+// /v2/chat/message route with a real store, the way the chat drawer does.
 func TestChatCompaction(t *testing.T) {
 	history := make([]map[string]any, 0, 30)
 	for i := 0; i < 30; i++ {

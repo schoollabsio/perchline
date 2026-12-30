@@ -1,5 +1,16 @@
 package perchline
 
+// The mutation proposal domain: the kinds and statuses a staged proposal
+// carries, the validation it must pass before it can be staged, and its
+// execution through the shared mutation helpers. Nothing is applied until the
+// user clicks Apply in the drawer, and approving executes proposals through
+// the same helper functions the /v2 routes use, so validation and side
+// effects are identical. It is deliberately free of HTTP types, so staging,
+// validation, and execution can be exercised without an http.ResponseWriter.
+//
+// See chat_http.go for the HTTP/SSE transport, chat_history.go for the
+// chat.json persistence, and chat_session.go for the tool loop and compaction.
+
 import (
 	"context"
 	"crypto/rand"
@@ -7,17 +18,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 )
-
-// --- Mutation proposals (phase 2) -------------------------------------------
-//
-// The assistant may stage a mutation via propose_* tools. Nothing is applied
-// until the user clicks Apply in the drawer. Proposals are stored in chat.json
-// as pending; approving executes them through the same helper functions the
-// /v2 routes use, so validation and side effects are identical.
 
 // Proposal kinds.
 const (
@@ -391,70 +394,4 @@ func defaultProposalDescription(p Proposal) string {
 		return fmt.Sprintf("Delete provider %s", p.Target)
 	}
 	return "Mutation proposal"
-}
-
-// handleApproveProposal applies (or rejects) a staged proposal.
-// POST /v2/chat/approve { proposal_id, action: "apply" | "reject" }
-func (s *Server) handleApproveProposal(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		ProposalID string `json:"proposal_id"`
-		Action     string `json:"action"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, err, "")
-		return
-	}
-	if in.Action != "apply" && in.Action != "reject" {
-		writeErr(w, http.StatusBadRequest, errors.New("action must be 'apply' or 'reject'"), "")
-		return
-	}
-
-	chatMu.Lock()
-	defer chatMu.Unlock()
-	h := loadChatHistory(s.opts.DataDir)
-	var idx int = -1
-	for i, p := range h.Proposals {
-		if p.ID == in.ProposalID {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		writeErr(w, http.StatusNotFound, errors.New("proposal not found"), "")
-		return
-	}
-	p := h.Proposals[idx]
-	if p.Status != ProposalStatusPending {
-		// Idempotent: already applied/rejected/failed — report current state.
-		writeJSON(w, http.StatusOK, map[string]any{"proposal": p})
-		return
-	}
-
-	if in.Action == "reject" {
-		p.Status = ProposalStatusRejected
-		h.Proposals[idx] = p
-		if err := saveChatHistory(s.opts.DataDir, h); err != nil {
-			s.writeAPIError(w, err, "")
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"proposal": p})
-		return
-	}
-
-	result, err := s.executeProposal(r.Context(), p)
-	if err != nil {
-		p.Status = ProposalStatusFailed
-		p.Error = err.Error()
-		h.Proposals[idx] = p
-		saveChatHistory(s.opts.DataDir, h)
-		writeJSON(w, http.StatusOK, map[string]any{"proposal": p, "error": err.Error()})
-		return
-	}
-	p.Status = ProposalStatusApplied
-	h.Proposals[idx] = p
-	if err := saveChatHistory(s.opts.DataDir, h); err != nil {
-		s.writeAPIError(w, err, "")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"proposal": p, "result": result})
 }
