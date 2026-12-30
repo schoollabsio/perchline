@@ -16,10 +16,11 @@ import (
 // plain functions so the chat approval path (and tests) can reuse them
 // without duplicating validation or side effects.
 //
-// The request-body → stored-shape merge and the entry validation live here
-// exactly once: the REST routes (createProvider/updateProvider/...) and the
-// proposal path (validateProposal/executeProposal) call the same helpers, so
-// staging and execution always see byte-identical merge and validation.
+// Each helper is split into a prepare step and a write step. The prepare step
+// owns the request-body → stored-shape merge and the entire check chain, and
+// writes nothing: the REST routes, validateProposal (staging) and
+// executeProposal (execution) all run the same prepare functions, so every
+// path sees literally the same validation code.
 
 // ValidationError marks an input-validation failure (bad schedule, bad
 // provider reference, bad delegate targets, ...). Callers map it to HTTP 400.
@@ -83,29 +84,34 @@ func providerValidationError(name string, p CustomProvider) error {
 	return nil
 }
 
-// createOperator applies a create-or-update: validates (schedule, provider,
-// delegate targets) then writes to the store. Returns created=true when the
-// operator is new.
-func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool, err error) {
+// prepareOperatorCreate validates and normalizes a create-or-update input
+// without writing: the id, schedule, provider/model pair, env var names and
+// delegate targets are checked here, and the stored-shape normalization (empty
+// schedule pruned, env var names trimmed, Source stamped) is applied here.
+// It is the single owner of the create-or-update check chain, so the REST
+// route, validateProposal (staging) and executeProposal (execution) all run
+// the same checks on the same input. Returns the stored operator with the
+// same id when one exists (never a deleted one), or nil when the id is new.
+func (s *Server) prepareOperatorCreate(ctx context.Context, a *Operator) (*Operator, error) {
 	a.ID = strings.TrimSpace(a.ID)
 	if a.ID == "" {
-		return false, &ValidationError{Msg: "operator id is required"}
+		return nil, &ValidationError{Msg: "operator id is required"}
 	}
 	if a.Schedule != nil {
 		if err := ValidateSchedule(a.Schedule); err != nil {
-			return false, validationErrAt(err)
+			return nil, validationErrAt(err)
 		}
 		if a.Schedule.IsEmpty() {
 			a.Schedule = nil
 		}
 	}
 	if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
-		return false, err
+		return nil, err
 	}
 	// An operator may only declare env var names the rule accepts — the same
 	// rule the secrets routes and the provider registry enforce.
 	if err := validateEnvVarNames("permissions.env", a.Permissions.Env); err != nil {
-		return false, validationErrAt(err)
+		return nil, validationErrAt(err)
 	}
 	// The stored list is the validated list: surrounding whitespace is trimmed
 	// here, the one place the request becomes a stored entry, so the names
@@ -113,17 +119,31 @@ func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool,
 	a.Permissions.Env = normalizeEnvVarNames(a.Permissions.Env)
 	a.Source = SourceAPI
 	if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
-		return false, validationErrAt(err)
+		return nil, validationErrAt(err)
+	}
+	// An existing, non-deleted operator is allowed (create-or-update), but a
+	// soft-deleted operator must not be resurrected.
+	existing, err := s.store.GetOperator(ctx, a.ID)
+	if err != nil && !errors.Is(err, ErrOperatorNotFound) {
+		return nil, err
+	}
+	if existing != nil && existing.Deleted() {
+		return nil, ErrOperatorNotFound
+	}
+	return existing, nil
+}
+
+// createOperator applies a create-or-update: the prepare step validates and
+// normalizes (schedule, provider, model, env var names, delegate targets),
+// then this writes to the store. Returns created=true when the operator is
+// new.
+func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool, err error) {
+	existing, err := s.prepareOperatorCreate(ctx, a)
+	if err != nil {
+		return false, err
 	}
 	now := time.Now().UTC()
 
-	existing, err := s.store.GetOperator(ctx, a.ID)
-	if err != nil && !errors.Is(err, ErrOperatorNotFound) {
-		return false, err
-	}
-	if existing != nil && existing.Deleted() {
-		return false, ErrOperatorNotFound
-	}
 	if existing == nil {
 		a.CreatedAt = now
 		a.UpdatedAt = now
@@ -231,9 +251,14 @@ func mergeOperatorUpdate(existing *Operator, in operatorUpdate, rawBody []byte) 
 	return &a, nil
 }
 
-// updateOperator applies a hot-patch to an existing operator. rawBody is the exact
-// request body (needed to distinguish "schedule absent" from "schedule null").
-func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdate, rawBody []byte) (*Operator, error) {
+// prepareOperatorUpdate applies a hot-patch to a stored operator and runs the
+// full check chain without writing: it loads the operator, applies the patch
+// (including the schedule absent/null probe), then validates the merged entry.
+// It is the single owner of the hot-patch check chain, so the REST route,
+// validateProposal (staging) and executeProposal (execution) all run the same
+// checks on the same input. rawBody is the exact request body (needed to
+// distinguish "schedule absent" from "schedule null").
+func (s *Server) prepareOperatorUpdate(ctx context.Context, id string, in operatorUpdate, rawBody []byte) (*Operator, error) {
 	existing, err := s.store.GetOperator(ctx, id)
 	if err != nil {
 		return nil, err
@@ -262,7 +287,16 @@ func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdat
 	a.ID = id
 	a.Source = SourceAPI
 	a.UpdatedAt = time.Now().UTC()
+	return a, nil
+}
 
+// updateOperator applies a hot-patch to an existing operator: the prepare step
+// merges and validates, then this writes to the store.
+func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdate, rawBody []byte) (*Operator, error) {
+	a, err := s.prepareOperatorUpdate(ctx, id, in, rawBody)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.store.UpdateOperator(ctx, a); err != nil {
 		return nil, err
 	}
@@ -274,19 +308,32 @@ func (s *Server) deleteOperator(ctx context.Context, id string) error {
 	return s.store.DeleteOperator(ctx, id)
 }
 
-// createProvider validates and creates a shared provider entry.
-func (s *Server) createProvider(ctx context.Context, name string, p CustomProvider) error {
+// prepareProviderCreate validates a provider create request without writing: the
+// name and the entry are checked here, and nowhere else. It is the single owner
+// of the provider create check chain, so the REST route, validateProposal
+// (staging) and executeProposal (execution) all run the same checks on the
+// same input.
+func prepareProviderCreate(name string, p CustomProvider) error {
 	if err := validProviderName(name); err != nil {
 		return validationErrAt(err)
 	}
-	if err := providerValidationError(name, p); err != nil {
+	return providerValidationError(name, p)
+}
+
+// createProvider validates and creates a shared provider entry.
+func (s *Server) createProvider(ctx context.Context, name string, p CustomProvider) error {
+	if err := prepareProviderCreate(name, p); err != nil {
 		return err
 	}
 	return s.store.CreateProvider(ctx, name, p)
 }
 
-// updateProvider hot-patches an existing provider entry.
-func (s *Server) updateProvider(ctx context.Context, name string, in providerUpdate) (*CustomProvider, error) {
+// prepareProviderUpdate applies a providerUpdate hot-patch to the stored entry
+// and runs the entry validation without writing. It is the single owner of the
+// provider hot-patch check chain, so the REST route, validateProposal
+// (staging) and executeProposal (execution) all run the same checks on the
+// same input.
+func (s *Server) prepareProviderUpdate(ctx context.Context, name string, in providerUpdate) (*CustomProvider, error) {
 	existing, err := s.store.GetProvider(ctx, name)
 	if err != nil {
 		return nil, err
@@ -295,10 +342,19 @@ func (s *Server) updateProvider(ctx context.Context, name string, in providerUpd
 	if err := providerValidationError(name, merged); err != nil {
 		return nil, err
 	}
-	if err := s.store.UpdateProvider(ctx, name, merged); err != nil {
+	return &merged, nil
+}
+
+// updateProvider hot-patches an existing provider entry.
+func (s *Server) updateProvider(ctx context.Context, name string, in providerUpdate) (*CustomProvider, error) {
+	merged, err := s.prepareProviderUpdate(ctx, name, in)
+	if err != nil {
 		return nil, err
 	}
-	return &merged, nil
+	if err := s.store.UpdateProvider(ctx, name, *merged); err != nil {
+		return nil, err
+	}
+	return merged, nil
 }
 
 // ProviderInUseError is returned by deleteProvider when operators still reference
