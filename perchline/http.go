@@ -200,7 +200,7 @@ func (s *Server) handleStats(w http.ResponseWriter, req *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"running":         s.running.Load(),
-		"queued":          s.queued.Load(),
+		"queued":          s.queue.count(),
 		"completed_today": completedToday,
 		"cost_today_usd":  costToday,
 	})

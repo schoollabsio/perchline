@@ -38,8 +38,22 @@
 ## Concurrency & backpressure
 
 - The worker pool size is `max-conc` (default **4**, env `PERCHLINE_MAX_CONC`).
-- The in-process job queue is buffered at **1024**.
+- The in-process job queue is buffered at **1024**. One collaborator owns the queue
+  (`runQueue`, `perchline/runqueue.go`): it builds the run record, writes it,
+  pushes the job, and reports a saturated queue. Both entry points — the
+  scheduler's timers and the request handlers — enqueue through it, so a full
+  queue has exactly one outcome whichever path met it.
 - Invoking past that limit returns **429 `queue_full`** ("all workers busy"). Runs are **not** backfilled — a missed run is never retried.
+- **What a rejected invocation leaves behind.** The run record is written *before*
+  the queue is tried, so a refused invocation does not simply vanish: the queue
+  settles the record before returning **429**. The run ends in the terminal
+  status `error` with `error: "queue full"` and carries one `missed` event with
+  data `{"reason":"queue_full"}`. It is never left in `pending`, and `GET
+  /v2/runs?status=pending` never returns it.
+- The two paths differ in one way only, and it is inherent to having a caller:
+  the request path returns **429** to its caller, while the timer path has no
+  caller and only records the drop. In the store, a queue-full drop looks the
+  same whether it arrived from a timer or from an HTTP request.
 - `StatusRunning` (`"running"`) is a **live-count** filter only; it is not persisted as a final state. A run's terminal status is set exactly once.
 
 ---
@@ -255,7 +269,10 @@ Enqueues a run and returns the reserved run id. **Asynchronous** — the run exe
 - Request body: `{ "input": "<string>" }` (`input` optional; empty means the operator's own prompt/system prompt is used).
 - **202 Accepted** → `{ "run_id": "<uuid>" }`.
 - **409 `operator_disabled`** if the operator is disabled.
-- **429 `queue_full`** if the queue is saturated.
+- **429 `queue_full`** if the queue is saturated. The run record for the refused
+  invocation is settled in the store to `error` (`error: "queue full"`) with one
+  `missed` event; no run is left in `pending` (see
+  [Concurrency & backpressure](#concurrency--backpressure)).
 
 ```bash
 curl -X POST http://localhost:8080/v2/operators/digest/invoke \
@@ -273,7 +290,9 @@ Enqueues a run of the target operator **by another operator**. A delegating oper
 - **202 Accepted** → `{ "run_id": "<uuid>" }`.
 - **400** if the operator is self-targeting, the target id is unknown, or the target is soft-deleted (the tool whitelist is enforced here as the authoritative check).
 - **409 `operator_disabled`** if the operator is disabled.
-- **429 `queue_full`** if the queue is saturated.
+- **429 `queue_full`** if the queue is saturated, with the same stored outcome as
+  a refused invoke: the run is settled to `error` (`error: "queue full"`) with
+  one `missed` event.
 
 ```bash
 curl -X POST http://localhost:8080/v2/operators/digest/delegate \
@@ -598,7 +617,7 @@ One entry in a run's event stream. `data` is a **JSON string** holding pi's raw 
 | `tool_result` | the tool's result |
 | `complete` | the run finished successfully (`agent_settled`) |
 | `error` | the run failed (pi `auto_retry_end` with `success:false`) |
-| `missed` | a scheduled run was dropped (disabled, queue full, or server down) — never executed |
+| `missed` | a run was dropped before execution — disabled, queue full, or server down; never executed. Written whichever path met the drop (a refused request or a timer fire) |
 
 `text`, `tool_call`, `tool_result`, and `complete` are informational; `error` is terminal. `complete` and `error` both end the SSE stream.
 
@@ -611,6 +630,12 @@ pending ──▶ running* ──▶ ok
             │            └─▶ max_rounds
             └─▶ cancelled  (explicit stop, pending or running)
 ```
+
+A run never reaches a terminal status it did not earn. The two ways a run can be
+terminal before it is executed are both explicit writes: an explicit stop on a
+queued run sets `cancelled`, and a run the queue refused (`429 queue_full`) is
+settled to `error` with `error: "queue full"` plus one `missed` event. No
+rejected invocation is ever left in `pending`.
 
 `running*` = zero or more live transitions while a worker executes the run. The **terminal** status is set exactly once by `settle`/`ensureTerminal` and is never overwritten. `pending` is the initial persisted state; `running` is only a live-count marker. `cancelled` is set explicitly via `POST /v2/runs/{id}/stop` (or, later, `ensureTerminal` for an interrupted container).
 

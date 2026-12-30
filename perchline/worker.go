@@ -7,17 +7,18 @@ import "context"
 func (s *Server) startWorkers() {
 	for i := 0; i < s.maxConc; i++ {
 		s.wg.Add(1)
-		go s.work()
+		go s.work(s.queue)
 	}
 }
 
-// work is one worker: pulls jobs and executes them with a per-job context.
-// The per-job context carries the operator's max_runtime timeout; the worker
-// pool itself is bounded by maxConc, giving natural backpressure.
-func (s *Server) work() {
+// work is one worker: pulls jobs from the run queue and executes them with a
+// per-job context. The per-job context carries the operator's max_runtime
+// timeout; the worker pool itself is bounded by maxConc, giving natural
+// backpressure.
+func (s *Server) work(q *runQueue) {
 	defer s.wg.Done()
-	for job := range s.jobs {
-		s.queued.Add(-1)
+	for job := range q.next() {
+		q.pickedUp()
 		s.running.Add(1)
 		s.processJob(job)
 		s.running.Add(-1)
@@ -25,13 +26,13 @@ func (s *Server) work() {
 }
 
 // processJob executes one queued job with a per-job cancellable context.
-// The cancel func is registered in the server so StopRun can stop an
+// The cancel func is registered on the run queue so StopRun can stop an
 // in-flight run.
 func (s *Server) processJob(job Job) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	defer s.unregisterCancel(job.RunID)
-	s.registerCancel(job.RunID, cancel)
+	defer s.queue.release(job.RunID)
+	s.queue.register(job.RunID, cancel)
 	r, _ := s.store.GetRun(ctx, job.RunID)
 	if r == nil {
 		return

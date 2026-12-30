@@ -44,8 +44,8 @@ type Options struct {
 }
 
 // Server is the Perchline control tower: store + executor + job queue + scheduler.
-// The domain logic lives on small collaborators (SecretsManager, ConfigSync)
-// composed here; Server itself stays lifecycle/orchestration only.
+// The domain logic lives on small collaborators (SecretsManager, ConfigSync,
+// runQueue) composed here; Server itself stays lifecycle/orchestration only.
 type Server struct {
 	opts       Options
 	store      Store
@@ -56,7 +56,7 @@ type Server struct {
 
 	secrets      *SecretsManager
 	configSync   *ConfigSync
-	jobs         chan Job
+	queue        *runQueue
 	maxConc      int
 	sched        *scheduler
 	hub          *eventHub
@@ -64,9 +64,6 @@ type Server struct {
 	launcher     ContainerLauncher
 	wg           sync.WaitGroup
 	running      atomic.Int64
-	queued       atomic.Int64
-	cancels      map[string]context.CancelFunc
-	cancelsMu    sync.Mutex
 	reaperCtx    context.Context
 	reaperCancel context.CancelFunc
 	baseURL      string // the Perchline server URL the delegate extension reaches
@@ -170,10 +167,9 @@ func New(opts Options) (*Server, error) {
 		piBinary:   opts.PiBinary,
 		denoBinary: opts.DenoBinary,
 		configPath: opts.ConfigPath,
-		jobs:       make(chan Job, 1024), // unbounded in-process queue
+		queue:      newRunQueue(opts.Store),
 		maxConc:    opts.MaxConc,
 		hub:        newEventHub(),
-		cancels:    map[string]context.CancelFunc{},
 		baseURL:    baseURLFor(opts),
 	}
 	if opts.LogDir != "" {
@@ -241,7 +237,7 @@ func (s *Server) Stop() error {
 		s.reaperCancel = nil
 	}
 	s.sched.stop()
-	close(s.jobs)
+	s.queue.close()
 	s.wg.Wait()
 	if s.logCloser != nil {
 		_ = s.logCloser.Close()
@@ -266,11 +262,7 @@ func (s *Server) StopRun(ctx context.Context, runID string) error {
 	if IsTerminalStatus(r.Status) {
 		return ErrRunTerminal
 	}
-	s.cancelsMu.Lock()
-	cancel := s.cancels[runID]
-	s.cancelsMu.Unlock()
-	if cancel != nil {
-		cancel()
+	if s.queue.cancel(runID) {
 		return nil
 	}
 	// Pending and not yet picked up: mark it cancelled so the worker skips it.
@@ -283,21 +275,10 @@ func (s *Server) StopRun(ctx context.Context, runID string) error {
 	return s.store.UpdateRun(ctx, r)
 }
 
-// registerCancel tracks a per-job cancel func for a run in flight.
-func (s *Server) registerCancel(runID string, cancel context.CancelFunc) {
-	s.cancelsMu.Lock()
-	defer s.cancelsMu.Unlock()
-	s.cancels[runID] = cancel
-}
-
-// unregisterCancel drops a run's cancel func after the job ends.
-func (s *Server) unregisterCancel(runID string) {
-	s.cancelsMu.Lock()
-	defer s.cancelsMu.Unlock()
-	delete(s.cancels, runID)
-}
-
 // Invoke enqueues an operator invocation and returns the reserved run id.
+// Run creation and enqueue belong to the run queue, which also owns the one
+// queue-full outcome: a run whose job could not be queued is settled to a
+// terminal error here, never abandoned in pending.
 func (s *Server) Invoke(ctx context.Context, operatorID, input, trigger string) (*Run, error) {
 	a, err := s.store.GetOperator(ctx, operatorID)
 	if err != nil {
@@ -309,25 +290,7 @@ func (s *Server) Invoke(ctx context.Context, operatorID, input, trigger string) 
 	if !a.Enabled {
 		return nil, ErrOperatorDisabled
 	}
-	now := time.Now().UTC()
-	r := &Run{
-		ID:         newID(),
-		OperatorID: operatorID,
-		Trigger:    trigger,
-		Input:      input,
-		Status:     StatusPending,
-		StartedAt:  &now,
-	}
-	if err := s.store.InsertRun(ctx, r); err != nil {
-		return nil, err
-	}
-	select {
-	case s.jobs <- Job{RunID: r.ID, OperatorID: operatorID, Input: input, Trigger: trigger}:
-		s.queued.Add(1)
-	default:
-		return nil, ErrQueueFull
-	}
-	return r, nil
+	return s.queue.submit(ctx, operatorID, input, trigger)
 }
 
 // InitFromConfig seeds the store from the passed YAML config file. It is the

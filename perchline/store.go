@@ -40,7 +40,7 @@ const (
 	EventToolResult = "tool_result"
 	EventError      = "error"
 	EventComplete   = "complete"
-	EventMissed     = "missed" // scheduled run dropped (disabled, queue full, or server down)
+	EventMissed     = "missed" // a run was dropped before execution (disabled, queue full, or server down) — never executed, whichever path met the drop
 )
 
 // ListOpts filters ListOperators.
