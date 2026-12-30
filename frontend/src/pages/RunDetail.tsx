@@ -5,37 +5,25 @@ import { Badge, statusToBadge } from '../components/Badge'
 import { TriggerPill } from '../components/TriggerPill'
 import { SessionCard } from '../components/SessionCard'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
-import { Avatar } from '../components/library/Avatar'
 import { costOf, durationOf, timeOf } from '../lib/format'
-import { navigate } from '../lib/router'
+import { DetailPage, DetailHead, DetailCard } from '../components/DetailPage'
 
 function isActive(run: Run | null): boolean {
   return !!run && (run.status === 'pending' || run.status === 'running')
 }
 
 /* ---- page styling ----
- * Every rule on this screen is a Tailwind utility, mobile-first, so the whole run
- * detail experience fits inside the viewport at phone widths: the banner stacks
- * (avatar on top, then the title block, then the controls), the meta line wraps, the
- * status badge and both run controls wrap instead of being clipped, and the facts
- * strip goes from two columns to three to six as the viewport grows. Long operator
- * names and model/provider values truncate or wrap, so the page never scrolls
- * sideways.
- */
-
-const backCls =
-  'inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-dim no-underline transition-colors duration-150 hover:text-bright'
-
-const bannerCls =
-  'flex flex-col gap-4 border-b border-line bg-bg-2 px-4 py-4 sm:px-[22px] sm:py-[18px] lg:grid lg:grid-cols-[48px_minmax(0,1fr)_auto] lg:items-center lg:gap-[18px]'
-
-const kickerCls = 'mb-[5px] font-mono text-[9.5px] font-bold uppercase tracking-[0.18em] text-accent'
-
-const titleCls = 'mb-1.5 break-words font-display text-[22px] font-medium tracking-[0.01em] text-bright'
-
-const metaCls = 'flex flex-wrap gap-x-3.5 gap-y-1 text-[11.5px] text-dim'
-
-const actionsCls = 'flex min-w-0 flex-wrap items-center justify-end gap-2.5'
+ * The page skeleton (back link, error banner, loading line, banner card, two-
+ * column body) is shared with the other detail screens via components/
+ * DetailPage; what stays here is the run-specific content: the meta line under
+ * the title, the run controls (download, stop), the facts strip and the
+ * session trace. Every rule on this screen is a Tailwind utility, mobile-first,
+ * so the whole run detail experience fits inside the viewport at phone widths:
+ * the banner stacks (avatar on top, then the title block, then the controls),
+ * the meta line wraps, the status badge and both run controls wrap instead of
+ * being clipped, and the facts strip goes from two columns to three to six as
+ * the viewport grows. Long operator names and model/provider values truncate or
+ * wrap, so the page never scrolls sideways. */
 
 const downloadCls =
   'inline-flex h-8 shrink-0 items-center gap-[7px] rounded-md border border-line-2 bg-transparent px-3.5 text-[11.5px] font-semibold tracking-[0.02em] text-text no-underline transition-colors duration-150 hover:border-accent-2 hover:bg-[rgba(108,169,168,0.08)] hover:text-bright'
@@ -112,105 +100,85 @@ export function RunDetail({ runId }: { runId: string }) {
     }
   }
 
-  const back = (
-    <a
-      className={backCls}
-      href="/"
-      onClick={(e) => {
-        e.preventDefault()
-        navigate('/')
-      }}
-    >
-      ← Back to inspector
-    </a>
-  )
-
   const active = isActive(run)
   const badge = statusToBadge(run?.status)
   const [bg, fg] = avatarPalette(operator?.id ?? run?.operator_id ?? '?')
 
-  if (!run) {
-    return (
-      <main className="content">
-        {back}
-        <div className="empty">{error ?? 'loading run…'}</div>
-      </main>
-    )
-  }
-
   return (
-    <main className="content">
-      <div className="flex min-w-0 flex-col gap-4">
-        {back}
-
-        <section className="flex flex-col overflow-hidden rounded-[10px] border border-line bg-panel">
-          <div className={bannerCls}>
-            <Avatar letter={avatarLetter(operator?.name ?? run.operator_id)} color={bg} fg={fg} size="lg" />
-            <div className="min-w-0">
-              <div className={kickerCls}>{active ? 'running' : run.status}</div>
-              <div className={titleCls}>{operator?.name ?? run.operator_id}</div>
-              <div className={metaCls}>
-                <span><b className="mr-[5px] font-semibold text-text">model</b> {operator?.model ?? '—'}</span>
-                <span><b className="mr-[5px] font-semibold text-text">provider</b> {operator?.provider ?? '—'}</span>
-                <span><b className="mr-[5px] font-semibold text-text">started</b> {timeOf(run.started_at) || '—'}</span>
-                <span><b className="mr-[5px] font-semibold text-text">duration</b> {durationOf(run.duration_ms)}</span>
-              </div>
+    <DetailPage to="/" label="inspector" noun="run" error={error} loading={!run}>
+      {run && (
+        <div className="flex min-w-0 flex-col gap-4">
+          <DetailCard>
+            <DetailHead
+              avatar={{ letter: avatarLetter(operator?.name ?? run.operator_id), color: bg, fg: fg }}
+              kicker={active ? 'running' : run.status}
+              title={operator?.name ?? run.operator_id}
+              subtitle={
+                <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-[11.5px] text-dim">
+                  <span><b className="mr-[5px] font-semibold text-text">model</b> {operator?.model ?? '—'}</span>
+                  <span><b className="mr-[5px] font-semibold text-text">provider</b> {operator?.provider ?? '—'}</span>
+                  <span><b className="mr-[5px] font-semibold text-text">started</b> {timeOf(run.started_at) || '—'}</span>
+                  <span><b className="mr-[5px] font-semibold text-text">duration</b> {durationOf(run.duration_ms)}</span>
+                </div>
+              }
+              actions={
+                <div className="flex flex-wrap items-center justify-end gap-2.5">
+                  <Badge kind={badge.kind}>{badge.label}</Badge>
+                  <a
+                    className={downloadCls}
+                    href={`/v2/runs/${encodeURIComponent(run.id)}/session.jsonl`}
+                    download={`${run.id}.session.jsonl`}
+                  >
+                    <svg
+                      className="shrink-0"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="7 10 12 15 17 10" />
+                      <line x1="12" x2="12" y1="15" y2="3" />
+                    </svg>
+                    Download session
+                  </a>
+                  {active && (
+                    <button
+                      type="button"
+                      className={`${stopBtnCls} ${confirmingStop ? stopConfirmCls : stopIdleCls}`}
+                      onClick={stopRun}
+                      title={confirmingStop ? 'Click again to confirm stop' : 'Stop run'}
+                    >
+                      {confirmingStop ? 'Confirm stop' : 'Stop'}
+                    </button>
+                  )}
+                </div>
+              }
+            />
+            {/* Facts strip: two columns on phones, three at sm/md, the full six at lg —
+                so no value is ever compressed into an unreadable sliver. */}
+            <div className="grid grid-cols-2 gap-px bg-line sm:grid-cols-3 lg:grid-cols-6">
+              <Fact k="Status">
+                <Badge kind={badge.kind}>{badge.label}</Badge>
+              </Fact>
+              <Fact k="Trigger">
+                <TriggerPill trigger={run.trigger} />
+              </Fact>
+              <Fact k="Events" mono>{events?.length ?? 0}</Fact>
+              <Fact k="Duration" mono>{durationOf(run.duration_ms)}</Fact>
+              <Fact k="Cost" mono>{costOf(run.cost_usd)}</Fact>
+              <Fact k="Operator">{operator?.name ?? run.operator_id}</Fact>
             </div>
-            <div className={actionsCls}>
-              <Badge kind={badge.kind}>{badge.label}</Badge>
-              <a
-                className={downloadCls}
-                href={`/v2/runs/${encodeURIComponent(run.id)}/session.jsonl`}
-                download={`${run.id}.session.jsonl`}
-              >
-                <svg
-                  className="shrink-0"
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" x2="12" y1="15" y2="3" />
-                </svg>
-                Download session
-              </a>
-              {active && (
-                <button
-                  type="button"
-                  className={`${stopBtnCls} ${confirmingStop ? stopConfirmCls : stopIdleCls}`}
-                  onClick={stopRun}
-                  title={confirmingStop ? 'Click again to confirm stop' : 'Stop run'}
-                >
-                  {confirmingStop ? 'Confirm stop' : 'Stop'}
-                </button>
-              )}
-            </div>
-          </div>
-          {/* Facts strip: two columns on phones, three at sm/md, the full six at lg —
-              so no value is ever compressed into an unreadable sliver. */}
-          <div className="grid grid-cols-2 gap-px bg-line sm:grid-cols-3 lg:grid-cols-6">
-            <Fact k="Status">
-              <Badge kind={badge.kind}>{badge.label}</Badge>
-            </Fact>
-            <Fact k="Trigger">
-              <TriggerPill trigger={run.trigger} />
-            </Fact>
-            <Fact k="Events" mono>{events?.length ?? 0}</Fact>
-            <Fact k="Duration" mono>{durationOf(run.duration_ms)}</Fact>
-            <Fact k="Cost" mono>{costOf(run.cost_usd)}</Fact>
-            <Fact k="Operator">{operator?.name ?? run.operator_id}</Fact>
-          </div>
-        </section>
+          </DetailCard>
 
-        <SessionCard run={run} events={events} />
-      </div>
-    </main>
+          <SessionCard run={run} events={events} />
+        </div>
+      )}
+    </DetailPage>
   )
 }

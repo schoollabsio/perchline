@@ -1,5 +1,10 @@
 // Display formatters.
 
+/** Pluralized count label for section counters, e.g. "3 targets" / "1 target"; the empty label when zero. */
+export function countLabel(n: number, noun: string, empty = 'none'): string {
+  return n > 0 ? `${n} ${noun}${n === 1 ? '' : 's'}` : empty
+}
+
 /** Local HH:MM:SS for an ISO timestamp (blank if missing). */
 export function timeOf(iso: string | null | undefined): string {
   if (!iso) return ''
