@@ -53,10 +53,36 @@ type ListOpts struct {
 type RunQuery struct {
 	OperatorID     string
 	Status         string // empty = any
-	Limit          int    // 0 = default (100)
+	Limit          int    // 0 = unlimited; a positive value caps the rows returned
 	Since          string // RFC3339 date or date-only, optional
 	Before         string // RFC3339 date or date-only, optional — only runs started before this
 	HasContainerID bool   // only runs with a container ID set
+}
+
+// RunStatsQuery filters a runs roll-up. There is deliberately no Limit field:
+// the roll-up counts and sums the whole match set, so the totals can never be
+// silently truncated by a row cap.
+type RunStatsQuery struct {
+	// Since keeps runs started on or after this instant: an RFC3339 timestamp
+	// or a date-only string (YYYY-MM-DD), matching RunQuery.Since. Empty means
+	// no lower bound.
+	Since string
+}
+
+// RunStats is the result of the runs roll-up: the size of the match set, the
+// number of those runs that completed (status "ok"), and the summed cost in
+// USD over every matching run, whatever its status.
+type RunStats struct {
+	Total     int
+	Completed int
+	CostUSD   float64
+}
+
+// RunActivity is the live run status of one operator, computed in the store so
+// a caller never loads run rows just to count them.
+type RunActivity struct {
+	Running   int  // runs whose status is "running"
+	LatestRun *Run // the most recent matching run, or nil
 }
 
 // The persistence surface is split into four role-oriented interfaces, one
@@ -156,6 +182,20 @@ type RunStore interface {
 	// insertion order. A caller that needs a defined order must sort the
 	// results itself.
 	ListRuns(ctx context.Context, q RunQuery) ([]*Run, error)
+	// RunStats rolls the run set up into counts and cost: the size of the
+	// match set, the number of those runs that completed (status "ok"), and
+	// the summed cost over every matching run, whatever its status. The
+	// filter type deliberately has no Limit field, so the roll-up is uncapped
+	// by construction and the totals are never silently truncated. Runs of a
+	// missing or soft-deleted operator are excluded, exactly as in ListRuns.
+	RunStats(ctx context.Context, q RunStatsQuery) (RunStats, error)
+	// RunActivity returns the live run status for the given operators in one
+	// call, keyed by operator id: the number of runs currently running and the
+	// most recent run. Every requested id has an entry; an operator with no
+	// visible run gets the zero RunActivity. Runs of a missing or soft-deleted
+	// operator are excluded, exactly as in ListRuns — the batched call exists
+	// so a caller never pays one store call per operator.
+	RunActivity(ctx context.Context, operatorIDs []string) (map[string]*RunActivity, error)
 	// SetContainerID sets (or clears, with "") a run's container ID without
 	// touching any other column. A missing run id is the typed ErrRunNotFound
 	// sentinel. It is a single-column write so it never clobbers a terminal
@@ -202,7 +242,7 @@ type SecretStore interface {
 	DeleteSecret(ctx context.Context, name string) error
 }
 
-// Store is the composed persistence interface: the full 22-method surface.
+// Store is the composed persistence interface: the full 24-method surface.
 // Implemented by the SQLite and in-memory stores; injectable for tests.
 //
 // Error contract. In the operator, provider, and run domains, every

@@ -139,6 +139,12 @@ func (s *probeStore) UpdateRun(ctx context.Context, r *Run) error { return nil }
 func (s *probeStore) ListRuns(ctx context.Context, q RunQuery) ([]*Run, error) {
 	return nil, nil
 }
+func (s *probeStore) RunStats(ctx context.Context, q RunStatsQuery) (RunStats, error) {
+	return RunStats{}, nil
+}
+func (s *probeStore) RunActivity(ctx context.Context, operatorIDs []string) (map[string]*RunActivity, error) {
+	return nil, nil
+}
 func (s *probeStore) SetContainerID(ctx context.Context, runID, id string) error {
 	return nil
 }

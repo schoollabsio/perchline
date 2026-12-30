@@ -502,6 +502,73 @@ func (s *SQLite) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 	return out, rows.Err()
 }
 
+// RunStats rolls the run set up into counts and cost with a single aggregate
+// over the whole match set. The filter type deliberately has no Limit field,
+// so the roll-up is uncapped by construction and the totals are never
+// silently truncated. Runs of a missing or soft-deleted operator are excluded,
+// exactly as in ListRuns.
+func (s *SQLite) RunStats(ctx context.Context, q perchline.RunStatsQuery) (perchline.RunStats, error) {
+	query := "SELECT COUNT(*), COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0), COALESCE(SUM(cost_usd), 0) FROM runs JOIN agents ON agents.id = runs.agent_id WHERE agents.deleted_at IS NULL"
+	var args []any
+	if q.Since != "" {
+		query += " AND started_at >= ?"
+		args = append(args, q.Since)
+	}
+	var out perchline.RunStats
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&out.Total, &out.Completed, &out.CostUSD); err != nil {
+		return perchline.RunStats{}, err
+	}
+	return out, nil
+}
+
+// RunActivity returns the live run status for the given operators in one call,
+// keyed by operator id: the number of runs currently running and the most
+// recent run. Every requested id has an entry; an operator with no visible run
+// gets the zero RunActivity. Runs of a missing or soft-deleted operator are
+// excluded, exactly as in ListRuns, and the row order matches it (started_at,
+// then id, newest first), so the first row seen per operator is its most
+// recent run.
+func (s *SQLite) RunActivity(ctx context.Context, operatorIDs []string) (map[string]*perchline.RunActivity, error) {
+	out := make(map[string]*perchline.RunActivity, len(operatorIDs))
+	for _, id := range operatorIDs {
+		out[id] = &perchline.RunActivity{}
+	}
+	if len(operatorIDs) == 0 {
+		return out, nil
+	}
+	// One query for the whole batch: the caller never pays one store call per
+	// operator. The join and the deleted_at filter are the same visibility rule
+	// ListRuns applies.
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(operatorIDs)), ",")
+	query := "SELECT runs.* FROM runs JOIN agents ON agents.id = runs.agent_id WHERE agents.deleted_at IS NULL AND agent_id IN (" + placeholders + ") ORDER BY started_at DESC, id DESC"
+	args := make([]any, len(operatorIDs))
+	for i, id := range operatorIDs {
+		args[i] = id
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		act, ok := out[r.OperatorID]
+		if !ok {
+			continue // not requested (the IN clause bounds the set; defensive)
+		}
+		if r.Status == perchline.StatusRunning {
+			act.Running++
+		}
+		if act.LatestRun == nil {
+			act.LatestRun = r
+		}
+	}
+	return out, rows.Err()
+}
+
 func scanRun(r rowScanner) (*perchline.Run, error) {
 	var (
 		n, operatorID, trigger, status, output, errStr sql.NullString

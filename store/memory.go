@@ -86,7 +86,7 @@ func (m *Memory) DeleteOperator(ctx context.Context, id string) error {
 	if !ok {
 		return perchline.ErrOperatorNotFound
 	}
-	if a.DeletedAt != nil {
+	if a.Deleted() {
 		return perchline.ErrOperatorNotFound
 	}
 	// Soft delete: keep the record (and its runs) but mark it deleted.
@@ -101,7 +101,7 @@ func (m *Memory) ListOperators(ctx context.Context, opts perchline.ListOpts) ([]
 	defer m.mu.RUnlock()
 	out := make([]*perchline.Operator, 0, len(m.operators))
 	for _, a := range m.operators {
-		if a.DeletedAt != nil {
+		if a.Deleted() {
 			continue
 		}
 		if opts.Enabled != nil && a.Enabled != *opts.Enabled {
@@ -256,7 +256,7 @@ func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 		r := m.runs[id]
 		// Runs of a soft-deleted or missing operator are invisible.
 		operator, ok := m.operators[r.OperatorID]
-		if !ok || operator.DeletedAt != nil {
+		if !ok || operator.Deleted() {
 			continue
 		}
 		if q.OperatorID != "" && r.OperatorID != q.OperatorID {
@@ -283,6 +283,67 @@ func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 	}
 	if q.Limit > 0 && len(out) > q.Limit {
 		out = out[:q.Limit]
+	}
+	return out, nil
+}
+
+// RunStats rolls the run set up into counts and cost. The roll-up is computed
+// over the whole match set — the filter type deliberately has no Limit field,
+// so the totals are never silently truncated by a row cap. Runs of a missing
+// or soft-deleted operator are excluded, exactly as in ListRuns.
+func (m *Memory) RunStats(ctx context.Context, q perchline.RunStatsQuery) (perchline.RunStats, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out perchline.RunStats
+	for _, id := range m.runOrder {
+		r := m.runs[id]
+		// Runs of a soft-deleted or missing operator are invisible.
+		operator, ok := m.operators[r.OperatorID]
+		if !ok || operator.Deleted() {
+			continue
+		}
+		if q.Since != "" && !afterOrEqual(r.StartedAt, q.Since) {
+			continue
+		}
+		out.Total++
+		if r.Status == perchline.StatusOK {
+			out.Completed++
+		}
+		out.CostUSD += r.CostUSD
+	}
+	return out, nil
+}
+
+// RunActivity returns the live run status for the given operators in one call,
+// keyed by operator id. Every requested id has an entry; an operator with no
+// visible run gets the zero RunActivity. Runs of a missing or soft-deleted
+// operator are excluded, exactly as in ListRuns, and "most recent" follows the
+// same order ListRuns uses (the reverse of the insertion order).
+func (m *Memory) RunActivity(ctx context.Context, operatorIDs []string) (map[string]*perchline.RunActivity, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make(map[string]*perchline.RunActivity, len(operatorIDs))
+	for _, id := range operatorIDs {
+		out[id] = &perchline.RunActivity{}
+	}
+	for _, rid := range m.runOrder {
+		r := m.runs[rid]
+		// Runs of a soft-deleted or missing operator are invisible.
+		operator, ok := m.operators[r.OperatorID]
+		if !ok || operator.Deleted() {
+			continue
+		}
+		act, ok := out[r.OperatorID]
+		if !ok {
+			continue // not requested
+		}
+		if r.Status == perchline.StatusRunning {
+			act.Running++
+		}
+		// runOrder is insertion order; the last matching run is the most
+		// recent, matching the first row ListRuns returns for the operator.
+		clone := *r
+		act.LatestRun = &clone
 	}
 	return out, nil
 }

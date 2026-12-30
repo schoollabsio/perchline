@@ -183,26 +183,22 @@ func (s *Server) handleHealth(w http.ResponseWriter, req *http.Request) {
 
 func (s *Server) handleStats(w http.ResponseWriter, req *http.Request) {
 	// completed_today and cost_today aggregate runs since the start of the
-	// day (UTC). A generous limit keeps this a single query for v1.
+	// day (UTC). The roll-up is computed in the store over the whole match
+	// set, so the totals are never silently capped. The asymmetry is
+	// deliberate: completed_today counts only runs with status "ok", while
+	// cost_today_usd sums cost over every run started today, whatever its
+	// status.
 	today := time.Now().UTC().Format("2006-01-02")
-	runs, err := s.store.ListRuns(req.Context(), RunQuery{Since: today, Limit: 10_000})
+	stats, err := s.store.RunStats(req.Context(), RunStatsQuery{Since: today})
 	if err != nil {
 		s.writeAPIError(w, err, "")
 		return
 	}
-	var completedToday int
-	var costToday float64
-	for _, r := range runs {
-		if r.Status == StatusOK {
-			completedToday++
-		}
-		costToday += r.CostUSD
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"running":         s.running.Load(),
 		"queued":          s.queued.Load(),
-		"completed_today": completedToday,
-		"cost_today_usd":  costToday,
+		"completed_today": stats.Completed,
+		"cost_today_usd":  stats.CostUSD,
 	})
 }
 
@@ -288,18 +284,30 @@ type operatorView struct {
 	LastRun *runRef `json:"last_run,omitempty"`
 }
 
-// operatorViews annotates each operator with live run status. It issues one query per
-// operator for active runs and one for the latest run.
+// operatorViews annotates each operator with live run status. The live numbers
+// come from a single batched store call per request, whatever the operator
+// count: the store computes the status, and the handler only shapes the
+// response.
 func (s *Server) operatorViews(ctx context.Context, operators []*Operator) []*operatorView {
+	ids := make([]string, len(operators))
+	for i, a := range operators {
+		ids[i] = a.ID
+	}
+	activity, err := s.store.RunActivity(ctx, ids)
+	if err != nil {
+		// Enrichment is best-effort, as it has always been: a store failure
+		// leaves the live fields at their zero values rather than failing the
+		// listing.
+		activity = nil
+	}
 	views := make([]*operatorView, 0, len(operators))
 	for _, a := range operators {
 		v := &operatorView{Operator: *operatorResponse(a)}
-		if active, err := s.store.ListRuns(ctx, RunQuery{OperatorID: a.ID, Status: StatusRunning}); err == nil {
-			v.Running = len(active)
-		}
-		if latest, err := s.store.ListRuns(ctx, RunQuery{OperatorID: a.ID, Limit: 1}); err == nil && len(latest) > 0 {
-			r := latest[0]
-			v.LastRun = &runRef{ID: r.ID, Status: r.Status, StartedAt: r.StartedAt}
+		if act := activity[a.ID]; act != nil {
+			v.Running = act.Running
+			if act.LatestRun != nil {
+				v.LastRun = &runRef{ID: act.LatestRun.ID, Status: act.LatestRun.Status, StartedAt: act.LatestRun.StartedAt}
+			}
 		}
 		views = append(views, v)
 	}
@@ -553,16 +561,31 @@ func (s *Server) handleDeleteOperator(w http.ResponseWriter, req *http.Request) 
 }
 func (s *Server) handleGetOperator(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
-	a, err := s.store.GetOperator(req.Context(), id)
-	if err != nil {
-		s.writeAPIError(w, err, id)
-		return
-	}
-	if a.Deleted() {
-		s.writeAPIError(w, ErrOperatorNotFound, id)
+	a, ok := s.visibleOperator(w, req, id)
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, operatorResponse(a))
+}
+
+// visibleOperator fetches the operator identified by the "id" URL parameter and
+// writes the not-found envelope when the operator is missing or hidden
+// (soft-deleted). The by-id routes gate on it, so the lookup/404/hidden guard
+// exists once on the operator side, mirroring visibleRun on the run side. The
+// rule has one definition — the domain predicate Operator.Deleted — and the
+// gate applies it, so no handler restates it. ok is false once the response
+// has been written.
+func (s *Server) visibleOperator(w http.ResponseWriter, req *http.Request, id string) (*Operator, bool) {
+	a, err := s.store.GetOperator(req.Context(), id)
+	if err != nil {
+		s.writeAPIError(w, err, id)
+		return nil, false
+	}
+	if a == nil || a.Deleted() {
+		s.writeAPIError(w, ErrOperatorNotFound, id)
+		return nil, false
+	}
+	return a, true
 }
 
 // validateDelegateTargets checks a whitelist of delegate targets: each must exist,
@@ -597,13 +620,7 @@ func (s *Server) handleDelegateOperator(w http.ResponseWriter, req *http.Request
 		writeErr(w, http.StatusBadRequest, err, id)
 		return
 	}
-	target, err := s.store.GetOperator(req.Context(), id)
-	if err != nil {
-		s.writeAPIError(w, err, id)
-		return
-	}
-	if target.Deleted() {
-		s.writeAPIError(w, ErrOperatorNotFound, id)
+	if _, ok := s.visibleOperator(w, req, id); !ok {
 		return
 	}
 	r, err := s.Invoke(req.Context(), id, in.Input, "delegate")
@@ -648,14 +665,10 @@ func (s *Server) handleWebhook(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("read body: %w", err), id)
 		return
 	}
-	a, err := s.store.GetOperator(req.Context(), id)
-	if err != nil {
-		s.writeAPIError(w, err, id)
-		return
-	}
-	if a.Deleted() {
-		// Soft-deleted: the operator is invisible; no signature check, no enqueue.
-		s.writeAPIError(w, ErrOperatorNotFound, id)
+	a, ok := s.visibleOperator(w, req, id)
+	if !ok {
+		// Missing or soft-deleted: the operator is invisible; no signature
+		// check, no enqueue.
 		return
 	}
 	sig := req.Header.Get("X-ATC-Signature")
