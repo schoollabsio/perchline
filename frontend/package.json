@@ -1,6 +1,6 @@
 {
   "name": "perchline-frontend",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Perchline inspectability SPA (React + Vite + Tailwind 4). Built into frontend/dist and embedded in the perchline binary.",

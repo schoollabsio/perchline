@@ -6,7 +6,7 @@ macOS runtime without requiring Go on the Mac.
 
 ## Version and CI builds
 
-The root `VERSION` file is the default release version (currently `0.1.0`).
+The root `VERSION` file is the default release version (currently `0.2.0`).
 Pull requests and pushes to `main` run `go test -race ./...` and `go vet ./...`,
 then cross-compile a macOS/arm64 binary and upload it as a temporary Actions
 artifact.
