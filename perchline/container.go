@@ -345,30 +345,23 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Operator) error 
 	return nil
 }
 
-// persistEvent records a stream event to the store and fans it out over SSE.
-func (s *Server) persistEvent(ev *RunEvent) {
-	_ = s.store.AppendEvent(context.Background(), ev)
-	if s.hub != nil {
-		s.hub.notify(ev.RunID, *ev)
-	}
-}
+// persistEvent records a stream event on the run's stream and fans it out over
+// SSE. It is a thin adapter onto the lifecycle owner's single event rule.
+func (s *Server) persistEvent(ev *RunEvent) { s.life.publish(context.Background(), ev) }
 
-// persistFinish writes the terminal run back to the store.
+// persistFinish writes the terminal run back to the store. It is the
+// persistence step for an already-computed run (the finish record carries the
+// terminal field set), so it is a bare UpdateRun and records no event: the
+// stream has already carried the run's complete/error event.
 func (s *Server) persistFinish(r *Run) { _ = s.store.UpdateRun(context.Background(), r) }
 
-// ensureTerminal records a terminal status on r only if it is not already
-// terminal (so a finish record's status is never overwritten).
+// ensureTerminal marks r terminal on the error, timeout, and cancel paths — the
+// paths where the container died without emitting a finish record. It is a thin
+// adapter onto the lifecycle owner: the lifecycle computes the terminal field
+// set, persists it, and records the closing event, refusing to overwrite a run
+// that is already terminal (so a finish record's status is never clobbered).
 func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
-	if IsTerminalStatus(r.Status) {
-		return
-	}
-	now := time.Now().UTC()
-	r.Status, r.Error = status, errMsg
-	r.EndedAt = &now
-	if r.StartedAt != nil {
-		r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
-	}
-	_ = s.store.UpdateRun(context.Background(), r)
+	_ = s.life.finalize(context.Background(), r, status, "", errMsg, 0, 0, 0)
 }
 
 // leastPrivilegeEnv returns the ["KEY=value"] entries the container needs:

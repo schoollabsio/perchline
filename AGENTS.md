@@ -88,8 +88,11 @@ go test -race ./...
   that docker rejects — `--tmpfs` and `-e` are then silently dropped. (This bit us.)
 - **Missed runs are not backfilled.** Disabled / unknown operator or a full queue at fire
   time records the run as `missed` and does not retry.
-- **Status is set once.** `settle` / `ensureTerminal` never overwrite an already
-  terminal run (`ok` | `error` | `timeout` | `max_rounds`).
+- **Status is set once.** The run-lifecycle owner (`runLifecycle` in
+  `perchline/lifecycle.go`) is the single writer of a run's terminal field set:
+  it refuses to overwrite an already-terminal run (`ok` | `error` | `timeout` |
+  `max_rounds` | `cancelled`), and every writer of a run outcome (`settle`,
+  `ensureTerminal`, `StopRun`, the scheduler) routes through it.
 - **Container IDs are tracked and reaped.** Container mode stores the container
   ID on the run right after launch (`runs.container_id`, `SetContainerID`). The
   reaper (`perchline/reaper.go`) kills any container of a terminal-run every

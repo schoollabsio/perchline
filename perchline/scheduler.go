@@ -218,12 +218,14 @@ func (sc *scheduler) fire(operatorID, input string) {
 		sc.srv.queued.Add(1)
 	default:
 		// Queue full: this scheduled run is missed. Record it and do not
-		// retry (missed-run policy).
+		// retry (missed-run policy). The terminal field set is computed by the
+		// lifecycle owner and the missed event is recorded through its single
+		// event rule, so the dropped run reaches SSE subscribers like every
+		// other event.
 		logf("perchline: scheduled run for %q missed: queue full", operatorID)
-		r.Status = StatusError
-		r.Error = "queue full"
-		_ = sc.srv.store.UpdateRun(ctx, r)
-		_ = sc.srv.store.AppendEvent(ctx, &RunEvent{RunID: r.ID, Type: EventMissed, Data: `{"reason":"queue_full"}`})
+		terminalFields(r, StatusError, "", "queue full", 0, 0, 0)
+		_ = sc.srv.life.runs.UpdateRun(ctx, r)
+		sc.srv.life.publish(ctx, &RunEvent{RunID: r.ID, Type: EventMissed, Data: `{"reason":"queue_full"}`})
 	}
 }
 

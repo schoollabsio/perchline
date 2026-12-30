@@ -612,7 +612,7 @@ pending ──▶ running* ──▶ ok
             └─▶ cancelled  (explicit stop, pending or running)
 ```
 
-`running*` = zero or more live transitions while a worker executes the run. The **terminal** status is set exactly once by `settle`/`ensureTerminal` and is never overwritten. `pending` is the initial persisted state; `running` is only a live-count marker. `cancelled` is set explicitly via `POST /v2/runs/{id}/stop` (or, later, `ensureTerminal` for an interrupted container).
+`running*` = zero or more live transitions while a worker executes the run. The **terminal** status is set exactly once by the run-lifecycle owner and is never overwritten. `pending` is the initial persisted state; `running` is only a live-count marker. `cancelled` is set explicitly via `POST /v2/runs/{id}/stop` (or, later, the container path for an interrupted container).
 
 ---
 

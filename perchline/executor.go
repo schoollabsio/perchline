@@ -17,6 +17,7 @@ import (
 type executor struct {
 	dataDir    string
 	store      Store
+	life       *runLifecycle
 	piBinary   string
 	denoBinary string
 	hub        *eventHub
@@ -49,7 +50,8 @@ func (a *Operator) extensionSource() string {
 // executeOperatorRun runs one already-reserved operator invocation end-to-end and
 // records the outcome on r: each event is persisted to the store and fanned
 // out over the SSE hub, and the final run is written back. It delegates the
-// pi-driving to drive, supplying store+hub sinks.
+// pi-driving to drive, supplying the lifecycle sinks that own the run-lifecycle
+// rule (event recording and terminal persistence).
 func (e *executor) executeOperatorRun(ctx context.Context, r *Run, a *Operator) {
 	// Load the shared provider registry at launch time so CRUD changes apply
 	// immediately to every run.
@@ -59,13 +61,8 @@ func (e *executor) executeOperatorRun(ctx context.Context, r *Run, a *Operator) 
 		return
 	}
 	e.drive(ctx, a, r, registry,
-		func(ev *RunEvent) {
-			_ = e.store.AppendEvent(ctx, ev)
-			if e.hub != nil {
-				e.hub.notify(ev.RunID, *ev)
-			}
-		},
-		func(fr *Run) { _ = e.store.UpdateRun(ctx, fr) },
+		func(ev *RunEvent) { e.life.publish(ctx, ev) },
+		nil, // the lifecycle owner persists the terminal run; no separate finish hook
 	)
 }
 
@@ -86,14 +83,15 @@ func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map
 	}
 
 	settle := func(status, output, errMsg string, in, out int, cost float64) {
-		now := time.Now().UTC()
-		r.Status, r.Output, r.Error = status, output, errMsg
-		r.TokensIn, r.TokensOut = in, out
-		r.CostUSD = cost
-		r.EndedAt = &now
-		if r.StartedAt != nil {
-			r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
+		// The lifecycle owner computes the terminal field set, persists, and
+		// records the closing event. On the standalone path (no store), fall
+		// back to computing the field set and delivering through the finish
+		// callback.
+		if e.life != nil {
+			_ = e.life.finalize(ctx, r, status, output, errMsg, in, out, cost)
+			return
 		}
+		terminalFields(r, status, output, errMsg, in, out, cost)
 		finish(r)
 	}
 
@@ -349,19 +347,11 @@ func (e *executor) providerKeys(ctx context.Context) []string {
 	return out
 }
 
-func (e *executor) finish(r *Run, status, output, errMsg, model string, in, out int, cost float64) {
-	now := time.Now().UTC()
-	r.Status = status
-	r.Output = output
-	r.Error = errMsg
-	r.TokensIn = in
-	r.TokensOut = out
-	r.CostUSD = cost
-	r.EndedAt = &now
-	if r.StartedAt != nil {
-		r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
-	}
-	_ = e.store.UpdateRun(context.Background(), r)
+// finish is a thin adapter onto the lifecycle owner: it computes the terminal
+// field set, persists, and records the closing event. The unused model parameter
+// was dropped — Run has no Model field, so the argument was silently discarded.
+func (e *executor) finish(r *Run, status, output, errMsg string, in, out int, cost float64) {
+	_ = e.life.finalize(context.Background(), r, status, output, errMsg, in, out, cost)
 }
 
 func (e *executor) logError(format string, args ...any) {

@@ -56,6 +56,7 @@ type Server struct {
 
 	secrets      *SecretsManager
 	configSync   *ConfigSync
+	life         *runLifecycle
 	jobs         chan Job
 	maxConc      int
 	sched        *scheduler
@@ -187,9 +188,11 @@ func New(opts Options) (*Server, error) {
 		piLauncher = newPiLauncher()
 	}
 
+	s.life = newRunLifecycle(opts.Store, s.hub)
 	s.exec = &executor{
 		dataDir:    opts.DataDir,
 		store:      opts.Store,
+		life:       s.life,
 		piBinary:   opts.PiBinary,
 		denoBinary: opts.DenoBinary,
 		hub:        s.hub,
@@ -274,13 +277,10 @@ func (s *Server) StopRun(ctx context.Context, runID string) error {
 		return nil
 	}
 	// Pending and not yet picked up: mark it cancelled so the worker skips it.
-	now := time.Now().UTC()
-	r.Status = StatusCancelled
-	r.EndedAt = &now
-	if r.StartedAt != nil {
-		r.DurationMs = now.Sub(*r.StartedAt).Milliseconds()
-	}
-	return s.store.UpdateRun(ctx, r)
+	// The lifecycle owner computes the terminal field set, persists it, and
+	// records the closing event, so the cancellation appears in the run's
+	// stored stream and over SSE just like any other outcome.
+	return s.life.finalize(ctx, r, StatusCancelled, "", "run stopped", 0, 0, 0)
 }
 
 // registerCancel tracks a per-job cancel func for a run in flight.
