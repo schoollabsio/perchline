@@ -3,8 +3,6 @@ package main
 import (
 	"flag"
 	"fmt"
-
-	"github.com/schoollabsio/perchline/perchline"
 )
 
 func cmdList(args []string) error {
@@ -14,11 +12,7 @@ func cmdList(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfgPath := resolveConfigPath(cf)
-	if cfgPath == "" {
-		return fmt.Errorf("list: --config is required")
-	}
-	cfg, err := perchline.LoadConfig(cfgPath)
+	cfg, _, err := loadConfigForCommand("list", cf)
 	if err != nil {
 		return err
 	}

@@ -19,11 +19,7 @@ func cmdValidate(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfgPath := resolveConfigPath(cf)
-	if cfgPath == "" {
-		return fmt.Errorf("validate: --config is required")
-	}
-	cfg, err := perchline.LoadConfig(cfgPath)
+	cfg, cfgPath, err := loadConfigForCommand("validate", cf)
 	if err != nil {
 		return err
 	}
