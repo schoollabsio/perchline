@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api, type OperatorView, type Run } from '../lib/api'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { Badge, statusToBadge } from '../components/Badge'
@@ -11,6 +11,57 @@ import { navigate } from '../lib/router'
 
 function isActive(run: Run | null): boolean {
   return !!run && (run.status === 'pending' || run.status === 'running')
+}
+
+/* ---- page styling ----
+ * Every rule on this screen is a Tailwind utility, mobile-first, so the whole run
+ * detail experience fits inside the viewport at phone widths: the banner stacks
+ * (avatar on top, then the title block, then the controls), the meta line wraps, the
+ * status badge and both run controls wrap instead of being clipped, and the facts
+ * strip goes from two columns to three to six as the viewport grows. Long operator
+ * names and model/provider values truncate or wrap, so the page never scrolls
+ * sideways.
+ */
+
+const backCls =
+  'inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-dim no-underline transition-colors duration-150 hover:text-bright'
+
+const bannerCls =
+  'flex flex-col gap-4 border-b border-line bg-bg-2 px-4 py-4 sm:px-[22px] sm:py-[18px] lg:grid lg:grid-cols-[48px_minmax(0,1fr)_auto] lg:items-center lg:gap-[18px]'
+
+const kickerCls = 'mb-[5px] font-mono text-[9.5px] font-bold uppercase tracking-[0.18em] text-accent'
+
+const titleCls = 'mb-1.5 break-words font-display text-[22px] font-medium tracking-[0.01em] text-bright'
+
+const metaCls = 'flex flex-wrap gap-x-3.5 gap-y-1 text-[11.5px] text-dim'
+
+const actionsCls = 'flex min-w-0 flex-wrap items-center justify-end gap-2.5'
+
+const downloadCls =
+  'inline-flex h-8 shrink-0 items-center gap-[7px] rounded-md border border-line-2 bg-transparent px-3.5 text-[11.5px] font-semibold tracking-[0.02em] text-text no-underline transition-colors duration-150 hover:border-accent-2 hover:bg-[rgba(108,169,168,0.08)] hover:text-bright'
+
+const stopIdleCls =
+  'border-[rgba(255,122,122,0.4)] bg-transparent text-err hover:border-err hover:bg-[rgba(255,122,122,0.08)]'
+
+const stopConfirmCls = 'border-[#c23047] bg-[#c23047] text-white'
+
+const stopBtnCls =
+  'shrink-0 cursor-pointer rounded-md border px-2.5 py-1 font-mono text-[10.5px] font-semibold tracking-[0.06em] transition-colors duration-150'
+
+const factKeyCls = 'mb-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-dim'
+
+const factValCls = 'min-w-0 truncate text-[13px] font-semibold text-bright'
+
+const factValMonoCls = 'min-w-0 truncate font-mono text-[11px] font-semibold text-bright'
+
+/** One fact cell in the strip below the banner. */
+function Fact({ k, mono = false, children }: { k: string; mono?: boolean; children: ReactNode }) {
+  return (
+    <div className="min-w-0 bg-panel px-3 py-[13px] sm:px-4">
+      <div className={factKeyCls}>{k}</div>
+      <div className={mono ? factValMonoCls : factValCls}>{children}</div>
+    </div>
+  )
 }
 
 /**
@@ -61,6 +112,19 @@ export function RunDetail({ runId }: { runId: string }) {
     }
   }
 
+  const back = (
+    <a
+      className={backCls}
+      href="/"
+      onClick={(e) => {
+        e.preventDefault()
+        navigate('/')
+      }}
+    >
+      ← Back to inspector
+    </a>
+  )
+
   const active = isActive(run)
   const badge = statusToBadge(run?.status)
   const [bg, fg] = avatarPalette(operator?.id ?? run?.operator_id ?? '?')
@@ -68,56 +132,49 @@ export function RunDetail({ runId }: { runId: string }) {
   if (!run) {
     return (
       <main className="content">
-        <a
-          className="back-link"
-          href="/"
-          onClick={(e) => {
-            e.preventDefault()
-            navigate('/')
-          }}
-        >
-          ← Back to inspector
-        </a>
+        {back}
         <div className="empty">{error ?? 'loading run…'}</div>
       </main>
     )
   }
 
   return (
-    <main className="content detail-page">
-      <a
-        className="back-link"
-        href="/"
-        onClick={(e) => {
-          e.preventDefault()
-          navigate('/')
-        }}
-      >
-        ← Back to inspector
-      </a>
+    <main className="content">
+      <div className="flex min-w-0 flex-col gap-4">
+        {back}
 
-      <section className="detail-head">
-        <div className="detail-banner">
-          <Avatar letter={avatarLetter(operator?.name ?? run.operator_id)} color={bg} fg={fg} size="lg" />
-          <div className="detail-main">
-            <div className="detail-kicker">{active ? 'running' : run.status}</div>
-            <div className="detail-title">{operator?.name ?? run.operator_id}</div>
-            <div className="detail-meta">
-              <span><b>model</b> {operator?.model ?? '—'}</span>
-              <span><b>provider</b> {operator?.provider ?? '—'}</span>
-              <span><b>started</b> {timeOf(run.started_at) || '—'}</span>
-              <span><b>duration</b> {durationOf(run.duration_ms)}</span>
+        <section className="flex flex-col overflow-hidden rounded-[10px] border border-line bg-panel">
+          <div className={bannerCls}>
+            <Avatar letter={avatarLetter(operator?.name ?? run.operator_id)} color={bg} fg={fg} size="lg" />
+            <div className="min-w-0">
+              <div className={kickerCls}>{active ? 'running' : run.status}</div>
+              <div className={titleCls}>{operator?.name ?? run.operator_id}</div>
+              <div className={metaCls}>
+                <span><b className="mr-[5px] font-semibold text-text">model</b> {operator?.model ?? '—'}</span>
+                <span><b className="mr-[5px] font-semibold text-text">provider</b> {operator?.provider ?? '—'}</span>
+                <span><b className="mr-[5px] font-semibold text-text">started</b> {timeOf(run.started_at) || '—'}</span>
+                <span><b className="mr-[5px] font-semibold text-text">duration</b> {durationOf(run.duration_ms)}</span>
+              </div>
             </div>
-          </div>
-          <div className="detail-actions">
-            <Badge kind={badge.kind}>{badge.label}</Badge>
-            <div className="hero-actions">
+            <div className={actionsCls}>
+              <Badge kind={badge.kind}>{badge.label}</Badge>
               <a
-                className="btn-dl"
+                className={downloadCls}
                 href={`/v2/runs/${encodeURIComponent(run.id)}/session.jsonl`}
                 download={`${run.id}.session.jsonl`}
               >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg
+                  className="shrink-0"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                   <polyline points="7 10 12 15 17 10" />
                   <line x1="12" x2="12" y1="15" y2="3" />
@@ -127,7 +184,7 @@ export function RunDetail({ runId }: { runId: string }) {
               {active && (
                 <button
                   type="button"
-                  className={`run-stop ${confirmingStop ? 'confirming' : ''}`}
+                  className={`${stopBtnCls} ${confirmingStop ? stopConfirmCls : stopIdleCls}`}
                   onClick={stopRun}
                   title={confirmingStop ? 'Click again to confirm stop' : 'Stop run'}
                 >
@@ -136,36 +193,24 @@ export function RunDetail({ runId }: { runId: string }) {
               )}
             </div>
           </div>
-        </div>
-        <div className="facts">
-          <div className="fact">
-            <div className="k">Status</div>
-            <div className="v"><Badge kind={badge.kind}>{badge.label}</Badge></div>
+          {/* Facts strip: two columns on phones, three at sm/md, the full six at lg —
+              so no value is ever compressed into an unreadable sliver. */}
+          <div className="grid grid-cols-2 gap-px bg-line sm:grid-cols-3 lg:grid-cols-6">
+            <Fact k="Status">
+              <Badge kind={badge.kind}>{badge.label}</Badge>
+            </Fact>
+            <Fact k="Trigger">
+              <TriggerPill trigger={run.trigger} />
+            </Fact>
+            <Fact k="Events" mono>{events?.length ?? 0}</Fact>
+            <Fact k="Duration" mono>{durationOf(run.duration_ms)}</Fact>
+            <Fact k="Cost" mono>{costOf(run.cost_usd)}</Fact>
+            <Fact k="Operator">{operator?.name ?? run.operator_id}</Fact>
           </div>
-          <div className="fact">
-            <div className="k">Trigger</div>
-            <div className="v"><TriggerPill trigger={run.trigger} /></div>
-          </div>
-          <div className="fact">
-            <div className="k">Events</div>
-            <div className="v mono">{events?.length ?? 0}</div>
-          </div>
-          <div className="fact">
-            <div className="k">Duration</div>
-            <div className="v mono">{durationOf(run.duration_ms)}</div>
-          </div>
-          <div className="fact">
-            <div className="k">Cost</div>
-            <div className="v mono">{costOf(run.cost_usd)}</div>
-          </div>
-          <div className="fact">
-            <div className="k">Operator</div>
-            <div className="v">{operator?.name ?? run.operator_id}</div>
-          </div>
-        </div>
-      </section>
+        </section>
 
-      <SessionCard run={run} events={events} />
+        <SessionCard run={run} events={events} />
+      </div>
     </main>
   )
 }
