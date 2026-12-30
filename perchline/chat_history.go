@@ -5,9 +5,9 @@ package perchline
 // LLM client. The expansion itself lives in chat_llm.go, next to the wire
 // types it converts to.
 //
-// See chat.go for the HTTP/SSE transport, chat_llm.go for the provider client,
-// chat_tools.go for tool definitions and dispatch, and chat_session.go for the
-// tool loop and compaction.
+// See chat_http.go for the HTTP/SSE transport, chat_llm.go for the provider
+// client, chat_tools.go for tool definitions and dispatch, and chat_session.go
+// for the tool loop and compaction.
 
 import (
 	"encoding/json"
