@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type OperatorView, type Run } from '../lib/api'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
+import { useMutation } from '../lib/useMutation'
+import { useTimedConfirm } from '../lib/useTimedConfirm'
 import { Badge, statusToBadge } from '../components/Badge'
 import { TriggerPill } from '../components/TriggerPill'
 import { SessionCard } from '../components/SessionCard'
@@ -8,6 +10,7 @@ import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from '../components/library/Avatar'
 import { costOf, durationOf, timeOf } from '../lib/format'
 import { navigate } from '../lib/router'
+import { ErrorBanner } from '../components/ErrorBanner'
 
 function isActive(run: Run | null): boolean {
   return !!run && (run.status === 'pending' || run.status === 'running')
@@ -72,9 +75,8 @@ function Fact({ k, mono = false, children }: { k: string; mono?: boolean; childr
  */
 export function RunDetail({ runId }: { runId: string }) {
   const [operators, setOperators] = useState<OperatorView[] | null>(null)
-  const [confirmingStop, setConfirmingStop] = useState(false)
 
-  const { data, error, reload: load } = usePollingResource(
+  const { data, error: loadError, reload: load } = usePollingResource(
     async () => {
       const [run, events] = await Promise.all([api.run(runId), api.events(runId)])
       return { run, events }
@@ -82,6 +84,12 @@ export function RunDetail({ runId }: { runId: string }) {
     POLL_INTERVALS.fast,
     { deps: [runId] },
   )
+
+  const { busy, error: writeError, run: submit } = useMutation()
+  const { confirming, begin, end } = useTimedConfirm()
+
+  // The banner shows the newest failure on the screen: a write before the loader.
+  const error = writeError ?? loadError
 
   const run = data?.run ?? null
   const events = data?.events ?? null
@@ -91,25 +99,16 @@ export function RunDetail({ runId }: { runId: string }) {
     api.operators().then(setOperators).catch(() => setOperators([]))
   }, [])
 
-  // Auto-cancel the stop confirm after a few seconds.
-  useEffect(() => {
-    if (!confirmingStop) return
-    const t = setTimeout(() => setConfirmingStop(false), 5000)
-    return () => clearTimeout(t)
-  }, [confirmingStop])
-
   const stopRun = async () => {
-    if (!confirmingStop) {
-      setConfirmingStop(true)
+    if (!confirming) {
+      begin()
       return
     }
-    setConfirmingStop(false)
-    try {
+    end()
+    await submit(async () => {
       await api.stop(runId)
       await load()
-    } catch {
-      // allow retry
-    }
+    })
   }
 
   const back = (
@@ -142,6 +141,8 @@ export function RunDetail({ runId }: { runId: string }) {
     <main className="content">
       <div className="flex min-w-0 flex-col gap-4">
         {back}
+
+        <ErrorBanner message={error} />
 
         <section className="flex flex-col overflow-hidden rounded-[10px] border border-line bg-panel">
           <div className={bannerCls}>
@@ -184,11 +185,12 @@ export function RunDetail({ runId }: { runId: string }) {
               {active && (
                 <button
                   type="button"
-                  className={`${stopBtnCls} ${confirmingStop ? stopConfirmCls : stopIdleCls}`}
+                  className={`${stopBtnCls} ${confirming ? stopConfirmCls : stopIdleCls}`}
                   onClick={stopRun}
-                  title={confirmingStop ? 'Click again to confirm stop' : 'Stop run'}
+                  disabled={busy}
+                  title={confirming ? 'Click again to confirm stop' : 'Stop run'}
                 >
-                  {confirmingStop ? 'Confirm stop' : 'Stop'}
+                  {busy ? 'Stopping…' : confirming ? 'Confirm stop' : 'Stop'}
                 </button>
               )}
             </div>

@@ -56,11 +56,17 @@ dev server inherently serves it (it isn't gated by the Go gate).
 - `src/lib/envVarName.ts` — the one client-side rule for "what is a valid env var
   name" (pattern + 127-character cap) and its message; every form that asks for a
   name imports it instead of carrying its own copy
-- `src/lib/useFormSubmit.ts` — the saving/error state and the request wrapper the forms share
-- `src/lib/secrets.ts` — the secret status-to-badge mapping and the canonical stat labels
+- `src/lib/useMutation.ts` — the busy flag and the failure message the forms and the
+  four detail pages share, so no screen declares its own `setSaving(true)` … `finally`
+  wrapper
+- `src/lib/useTimedConfirm.ts` — the timed confirmation (`CONFIRM_WINDOW_MS` and the
+  auto-cancel effect) the two screens that ask before a destructive action share
+- `src/lib/secrets.ts` — the secret status-to-badge mapping, the canonical stat labels,
+  and the "which operators reference this secret" rule
+- `src/components/ErrorBanner.tsx` — the one alert face every screen shows its failures with
 - `src/components/FormFooter.tsx` — the Cancel/Save button pair every form ends with
 - `src/pages/Operators.tsx` — the operators configuration screen (inline edit → `PUT /v2/operators/{id}` hot-patch); schedule is editable right on the card (None / Cron / Interval + run input); **Add** a new operator via a create card (`POST /v2/operators`) and **Delete** one per card (`DELETE /v2/operators/{id}` — soft delete, confirmation dialog; the record and its runs survive but are hidden)
-- `src/components/` — Topbar, Panel, Badge, StatusDot, GhostButton, Toggle,
+- `src/components/` — Topbar, Panel, Badge, ErrorBanner, StatusDot, GhostButton, Toggle,
   TriggerPill, SendMessageDialog, ChatDrawer, SessionCard, FormFooter,
   CardGrid (the shared `ag-grid` / `ag-card-head` / `ag-stats` markup and the
   stat rows each entity screen fills in) and SecretsList (the secrets rows with

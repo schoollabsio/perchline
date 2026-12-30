@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, type Provider, type ProviderModel } from '../lib/api'
 import { envVarNameError } from '../lib/envVarName'
-import { useFormSubmit } from '../lib/useFormSubmit'
+import { useMutation } from '../lib/useMutation'
 import { BUILTIN_PROVIDERS, MODEL_APIS, DEFAULT_MODEL_API } from '../lib/providers'
 import { FormFooter } from './FormFooter'
 
@@ -150,7 +150,7 @@ export function ProviderForm({
 }) {
   const isCreate = !provider
   const [form, setForm] = useState<FormState>(() => (provider ? formFrom(provider) : defaultForm()))
-  const { saving, error, fail, run } = useFormSubmit()
+  const { busy, error, fail, run } = useMutation()
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((f) => ({ ...f, [key]: value }))
@@ -300,7 +300,7 @@ export function ProviderForm({
       </span>
       {error && <div className="font-mono text-[10.5px] tracking-[0.03em] text-err">{error}</div>}
       <FormFooter
-        saving={saving}
+        saving={busy}
         isCreate={isCreate}
         onCancel={onCancel}
         onSubmit={save}

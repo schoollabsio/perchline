@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, type Secret } from '../lib/api'
 import { envVarNameError } from '../lib/envVarName'
-import { useFormSubmit } from '../lib/useFormSubmit'
+import { useMutation } from '../lib/useMutation'
 import { FormFooter } from './FormFooter'
 
 /* ---- form styling ----
@@ -32,7 +32,7 @@ export function SecretForm({
   const isCreate = !secret
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
-  const { saving, error, fail, run } = useFormSubmit()
+  const { busy, error, fail, run } = useMutation()
 
   const submit = async () => {
     const n = (secret?.name ?? name).trim()
@@ -88,7 +88,7 @@ export function SecretForm({
       </span>
       {error && <div className="font-mono text-[10.5px] tracking-[0.03em] text-err">{error}</div>}
       <FormFooter
-        saving={saving}
+        saving={busy}
         isCreate={isCreate}
         onCancel={onCancel}
         onSubmit={submit}
