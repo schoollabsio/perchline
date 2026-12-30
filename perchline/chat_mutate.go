@@ -18,6 +18,11 @@ import (
 // until the user clicks Apply in the drawer. Proposals are stored in chat.json
 // as pending; approving executes them through the same helper functions the
 // /v2 routes use, so validation and side effects are identical.
+//
+// Each mutation helper exposes a prepare* step that owns the check chain for
+// its kind and writes nothing (see mutations.go). validateProposal calls
+// those prepare functions instead of re-implementing the checks, so staging and
+// execution literally run the same validation code.
 
 // Proposal kinds.
 const (
@@ -85,55 +90,27 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
-		a := in.Operator
-		a.ID = strings.TrimSpace(a.ID)
-		if a.ID == "" {
-			return errors.New("operator id is required")
-		}
-		if a.Schedule != nil {
-			if err := ValidateSchedule(a.Schedule); err != nil {
-				return err
-			}
-		}
-		if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
+		// The whole check chain (id, schedule incl. empty-schedule pruning, provider
+		// and model, env var names, delegate targets, and the deleted-operator
+		// rule) is owned by prepareOperatorCreate — the same function
+		// createOperator runs before it writes — so staging and execution see
+		// literally the same checks, wrapped in the same *ValidationError types.
+		if _, err := s.prepareOperatorCreate(ctx, &in.Operator); err != nil {
 			return err
-		}
-		if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
-			return err
-		}
-		// An existing, non-deleted operator is allowed (create-or-update), but a
-		// soft-deleted operator must not be resurrected.
-		if existing, err := s.store.GetOperator(ctx, a.ID); err == nil && existing.Deleted() {
-			return fmt.Errorf("operator %q has been deleted", a.ID)
 		}
 		return nil
 
 	case ProposalOperatorUpdate:
-		a, err := s.store.GetOperator(ctx, p.Target)
-		if err != nil {
-			return err
-		}
-		if a.Deleted() {
-			return ErrOperatorNotFound
-		}
 		var in operatorUpdate
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
-		// The merge is owned by mergeOperatorUpdate (including the schedule
-		// absent/null probe and its validation) so staging and execution see
+		// The load, merge (including the schedule absent/null probe) and the whole
+		// check chain are owned by prepareOperatorUpdate — the same function
+		// updateOperator runs before it writes — so staging and execution see
 		// byte-identical logic.
-		merged, err := mergeOperatorUpdate(a, in, p.Body)
-		if err != nil {
+		if _, err := s.prepareOperatorUpdate(ctx, p.Target, in, p.Body); err != nil {
 			return err
-		}
-		if err := s.checkOperatorProviderModel(ctx, merged.Provider, merged.Model); err != nil {
-			return err
-		}
-		if in.DelegateTargets != nil {
-			if err := s.validateDelegateTargets(ctx, p.Target, *in.DelegateTargets); err != nil {
-				return err
-			}
 		}
 		return nil
 
@@ -152,26 +129,25 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
+		// The name check and the entry validation are owned by
+		// prepareProviderCreate — the same function createProvider runs before
+		// it writes — so staging and execution see literally the same checks on
+		// the same (trimmed) name.
 		in.Name = strings.TrimSpace(in.Name)
-		if err := validProviderName(in.Name); err != nil {
-			return err
-		}
-		if err := providerValidationError(in.Name, newCustomProvider(in)); err != nil {
+		if err := prepareProviderCreate(in.Name, newCustomProvider(in)); err != nil {
 			return err
 		}
 		return nil
 
 	case ProposalProviderUpdate:
-		existing, err := s.store.GetProvider(ctx, p.Target)
-		if err != nil {
-			return err
-		}
 		var in providerUpdate
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
-		merged := mergeProviderUpdate(existing, in)
-		if err := providerValidationError(p.Target, merged); err != nil {
+		// The load, merge and the entry validation are owned by
+		// prepareProviderUpdate — the same function updateProvider runs before
+		// it writes — so staging and execution see byte-identical logic.
+		if _, err := s.prepareProviderUpdate(ctx, p.Target, in); err != nil {
 			return err
 		}
 		return nil
@@ -225,6 +201,9 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return nil, err
 		}
+		// Same normalization the staging path applies, so staging and execution
+		// validate the same name.
+		in.Name = strings.TrimSpace(in.Name)
 		pv := newCustomProvider(in)
 		if err := s.createProvider(ctx, in.Name, pv); err != nil {
 			return nil, err
