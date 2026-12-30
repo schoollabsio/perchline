@@ -39,3 +39,4 @@ node_modules/
 # --- Playwright responsive checks ---
 frontend/test-results/
 frontend/playwright-report/
+frontend/.playwright/

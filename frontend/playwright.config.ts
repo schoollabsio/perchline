@@ -1,8 +1,9 @@
 import { defineConfig } from '@playwright/test'
 
-// Playwright runs the structural responsive-layout checks (tests/responsive.spec.ts)
-// against the Vite dev server. The /v2 API is mocked with fixed fixtures via
-// route interception inside the spec, so no Go backend or live data is needed.
+// Playwright runs the structural responsive-layout checks (tests/providers.spec.ts and
+// tests/responsive.spec.ts) against the Vite dev server. The /v2 API is mocked with
+// fixed fixtures via route interception inside the specs, so no Go backend or live data
+// is needed.
 const PORT = 5199
 
 export default defineConfig({

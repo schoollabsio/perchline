@@ -7,6 +7,40 @@ import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
 import { ProviderForm } from '../components/ProviderForm'
 
+/* ---- page styling ----
+ * The banner, the two-column facts layout and the inline edit area are styled
+ * entirely with utilities: below md the banner stacks (avatar on top, then the
+ * title block, then the controls right-aligned) and the facts column sits above
+ * the models / in-use sections, so every control fits the viewport at phone
+ * widths. From md up the banner is a three-column grid and the layout is the
+ * two-column facts/sidebar arrangement. */
+
+/** The banner card: dark face, avatar + title block + controls. */
+const bannerCls =
+  'flex flex-col gap-4 border-b border-line bg-bg-2 px-[22px] py-[18px] md:grid md:grid-cols-[48px_minmax(0,1fr)_auto] md:items-center md:gap-[18px]'
+
+const kickerCls = 'mb-[5px] font-mono text-[9.5px] font-bold uppercase tracking-[0.18em] text-accent'
+
+const titleCls = 'mb-0.5 break-words font-display text-[22px] font-medium tracking-[0.01em] text-bright'
+
+const idLineCls = 'mt-[5px] break-words font-mono text-[11px] tracking-[0.04em] text-dim'
+
+const actionsCls = 'flex shrink-0 flex-col items-end gap-2.5'
+
+const sectionHeadCls = 'flex items-center gap-2.5 px-[18px] py-3.5'
+
+const sectionTitleCls = 'font-display text-[15px] font-medium text-bright'
+
+const sectionCountCls = 'ml-auto font-mono text-[9.5px] uppercase tracking-[0.12em] text-dim'
+
+/** A model / operator chip: an avatar (optional) and the id, on a pill. */
+const chipCls =
+  'inline-flex max-w-full items-center gap-2 rounded-full border border-line bg-panel-2 py-[5px] pl-1.5 pr-3 text-[11px] font-semibold text-bright'
+
+/** The small monospace meta chip nested inside a model chip (context window, max tokens). */
+const metaChipCls =
+  'whitespace-nowrap rounded-lg border border-[rgba(108,169,168,0.3)] bg-[rgba(108,169,168,0.12)] px-[7px] py-0.5 font-mono text-[10px] font-semibold text-accent-2'
+
 function formatContext(n?: number): string {
   if (n == null) return '—'
   return `${Math.round(n / 1024)}k`
@@ -48,24 +82,29 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
       </button>
 
       {error && (
-        <div className="agents-error" role="alert">
+        <div
+          className="rounded-md border border-[rgba(255,122,122,0.35)] bg-[rgba(255,122,122,0.08)] px-3.5 py-[11px] text-[12.5px] font-semibold text-err"
+          role="alert"
+        >
           {error}
         </div>
       )}
 
-      {!provider && !error && <div className="agents-loading">loading provider…</div>}
+      {!provider && !error && (
+        <div className="px-0.5 py-1.5 font-mono text-[10.5px] tracking-[0.06em] text-dim">loading provider…</div>
+      )}
 
       {provider && (
-        <div className="detail-head agent-detail-card">
-          <div className="detail-banner">
+        <div className="overflow-hidden rounded-[10px] border border-line bg-panel">
+          <div className={bannerCls}>
             <Avatar letter={avatarLetter(name)} color={discBg} fg={discFg} size="lg" />
-            <div className="detail-main">
-              <div className="detail-kicker">Provider</div>
-              <h1 className="detail-title" style={{ marginBottom: 2 }}>{name}</h1>
-              <div className="agent-id-line mono">{provider.base_url}</div>
+            <div className="min-w-0">
+              <div className={kickerCls}>Provider</div>
+              <h1 className={titleCls}>{name}</h1>
+              <div className={idLineCls}>{provider.base_url}</div>
             </div>
-            <div className="detail-actions">
-              <div className="hero-actions">
+            <div className={actionsCls}>
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
                 {editing ? (
                   <button type="button" className="btn-ghost" onClick={() => setEditing(false)}>
                     Cancel
@@ -88,13 +127,15 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
                 )}
               </div>
               {inUse.length > 0 && (
-                <span className="ag-status">in use · {inUse.length}</span>
+                <span className="whitespace-nowrap font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-dim">
+                  in use · {inUse.length}
+                </span>
               )}
             </div>
           </div>
 
           {editing ? (
-            <div className="agent-edit-area">
+            <div className="flex flex-col p-[18px]">
               <ProviderForm
                 provider={provider}
                 onSaved={() => {
@@ -105,54 +146,62 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
               />
             </div>
           ) : (
-            <div className="agent-layout">
-              <aside className="agent-facts-col">
-                <div className="fact">
-                  <div className="k">API</div>
-                  <div className="v mono">{provider.api}</div>
+            <div className="grid grid-cols-1 md:grid-cols-[220px_minmax(0,1fr)]">
+              <aside className="flex min-w-0 flex-col border-b border-line md:border-b-0 md:border-r">
+                <div className="min-w-0 border-t border-line bg-transparent px-[18px] py-[14px] first:border-t-0">
+                  <div className="mb-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-dim">API</div>
+                  <div className="truncate font-mono text-[11px] font-semibold text-bright">{provider.api}</div>
                 </div>
-                <div className="fact">
-                  <div className="k">Key env</div>
-                  <div className="v mono">{provider.api_key_env || '—'}</div>
+                <div className="min-w-0 border-t border-line bg-transparent px-[18px] py-[14px]">
+                  <div className="mb-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-dim">Key env</div>
+                  <div className="truncate font-mono text-[11px] font-semibold text-bright">
+                    {provider.api_key_env || '—'}
+                  </div>
                 </div>
-                <div className="fact">
-                  <div className="k">Auth</div>
-                  <div className="v">{provider.auth_header ? 'Bearer header' : 'body field'}</div>
+                <div className="min-w-0 border-t border-line bg-transparent px-[18px] py-[14px]">
+                  <div className="mb-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-dim">Auth</div>
+                  <div className="truncate text-[13px] font-semibold text-bright">
+                    {provider.auth_header ? 'Bearer header' : 'body field'}
+                  </div>
                 </div>
-                <div className="fact">
-                  <div className="k">Models</div>
-                  <div className="v mono">{provider.models.length}</div>
+                <div className="min-w-0 border-t border-line bg-transparent px-[18px] py-[14px]">
+                  <div className="mb-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-dim">Models</div>
+                  <div className="truncate font-mono text-[11px] font-semibold text-bright">{provider.models.length}</div>
                 </div>
-                <div className="fact">
-                  <div className="k">In use by</div>
-                  <div className="v">{inUse.length > 0 ? inUse.join(', ') : '—'}</div>
+                <div className="min-w-0 border-t border-line bg-transparent px-[18px] py-[14px]">
+                  <div className="mb-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-dim">In use by</div>
+                  <div className="break-words text-[13px] font-semibold text-bright">
+                    {inUse.length > 0 ? inUse.join(', ') : '—'}
+                  </div>
                 </div>
               </aside>
-              <div className="agent-main">
-                <div className="trace-card-head">
-                  <span className="t">Models</span>
-                  <span className="ct">{provider.models.length} registered</span>
+              <div className="flex min-w-0 flex-col">
+                <div className={sectionHeadCls}>
+                  <span className={sectionTitleCls}>Models</span>
+                  <span className={sectionCountCls}>{provider.models.length} registered</span>
                 </div>
-                <div className="agent-perms">
+                <div className="flex flex-wrap items-start gap-2.5 border-b border-line px-[18px] py-[13px]">
                   {provider.models.map((m) => (
-                    <span key={m.id} className="agent-chip" title={m.name ?? m.id}>
+                    <span key={m.id} className={chipCls} title={m.name ?? m.id}>
                       <Avatar letter={avatarLetter(m.name ?? m.id)} color={discBg} fg={discFg} size="sm" />
-                      {m.id}
-                      {m.context_window != null && <span className="perm-chip mono" style={{ padding: '2px 7px' }}>{formatContext(m.context_window)}</span>}
-                      {m.max_tokens != null && <span className="perm-chip mono" style={{ padding: '2px 7px' }}>max {Math.round(m.max_tokens / 1024)}k</span>}
+                      <span className="truncate">{m.id}</span>
+                      {m.context_window != null && <span className={metaChipCls}>{formatContext(m.context_window)}</span>}
+                      {m.max_tokens != null && <span className={metaChipCls}>max {Math.round(m.max_tokens / 1024)}k</span>}
                     </span>
                   ))}
                 </div>
 
                 {inUse.length > 0 && (
                   <>
-                    <div className="trace-card-head">
-                      <span className="t">In use by operators</span>
-                      <span className="ct">{inUse.length}</span>
+                    <div className={sectionHeadCls}>
+                      <span className={sectionTitleCls}>In use by operators</span>
+                      <span className={sectionCountCls}>{inUse.length}</span>
                     </div>
-                    <div className="agent-perms">
+                    <div className="flex flex-wrap items-start gap-2.5 border-b border-line px-[18px] py-[13px]">
                       {inUse.map((id) => (
-                        <span key={id} className="agent-chip mono">{id}</span>
+                        <span key={id} className={`${chipCls} font-mono`}>
+                          <span className="truncate">{id}</span>
+                        </span>
                       ))}
                     </div>
                   </>
