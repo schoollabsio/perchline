@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { api, type Provider, type ProviderModel } from '../lib/api'
-import { envVarNameError } from '../lib/envVarName'
+import { canonicalAPIType, providerEntryError, providerNameError } from '../lib/providerEntry'
 import { useFormSubmit } from '../lib/useFormSubmit'
-import { BUILTIN_PROVIDERS, MODEL_APIS, DEFAULT_MODEL_API } from '../lib/providers'
+import { DEFAULT_MODEL_API, MODEL_APIS } from '../lib/providers'
 import { FormFooter } from './FormFooter'
 
 /* ---- form styling ----
@@ -55,6 +55,8 @@ interface ModelDraft {
   max_tokens: string
 }
 
+/** The form's own state: every field is raw text, because that is what the
+ *  inputs collect. `lib/providerEntry.ts` owns the rules that judge it. */
 interface FormState {
   name: string
   base_url: string
@@ -108,35 +110,15 @@ function toProviderModel(d: ModelDraft): ProviderModel {
   return m
 }
 
-function validateForm(f: FormState, isCreate: boolean): string | null {
-  const name = f.name.trim()
+/** The one rule the form enforces before it submits, and the message it shows
+ *  when the rule fails: a name only on create (an entry is never renamed), then
+ *  the entry itself. Both rules live in `lib/providerEntry.ts`. */
+function formError(f: FormState, isCreate: boolean): string {
   if (isCreate) {
-    if (!name) return 'Name is required'
-    if (name.length > 64) return 'Name must be 64 characters or fewer'
-    if (!/^[a-z0-9._-]+$/.test(name))
-      return 'Name must be lowercase letters, digits, dots, dashes or underscores'
-    if (BUILTIN_PROVIDERS.includes(name)) return `"${name}" is a built-in provider — the registry is for custom providers`
+    const nameProblem = providerNameError(f.name)
+    if (nameProblem) return nameProblem
   }
-  const baseURL = f.base_url.trim()
-  if (!baseURL) return 'Base URL is required'
-  if (!/^https?:\/\//i.test(baseURL)) return 'Base URL must start with http:// or https://'
-  const api = f.api.trim()
-  if (!api) return 'API type is required'
-  if (!MODEL_APIS.includes(api)) return `Unknown API type "${api}"`
-  const env = f.api_key_env.trim()
-  if (!env) return 'API key env var name is required'
-  const envProblem = envVarNameError('API key env var name', env)
-  if (envProblem) return envProblem
-  const models = f.models.filter((m) => m.id.trim() !== '' || m.name.trim() !== '' || m.context_window.trim() !== '' || m.max_tokens.trim() !== '')
-  if (models.length === 0) return 'At least one model is required'
-  const seen = new Set<string>()
-  for (const m of models) {
-    const id = m.id.trim()
-    if (!id) return 'Every model needs an id'
-    if (seen.has(id)) return `Duplicate model id "${id}"`
-    seen.add(id)
-  }
-  return null
+  return providerEntryError(f)
 }
 
 export function ProviderForm({
@@ -165,8 +147,8 @@ export function ProviderForm({
     setForm((f) => ({ ...f, models: f.models.filter((_, i) => i !== idx) }))
 
   const save = async () => {
-    const validationError = validateForm(form, isCreate)
-    if (validationError) return fail(validationError)
+    const ruleError = formError(form, isCreate)
+    if (ruleError) return fail(ruleError)
 
     const models = form.models.filter((m) => m.id.trim() !== '').map(toProviderModel)
     await run(async () => {
@@ -174,7 +156,7 @@ export function ProviderForm({
         await api.createProvider({
           name: form.name.trim(),
           base_url: form.base_url.trim(),
-          api: form.api.trim(),
+          api: canonicalAPIType(form.api),
           auth_header: form.auth_header,
           api_key_env: form.api_key_env.trim(),
           models,
@@ -182,7 +164,7 @@ export function ProviderForm({
       } else {
         await api.updateProvider(provider!.name, {
           base_url: form.base_url.trim(),
-          api: form.api.trim(),
+          api: canonicalAPIType(form.api),
           auth_header: form.auth_header,
           api_key_env: form.api_key_env.trim(),
           models,
