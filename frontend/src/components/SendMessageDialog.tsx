@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type OperatorView } from '../lib/api'
+import { trapTabKey } from '../lib/focus'
 import { errMessage } from '../lib/errors'
 
 interface Props {
@@ -20,6 +21,9 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   // Load operators on open (and reset the form each time).
   useEffect(() => {
@@ -46,20 +50,30 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
     }
   }, [open])
 
-  // Escape closes.
+  // Contain focus in the modal, support Escape, and restore the trigger on close.
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const dialog = dialogRef.current
+    if (dialog) {
+      if (inputRef.current) inputRef.current.focus({ preventScroll: true })
+      else dialog.focus({ preventScroll: true })
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
 
-  // Autofocus the message box.
-  useEffect(() => {
-    if (open) inputRef.current?.focus()
-  }, [open, operators])
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onCloseRef.current()
+        return
+      }
+      if (dialog) trapTabKey(dialog, event)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+    }
+  }, [open])
 
   if (!open) return null
 
@@ -85,9 +99,11 @@ export function SendMessageDialog({ open, onClose, onSent }: Props) {
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Send a message"
+        tabIndex={-1}
         className="my-auto flex w-full max-w-[460px] flex-col gap-2.5 rounded-[10px] border border-line bg-panel px-5 pt-5 pb-4 shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
       >
         <div className="mb-0.5 flex items-start justify-between gap-3">

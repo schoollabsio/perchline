@@ -1,6 +1,7 @@
 import { renderMarkdown } from '../lib/markdown'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
+import { focusFirst } from '../lib/focus'
 import { usePathname } from '../lib/router'
 import { loadChat, resetChat, sendChat, approveProposal, type ChatHistory, type ChatMessage, type ChatToolResult, type ChatEvent, type Proposal } from '../lib/chat'
 
@@ -16,6 +17,29 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
   const [error, setError] = useState<string | null>(null)
   const [expandedTool, setExpandedTool] = useState<string | null>(null)
   const [pendingTools, setPendingTools] = useState<Array<{ id: string; name: string; description: string; result?: any }>>([])
+  const drawerRef = useRef<HTMLElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  // Keep the closed drawer out of the keyboard tab order, move focus into it
+  // when opened, and return focus to the trigger when it is dismissed.
+  useEffect(() => {
+    if (!open) return
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const drawer = drawerRef.current
+    if (drawer) focusFirst(drawer)
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      onCloseRef.current()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
+    }
+  }, [open])
 
   // Load providers once.
   useEffect(() => {
@@ -125,7 +149,11 @@ export function ChatDrawer({ open, onClose }: { open: boolean; onClose: () => vo
   const failedProposals = (history.proposals ?? []).filter((p) => p.status === 'failed')
   return (
     <aside
+      ref={drawerRef}
       aria-hidden={!open}
+      inert={!open}
+      tabIndex={-1}
+      aria-label="AI assistant"
       className={`fixed top-0 right-0 z-40 flex h-full w-full flex-col border-l border-line bg-[#14181d] transition-transform duration-200 ease-out sm:w-[420px] ${
         open ? 'translate-x-0' : 'translate-x-full'
       }`}

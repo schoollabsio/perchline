@@ -1,7 +1,7 @@
 import { type Page, expect, test } from '@playwright/test'
 
-// Structural responsive-layout checks for the shared shell and the overlays
-// (chat drawer, send-message dialog). No pixel/screenshot comparison: the
+// Structural responsive-layout and keyboard checks for the shared shell and
+// the overlays (chat drawer, send-message dialog). No pixel/screenshot comparison:
 // assertions are on layout geometry, so the checks stay stable while the
 // visual design evolves.
 //
@@ -179,3 +179,64 @@ for (const width of WIDTHS) {
     })
   })
 }
+
+test.describe('overlay keyboard accessibility', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+
+  test('the closed chat drawer cannot receive focus', async ({ page }) => {
+    await mockApi(page)
+    await page.goto('/')
+    const drawer = page.locator('aside')
+    await expect(drawer).toHaveAttribute('inert', '')
+
+    // Programmatic focus must also be rejected while the drawer is inert.
+    const focusedInsideDrawer = await drawer.evaluate((element) => {
+      const button = element.querySelector<HTMLButtonElement>('button')
+      button?.focus()
+      return element.contains(document.activeElement)
+    })
+    expect(focusedInsideDrawer).toBe(false)
+  })
+
+  test('chat moves focus in, closes with Escape, and restores the trigger', async ({ page }) => {
+    await mockApi(page)
+    await page.goto('/')
+    const trigger = page.getByRole('button', { name: 'AI assistant' })
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+
+    const drawer = page.locator('aside')
+    await expect(drawer).not.toHaveAttribute('inert', '')
+    await expect(drawer.locator('button').first()).toBeFocused()
+
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveAttribute('inert', '')
+    await expect(trigger).toBeFocused()
+  })
+
+  test('the send dialog traps Tab and restores focus on Escape', async ({ page }) => {
+    await mockApi(page)
+    await page.goto('/')
+    const trigger = page.getByRole('button', { name: '+ Invoke' })
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+
+    const dialog = page.getByRole('dialog', { name: 'Send a message' })
+    const input = dialog.locator('#dialog-input')
+    await expect(input).toBeFocused()
+    await input.fill('hello')
+
+    const send = dialog.getByRole('button', { name: 'Send', exact: true })
+    await expect(send).toBeEnabled()
+    await send.focus()
+    await page.keyboard.press('Tab')
+    const close = dialog.getByRole('button', { name: 'Close dialog' })
+    await expect(close).toBeFocused()
+
+    await page.keyboard.press('Shift+Tab')
+    await expect(send).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+  })
+})
