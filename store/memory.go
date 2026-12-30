@@ -45,13 +45,19 @@ func NewMemory() *Memory {
 	}
 }
 
+// CreateOperator stamps the record before storing it: created_at is the incoming
+// CreatedAt when it is non-zero (an import carrying a historical timestamp keeps
+// it) and now otherwise, and updated_at is now. A create never stores a zero
+// timestamp.
 func (m *Memory) CreateOperator(ctx context.Context, a *perchline.Operator) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.operators[a.ID]; ok {
 		return perchline.ErrOperatorConflict
 	}
+	created, updated := stampOperatorTimestamps(a, time.Time{})
 	clone := *a
+	clone.CreatedAt, clone.UpdatedAt = created, updated
 	m.operators[a.ID] = &clone
 	return nil
 }
@@ -67,14 +73,20 @@ func (m *Memory) GetOperator(ctx context.Context, id string) (*perchline.Operato
 	return &clone, nil
 }
 
+// UpdateOperator moves updated_at to now and leaves the creation time alone:
+// created_at is write-once, so the value already on file survives the update
+// whatever the incoming record carries (a zero included). A missing id is the
+// typed ErrOperatorNotFound sentinel and the stored record is left untouched.
 func (m *Memory) UpdateOperator(ctx context.Context, a *perchline.Operator) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.operators[a.ID]; !ok {
+	stored, ok := m.operators[a.ID]
+	if !ok {
 		return perchline.ErrOperatorNotFound
 	}
+	created, updated := stampOperatorTimestamps(a, stored.CreatedAt)
 	clone := *a
-	clone.UpdatedAt = time.Now().UTC()
+	clone.CreatedAt, clone.UpdatedAt = created, updated
 	m.operators[a.ID] = &clone
 	return nil
 }

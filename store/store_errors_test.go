@@ -15,6 +15,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/schoollabsio/perchline/perchline"
 	"github.com/schoollabsio/perchline/store"
@@ -815,6 +816,84 @@ func TestStoreConformanceDeletedOperatorVisibility(t *testing.T) {
 				t.Fatalf("list operators: %v", err)
 			} else if len(ops) != 2 {
 				t.Fatalf("ListOperators returned %d operators after the update, want 2", len(ops))
+			}
+		})
+	}
+}
+
+// historicalOperatorTime is an explicit, non-zero timestamp a caller can supply
+// on create to import a record with a timestamp of its own.
+var historicalOperatorTime = time.Date(2001, time.February, 3, 4, 5, 6, 7000000, time.UTC)
+
+// TestStoreConformanceOperatorTimestamps pins the operator timestamp rule the
+// OperatorStore contract documents, on both stores: created_at is write-once, so
+// an update never moves the creation time, updated_at is now on every write, and
+// a create with no timestamps set never leaves a zero behind.
+func TestStoreConformanceOperatorTimestamps(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			// A create with no timestamps set: the store stamps both columns
+			// itself, so the record it wrote comes back with real times instead
+			// of the zero timestamps a caller's own struct would carry.
+			if err := st.CreateOperator(ctx, newTestOperator("stamped")); err != nil {
+				t.Fatalf("create operator: %v", err)
+			}
+			stamped, err := st.GetOperator(ctx, "stamped")
+			if err != nil {
+				t.Fatalf("get operator: %v", err)
+			}
+			if stamped.CreatedAt.IsZero() || stamped.UpdatedAt.IsZero() {
+				t.Fatalf("create left a zero timestamp: created_at=%v updated_at=%v", stamped.CreatedAt, stamped.UpdatedAt)
+			}
+			if stamped.UpdatedAt.Before(stamped.CreatedAt) {
+				t.Fatalf("updated_at %v precedes created_at %v", stamped.UpdatedAt, stamped.CreatedAt)
+			}
+
+			// An update moves updated_at forward and leaves the creation time
+			// alone — even when the incoming record carries a different one,
+			// which is the only way a store can tell "an update never rewrites
+			// created_at" from "the caller supplies the new creation time".
+			time.Sleep(2 * time.Millisecond) // the clock must tick between the two writes
+			edited := newTestOperator("stamped")
+			edited.Description = "edited"
+			edited.CreatedAt = historicalOperatorTime
+			edited.UpdatedAt = historicalOperatorTime
+			if err := st.UpdateOperator(ctx, edited); err != nil {
+				t.Fatalf("update operator: %v", err)
+			}
+			after, err := st.GetOperator(ctx, "stamped")
+			if err != nil {
+				t.Fatalf("get operator after update: %v", err)
+			}
+			if !after.CreatedAt.Equal(stamped.CreatedAt) {
+				t.Fatalf("update rewrote created_at: %v, want the %v on file", after.CreatedAt, stamped.CreatedAt)
+			}
+			if !after.UpdatedAt.After(stamped.UpdatedAt) {
+				t.Fatalf("update did not move updated_at forward: %v, want later than %v", after.UpdatedAt, stamped.UpdatedAt)
+			}
+
+			// A create carrying an explicit non-zero CreatedAt keeps it: the
+			// import path is what lets a caller store a historical timestamp,
+			// and an update is the only write that may not.
+			imported := newTestOperator("imported")
+			imported.CreatedAt = historicalOperatorTime
+			imported.UpdatedAt = historicalOperatorTime
+			if err := st.CreateOperator(ctx, imported); err != nil {
+				t.Fatalf("create operator with an explicit created_at: %v", err)
+			}
+			back, err := st.GetOperator(ctx, "imported")
+			if err != nil {
+				t.Fatalf("get imported operator: %v", err)
+			}
+			if !back.CreatedAt.Equal(historicalOperatorTime) {
+				t.Fatalf("created_at = %v, want the explicit %v to survive the round trip", back.CreatedAt, historicalOperatorTime)
+			}
+			if back.UpdatedAt.Before(back.CreatedAt) {
+				t.Fatalf("updated_at %v precedes created_at %v", back.UpdatedAt, back.CreatedAt)
 			}
 		})
 	}
