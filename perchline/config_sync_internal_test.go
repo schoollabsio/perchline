@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -181,7 +182,7 @@ func newScheduleProbe(t *testing.T) (*Server, string) {
 	}
 
 	srv := &Server{store: st, opts: Options{DataDir: dataDir, MaxConc: 1}}
-	srv.sched = newScheduler(srv)
+	srv.sched = newScheduler(st, st, newChannelQueue(nil, &atomic.Int64{}), newCronEngine())
 	srv.configSync = NewConfigSync(st, dataDir, srv.sched)
 	t.Cleanup(srv.sched.stop)
 
@@ -193,15 +194,16 @@ func newScheduleProbe(t *testing.T) (*Server, string) {
 	return srv, filepath.Join(dataDir, "agents.yaml")
 }
 
-// armedFingerprint reports the scheduler's live registrations: the cron entry
-// ids and the interval registration generations currently in force. A re-arm
-// tears registrations down and rebuilds them, so any re-arm changes this string.
+// armedFingerprint reports the scheduler's live registrations: the cron
+// registration ids and the interval registration generations currently in
+// force. A re-arm tears registrations down and rebuilds them, so any re-arm
+// changes this string.
 func armedFingerprint(sched *scheduler) string {
 	sched.mu.Lock()
 	defer sched.mu.Unlock()
 	parts := make([]string, 0, len(sched.cronJob)+len(sched.gens)+len(sched.ticks))
-	for id, entry := range sched.cronJob {
-		parts = append(parts, "cron "+id+"#"+strconv.Itoa(int(entry)))
+	for id, reg := range sched.cronJob {
+		parts = append(parts, "cron "+id+"#"+reg)
 	}
 	ids := make([]string, 0, len(sched.gens))
 	for id := range sched.gens {
