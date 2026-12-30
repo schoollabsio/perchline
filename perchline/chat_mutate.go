@@ -269,17 +269,17 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 	case ProposalOperatorCreate:
 		operatorRaw, ok := a["operator"]
 		if !ok {
-			return "operator create requires an \"operator\" object", map[string]any{"error": "missing operator"}
+			return toolFailure("operator create requires an \"operator\" object", "missing operator")
 		}
 		// The tool args shape is {"description": ..., "operator": {...}}; the
 		// proposal body is the operatorIn payload (the operator fields inline).
 		operatorBytes, _ := json.Marshal(operatorRaw)
 		var operator operatorIn
 		if err := json.Unmarshal(operatorBytes, &operator); err != nil {
-			return "invalid operator payload: " + err.Error(), map[string]any{"error": err.Error()}
+			return toolFailure("invalid operator payload: "+err.Error(), err.Error())
 		}
 		if strings.TrimSpace(operator.ID) == "" {
-			return "operator create requires an operator id", map[string]any{"error": "missing operator id"}
+			return toolFailure("operator create requires an operator id", "missing operator id")
 		}
 		p.Target = operator.ID
 		p.Body = operatorBytes
@@ -287,12 +287,12 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 	case ProposalOperatorUpdate:
 		id, _ := a["id"].(string)
 		if strings.TrimSpace(id) == "" {
-			return "operator update requires an \"id\"", map[string]any{"error": "missing id"}
+			return toolFailure("operator update requires an \"id\"", "missing id")
 		}
 		p.Target = id
 		fields, ok := a["fields"]
 		if !ok {
-			return "operator update requires a \"fields\" object", map[string]any{"error": "missing fields"}
+			return toolFailure("operator update requires a \"fields\" object", "missing fields")
 		}
 		body, _ := json.Marshal(fields)
 		p.Body = body
@@ -300,7 +300,7 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 	case ProposalOperatorDelete:
 		id, _ := a["id"].(string)
 		if strings.TrimSpace(id) == "" {
-			return "operator delete requires an \"id\"", map[string]any{"error": "missing id"}
+			return toolFailure("operator delete requires an \"id\"", "missing id")
 		}
 		p.Target = id
 		p.Body = json.RawMessage("{}")
@@ -308,14 +308,14 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 	case ProposalProviderCreate:
 		providerRaw, ok := a["provider"]
 		if !ok {
-			return "provider create requires a \"provider\" object", map[string]any{"error": "missing provider"}
+			return toolFailure("provider create requires a \"provider\" object", "missing provider")
 		}
 		body, _ := json.Marshal(providerRaw)
 		var prov struct {
 			Name string `json:"name"`
 		}
 		if err := json.Unmarshal(body, &prov); err != nil || strings.TrimSpace(prov.Name) == "" {
-			return "provider create requires a provider with a name", map[string]any{"error": "missing provider name"}
+			return toolFailure("provider create requires a provider with a name", "missing provider name")
 		}
 		p.Target = prov.Name
 		p.Body = body
@@ -323,12 +323,12 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 	case ProposalProviderUpdate:
 		name, _ := a["name"].(string)
 		if strings.TrimSpace(name) == "" {
-			return "provider update requires a \"name\"", map[string]any{"error": "missing name"}
+			return toolFailure("provider update requires a \"name\"", "missing name")
 		}
 		p.Target = name
 		fields, ok := a["fields"]
 		if !ok {
-			return "provider update requires a \"fields\" object", map[string]any{"error": "missing fields"}
+			return toolFailure("provider update requires a \"fields\" object", "missing fields")
 		}
 		body, _ := json.Marshal(fields)
 		p.Body = body
@@ -336,17 +336,17 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 	case ProposalProviderDelete:
 		name, _ := a["name"].(string)
 		if strings.TrimSpace(name) == "" {
-			return "provider delete requires a \"name\"", map[string]any{"error": "missing name"}
+			return toolFailure("provider delete requires a \"name\"", "missing name")
 		}
 		p.Target = name
 		p.Body = json.RawMessage("{}")
 
 	default:
-		return "unknown proposal kind " + kind, map[string]any{"error": "unknown proposal kind"}
+		return toolFailure("unknown proposal kind "+kind, "unknown proposal kind")
 	}
 
 	if err := s.validateProposal(ctx, &p); err != nil {
-		return "proposal staged but invalid: " + err.Error(), map[string]any{"error": err.Error()}
+		return toolFailure("proposal staged but invalid: "+err.Error(), err.Error())
 	}
 
 	// Idempotency: do not stage an identical pending proposal twice.

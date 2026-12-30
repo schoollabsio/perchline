@@ -88,18 +88,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// operatorResponse returns a copy of the operator safe to write to API clients: the
-// webhook secret is server-only state and is never returned (see docs/api.md).
-// The stored operator is untouched.
-func operatorResponse(a *Operator) *Operator {
-	if a == nil {
-		return nil
-	}
-	cp := *a
-	cp.WebhookSecret = ""
-	return &cp
-}
-
 // apiErrorBody is the spec §5 error envelope: {"error": {type,message,operator_id}}.
 type apiErrorBody struct {
 	Error *APIError `json:"error"`
@@ -272,40 +260,6 @@ func (s *Server) handleCreateOperator(w http.ResponseWriter, req *http.Request) 
 	}
 }
 
-// runRef is a compact reference to an operator's most recent run.
-type runRef struct {
-	ID        string     `json:"id"`
-	Status    string     `json:"status"`
-	StartedAt *time.Time `json:"started_at,omitempty"`
-}
-
-// operatorView enriches an operator with live status for the listing endpoint: the
-// number of runs active right now and the most recent run's state. It answers
-// the "which operators are running" question in a single call.
-type operatorView struct {
-	Operator
-	Running int     `json:"running"`
-	LastRun *runRef `json:"last_run,omitempty"`
-}
-
-// operatorViews annotates each operator with live run status. It issues one query per
-// operator for active runs and one for the latest run.
-func (s *Server) operatorViews(ctx context.Context, operators []*Operator) []*operatorView {
-	views := make([]*operatorView, 0, len(operators))
-	for _, a := range operators {
-		v := &operatorView{Operator: *operatorResponse(a)}
-		if active, err := s.store.ListRuns(ctx, RunQuery{OperatorID: a.ID, Status: StatusRunning}); err == nil {
-			v.Running = len(active)
-		}
-		if latest, err := s.store.ListRuns(ctx, RunQuery{OperatorID: a.ID, Limit: 1}); err == nil && len(latest) > 0 {
-			r := latest[0]
-			v.LastRun = &runRef{ID: r.ID, Status: r.Status, StartedAt: r.StartedAt}
-		}
-		views = append(views, v)
-	}
-	return views
-}
-
 func (s *Server) handleListOperators(w http.ResponseWriter, req *http.Request) {
 	opts := ListOpts{}
 	if v := req.URL.Query().Get("enabled"); v != "" {
@@ -358,40 +312,6 @@ func (s *Server) handleUpdateOperator(w http.ResponseWriter, req *http.Request) 
 }
 
 // --- providers ---
-
-// providerView is the API view of one registry entry. InUseBy lists the ids
-// of operators that reference it (empty for unused entries) — used by the UI to
-// make delete-blocking legible.
-type providerView struct {
-	Name       string        `json:"name"`
-	BaseURL    string        `json:"base_url"`
-	API        string        `json:"api"`
-	AuthHeader bool          `json:"auth_header,omitempty"`
-	APIKeyEnv  string        `json:"api_key_env"`
-	Models     []CustomModel `json:"models"`
-	InUseBy    []string      `json:"in_use_by,omitempty"`
-}
-
-func providerViewFor(name string, p CustomProvider, operators []*Operator) providerView {
-	var inUse []string
-	for _, a := range operators {
-		if resolveProviderForOperator(a.Provider, a.Model) == name {
-			inUse = append(inUse, a.ID)
-		}
-	}
-	if len(inUse) == 0 {
-		inUse = nil
-	}
-	return providerView{
-		Name:       name,
-		BaseURL:    p.BaseURL,
-		API:        p.API,
-		AuthHeader: p.AuthHeader,
-		APIKeyEnv:  p.APIKeyEnv,
-		Models:     p.Models,
-		InUseBy:    inUse,
-	}
-}
 
 // validProviderName enforces the name contract: a slug-like name (lowercase
 // letters, digits, dot, underscore, dash) that is not a built-in provider.
