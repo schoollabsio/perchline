@@ -134,7 +134,9 @@ The control plane and the execution plane are separated by a transport contract:
 
 Provider keys are passed to the container as environment variables by Perchline, resolved from
 the shared secret store (the environment-seeded value, or a manual override — see §9);
-nothing else from the host leaks in (least privilege).
+nothing else from the host leaks in (least privilege). The env-assembly rule has one
+owner: `resolveRunEnv` in `perchline/runenv.go`, called by both the in-process
+executor and the container launcher, so the two paths cannot drift.
 
 ```mermaid
 flowchart TB
@@ -145,7 +147,7 @@ flowchart TB
     subgraph cfg["ContainerConfig"]
         IMG["image: perchline-base:latest"]
         HF["hardened: --cap-drop=ALL --read-only --tmpfs /perchline (mode=1777,exec),/tmp (mode=1777,exec) --security-opt=no-new-privileges --network=bridge"]
-        LE["leastPrivilegeEnv: provider key + declared env only"]
+        LE["resolveRunEnv (runenv.go): provider key + declared env only"]
     end
     subgraph container["docker create → docker start (ephemeral)"]
         EP["ENTRYPOINT /usr/local/bin/sandbox"]
@@ -196,7 +198,7 @@ Custom providers live in a **shared registry** (`custom_providers` in SQLite, to
 
 - `<agent-dir>/.pi/agent/models.json` — rendered from the operator's referenced entry (`base_url`/`api`/`auth_header`/`api_key_env`/`models` → camelCase `baseUrl`/`api`/`authHeader`/`apiKey`/`models`), with `apiKey` written as a `$ENV_VAR` reference, never the literal value.
 - `PI_CODING_AGENT_DIR=<agent-dir>/.pi/agent` is set on every spawn (both in-process and container mode) so pi reads **that** `models.json` instead of the shared `~/.pi/agent` one. Session dir stays `<agent-dir>/.pi`.
-- The key named by `api_key_env` flows to the runner as its own environment variable (`leastPrivilegeEnv` in container mode, `CustomProviderEnv` in in-process mode), resolved from the shared secret store (`perchline/secrets.go`, `store/secrets.go`) — never from the config, the API, or a file.
+- The key named by `api_key_env` flows to the runner as its own environment variable, resolved by the single env-assembly owner `resolveRunEnv` (`perchline/runenv.go`, via `CustomProviderEnv` / `resolveSecretValue`) in both execution modes, from the shared secret store (`perchline/secrets.go`, `store/secrets.go`) — never from the config, the API, or a file.
 - `resolveProviderForOperator` decides the provider to pass to pi: an explicit `provider` wins, otherwise the first path segment of the `model` (e.g. `acme/x` → `acme`), otherwise the whole string. `providersForOperator` builds a snapshot containing exactly the referenced entry so the launcher only reads the entry that applies.
 - The registry is seeded from the YAML init source when the store is empty, migrated once at store open (operators carrying inline `providers:` blocks are migrated into `custom_providers`, then the column is dropped), and re-synced into the YAML snapshot on every API mutation. Deleting a referenced provider is refused (`409 provider_in_use`).
 - Validation of custom providers (unknown provider, missing `base_url`/`api`/`api_key_env`, an `api_key_env` that is not a valid env var name, bad scheme, unknown `api`, empty/invalid `models`, model not in `models`) is a soft check — `perchline validate` reports problems and `POST/PUT` return 400 rather than storing an unlaunchable operator. Built-in providers are not validated.
@@ -379,6 +381,7 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | Core `Server` (wiring)     | `perchline/perchline.go`                                        |
 | HTTP API (chi, `/v2`)      | `perchline/http.go`                                       |
 | Execution: drive pi        | `perchline/executor.go`                                   |
+| Execution env assembly     | `perchline/runenv.go` (`resolveRunEnv`, single owner)        |
 | Pi sidecar launch seam     | `perchline/pisession.go` (`PiLauncher`, `PiSession`)          |
 | pi sidecar wrapper + rpc   | `piadapter/{adapter,lifecycle,protocol}.go`         |
 | Container launch + contract| `perchline/container.go`, `perchline/sandbox.go`                |
@@ -428,7 +431,7 @@ stored values always win. Operators receive a secret only when they declare it
 §3).
 
 - **Storage (SQLite).** `secrets` table — `name TEXT PRIMARY KEY` (unique), `env_cipher`, `manual_cipher`, `updated_at`. Values are AES-256-GCM ciphertext (base64); the key lives in a sibling file `<perchline.db>.key` (created 0600 on first run). Anyone with both files can read the secrets — this is protection against accidental exposure, not an isolation boundary. The in-memory store (CLI / tests) holds plaintext in a map.
-- **Resolution.** One helper reads a secret by name: the store when present (in-process executor and the container-launcher env builder), the process environment otherwise (the in-container runner, which receives secrets via `docker -e`). The manual value overrides the environment; DELETE clears the manual value, falling back to the seeded env value (or to unset).
+- **Resolution.** One helper reads a secret by name: `resolveSecretValue` in `perchline/custom_provider.go` — the store when present, the process environment otherwise (the in-container runner, which receives secrets via `docker -e`). Every consumer (the env-assembly owner `resolveRunEnv`, and the chat session) routes through it; no path calls the store directly. The manual value overrides the environment; DELETE clears the manual value, falling back to the seeded env value (or to unset).
 - **One-way API.** `GET /v2/secrets` returns metadata only (`SecretMeta`: name, has_env, has_manual, updated_at) — never a value. `PUT /v2/secrets/{name}` sets the manual override; `DELETE /v2/secrets/{name}` clears it. The YAML snapshot and the API never carry secret values.
 - **UI.** The Secrets tab (`/secrets`) lists every managed secret with its state (from env / manual override / not set) and which operators declare it — editing is one-click; values are never displayed or echoed.
 

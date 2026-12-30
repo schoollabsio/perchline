@@ -70,7 +70,10 @@ func (cs *chatSession) resolve(ctx context.Context, providerName, modelID string
 	if model == nil {
 		return chatTarget{}, fmt.Errorf("model %s is not in provider %s", modelID, providerName)
 	}
-	key, ok := cs.server.store.ResolveSecret(ctx, p.APIKeyEnv)
+	// resolveSecretValue is the one place Perchline reads a secret by name
+	// (store when present, process environment otherwise), so every path gets
+	// the same environment fallback.
+	key, ok := resolveSecretValue(ctx, cs.server.store, p.APIKeyEnv)
 	if !ok || key == "" {
 		return chatTarget{}, fmt.Errorf("provider %s has no API key (%s is unset)", providerName, p.APIKeyEnv)
 	}
