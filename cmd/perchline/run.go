@@ -28,10 +28,7 @@ func cmdRun(args []string) error {
 		input = rest[1]
 	}
 
-	if cf.config == nil || *cf.config == "" {
-		return fmt.Errorf("run: --config is required to resolve operator %q", operatorID)
-	}
-	cfg, err := perchline.LoadConfig(*cf.config)
+	cfg, _, err := loadConfigForCommand("run", cf)
 	if err != nil {
 		return err
 	}

@@ -34,7 +34,10 @@ func cmdServe(args []string) error {
 	// otherwise Perchline uses the data dir's canonical agents.yaml when one is
 	// present. Either way it is applied ONCE at boot — never afterward. The
 	// file is then rewritten from the store on every mutation.
-	cfgPath := resolveConfigPath(cf)
+	_, cfgPath, err := loadConfigForCommand("serve", cf)
+	if err != nil {
+		return err
+	}
 
 	// Ensure the data dir exists before opening SQLite (perchline.New also
 	// creates it, but the store is opened before New).
@@ -127,23 +130,6 @@ func cmdServe(args []string) error {
 	}
 	fmt.Fprintln(os.Stderr, "perchline serve: stopped")
 	return nil
-}
-
-// resolveConfigPath resolves the config file: the --config flag, then
-// PERCHLINE_CONFIG, then the data dir's canonical agents.yaml when one exists.
-// The resolved path is empty when nothing applies.
-func resolveConfigPath(cf *commonFlags) string {
-	if cf.config != nil && *cf.config != "" {
-		return *cf.config
-	}
-	if v := envOr("PERCHLINE_CONFIG", ""); v != "" {
-		return v
-	}
-	candidate := filepath.Join(*cf.dataDir, "agents.yaml")
-	if _, err := os.Stat(candidate); err == nil {
-		return candidate
-	}
-	return ""
 }
 
 // listenAddr builds the listen address from a bind host and a port. An empty

@@ -2,12 +2,15 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/schoollabsio/perchline/perchline"
 )
 
-// commonFlags are the flags shared by serve/run that locate the config,
-// data dir, and the pi/deno binaries.
+// commonFlags are the flags shared by serve, run, list, and validate that
+// locate the config, data dir, and the pi/deno binaries.
 type commonFlags struct {
 	config  *string
 	dataDir *string
@@ -74,4 +77,38 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// resolveConfigPath resolves the config file: the --config flag, then
+// PERCHLINE_CONFIG, then the data dir's canonical agents.yaml when one exists.
+// The resolved path is empty when nothing applies.
+func resolveConfigPath(cf *commonFlags) string {
+	if cf.config != nil && *cf.config != "" {
+		return *cf.config
+	}
+	if v := envOr("PERCHLINE_CONFIG", ""); v != "" {
+		return v
+	}
+	candidate := filepath.Join(*cf.dataDir, "agents.yaml")
+	if _, err := os.Stat(candidate); err == nil {
+		return candidate
+	}
+	return ""
+}
+
+// loadConfigForCommand is the shared "flags -> config file -> parsed config"
+// sequence used by every config-aware subcommand. The config file is the init
+// source: the passed --config/PERCHLINE_CONFIG wins, otherwise the data dir's
+// canonical agents.yaml when one exists. When nothing applies, the command
+// fails with its "<command>: --config is required" message.
+func loadConfigForCommand(cmdName string, cf *commonFlags) (*perchline.Config, string, error) {
+	cfgPath := resolveConfigPath(cf)
+	if cfgPath == "" {
+		return nil, "", fmt.Errorf("%s: --config is required", cmdName)
+	}
+	cfg, err := perchline.LoadConfig(cfgPath)
+	if err != nil {
+		return nil, "", err
+	}
+	return cfg, cfgPath, nil
 }
