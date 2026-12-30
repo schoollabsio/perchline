@@ -7,17 +7,44 @@ import (
 	"strings"
 )
 
-// SecretsManager owns the secrets policy: the set of names Perchline manages,
-// boot seeding from the environment, and presence metadata. It holds a Store
-// reference (never the Server), so the policy is testable on its own.
-// Values are one-way: no method here returns a secret value — only metadata
-// (SecretMeta).
-type SecretsManager struct {
-	store Store
+// secretsManagerStore is the slice of the persistence surface the secrets
+// policy reads and writes. It names the six methods this file calls, spanning
+// the provider, operator, and secret domains, and deliberately omits the whole
+// run domain: a change to ListRuns, AppendEvent, or any other run method
+// cannot reach this type. A Store satisfies it, as does any narrower type
+// declaring the same six methods.
+type secretsManagerStore interface {
+	// ListOperators returns the stored operators, so their declared
+	// Permissions.Env can be treated as a managed secret name.
+	ListOperators(ctx context.Context, opts ListOpts) ([]*Operator, error)
+	// ListProviders returns the shared provider registry, so its api-key env
+	// vars can be treated as managed secret names.
+	ListProviders(ctx context.Context) (map[string]CustomProvider, error)
+	// ListSecrets returns metadata for every stored name, ordered by name.
+	// An empty registry yields an empty list, never an error.
+	ListSecrets(ctx context.Context) ([]SecretMeta, error)
+	// SetSecret upserts the manual value for a name.
+	SetSecret(ctx context.Context, name, value string) error
+	// DeleteSecret clears the manual override; an unknown name is not an error.
+	DeleteSecret(ctx context.Context, name string) error
+	// SeedSecret inserts the environment-seeded value only when the name is
+	// not yet stored.
+	SeedSecret(ctx context.Context, name, value string) error
 }
 
-// NewSecretsManager returns a SecretsManager over the given store.
-func NewSecretsManager(store Store) *SecretsManager {
+// SecretsManager owns the secrets policy: the set of names Perchline manages,
+// boot seeding from the environment, and presence metadata. It holds a
+// reference to only the persistence methods the policy uses (never the Server),
+// so the policy is testable on its own. Values are one-way: no method here
+// returns a secret value — only metadata (SecretMeta).
+type SecretsManager struct {
+	store secretsManagerStore
+}
+
+// NewSecretsManager returns a SecretsManager over the given store. The store is
+// typed as secretsManagerStore, so only the methods this file calls are
+// reachable.
+func NewSecretsManager(store secretsManagerStore) *SecretsManager {
 	return &SecretsManager{store: store}
 }
 

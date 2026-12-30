@@ -6,6 +6,20 @@ import (
 	"sync"
 )
 
+// configSyncStore is the slice of the persistence surface ConfigSync reads.
+// It names only the methods this file calls, so a change to any other domain
+// (runs, secrets, or a mutation) cannot reach this type as an "affected call
+// site". A Store satisfies it, as does any narrower type declaring the same
+// two methods.
+type configSyncStore interface {
+	// ListOperators returns the stored operators, in the shape the snapshot
+	// writer needs.
+	ListOperators(ctx context.Context, opts ListOpts) ([]*Operator, error)
+	// ListProviders returns the shared provider registry the snapshot writer
+	// embeds.
+	ListProviders(ctx context.Context) (map[string]CustomProvider, error)
+}
+
 // ConfigSync owns the on-disk mirrors of the config: it writes the canonical
 // agents.yaml snapshot from the store and, when a mutation can change which
 // operators exist, re-arms the scheduler. Mutation paths (HTTP handlers and
@@ -18,15 +32,16 @@ import (
 // path would only unregister and recreate cron entries and interval tickers,
 // delaying or skipping scheduled runs for no benefit.
 type ConfigSync struct {
-	store   Store
+	store   configSyncStore
 	dataDir string
 	sched   *scheduler
 	mu      sync.Mutex
 }
 
 // NewConfigSync returns a ConfigSync over the given store, data dir, and
-// scheduler.
-func NewConfigSync(store Store, dataDir string, sched *scheduler) *ConfigSync {
+// scheduler. The store is typed as configSyncStore, so only the methods this
+// file calls are reachable.
+func NewConfigSync(store configSyncStore, dataDir string, sched *scheduler) *ConfigSync {
 	return &ConfigSync{store: store, dataDir: dataDir, sched: sched}
 }
 

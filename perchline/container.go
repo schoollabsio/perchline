@@ -375,8 +375,9 @@ func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
 // the API key for the operator's declared provider (resolved from the shared
 // secret store — the environment-seeded value or a manual override) plus any
 // env vars the operator declares in Permissions.Env (same source, default-deny).
-// Nothing else leaks in.
-func leastPrivilegeEnv(ctx context.Context, store SecretStore, a *Operator, registry map[string]CustomProvider) []string {
+// Nothing else leaks in. The store parameter is typed as secretResolver: the
+// only thing this helper does with a store is resolve names to values.
+func leastPrivilegeEnv(ctx context.Context, store secretResolver, a *Operator, registry map[string]CustomProvider) []string {
 	var env []string
 	if name, ok := providerEnv(a); ok {
 		if v, ok := store.ResolveSecret(ctx, name); ok && v != "" {
