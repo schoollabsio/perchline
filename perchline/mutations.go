@@ -3,7 +3,6 @@ package perchline
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -117,11 +116,13 @@ func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool,
 	}
 	now := time.Now().UTC()
 
-	existing, err := s.store.GetOperator(ctx, a.ID)
-	if err != nil && !errors.Is(err, ErrOperatorNotFound) {
+	// The id must not name a deleted operator, so the read reports the state
+	// alongside the record: an absent id is a fresh create, a hidden one is refused.
+	existing, state, err := s.lookupOperator(ctx, a.ID)
+	if err != nil {
 		return false, err
 	}
-	if existing != nil && existing.Deleted() {
+	if state == operatorHidden {
 		return false, ErrOperatorNotFound
 	}
 	if existing == nil {
@@ -234,12 +235,11 @@ func mergeOperatorUpdate(existing *Operator, in operatorUpdate, rawBody []byte) 
 // updateOperator applies a hot-patch to an existing operator. rawBody is the exact
 // request body (needed to distinguish "schedule absent" from "schedule null").
 func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdate, rawBody []byte) (*Operator, error) {
-	existing, err := s.store.GetOperator(ctx, id)
+	// A missing or soft-deleted operator is the same answer: it is not visible, so
+	// there is nothing to patch.
+	existing, err := s.getLiveOperator(ctx, id)
 	if err != nil {
 		return nil, err
-	}
-	if existing.Deleted() {
-		return nil, ErrOperatorNotFound
 	}
 	a, err := mergeOperatorUpdate(existing, in, rawBody)
 	if err != nil {

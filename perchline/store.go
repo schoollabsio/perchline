@@ -69,6 +69,12 @@ type RunQuery struct {
 
 // OperatorStore persists the operator registry.
 //
+// The store does not filter by visibility: the by-id reads return a soft-deleted
+// record and the listings hide it. Whether a stored record may be used is the
+// caller's rule, and it is owned by visibility.go (getLiveOperator /
+// lookupOperator) — every consumer goes through it rather than re-testing the
+// delete marker per fetch site.
+//
 // The registry is not upsert-shaped: a create on an id that is already taken is
 // the typed ErrOperatorConflict sentinel, and an update or delete on an id that
 // is not in the registry is the typed ErrOperatorNotFound sentinel, on every
@@ -246,15 +252,4 @@ type Store interface {
 	ProviderStore
 	RunStore
 	SecretStore
-}
-
-// GetOperatorOrNotFound returns an operator or ErrOperatorNotFound.
-func GetOperatorOrNotFound(a *Operator, err error) (*Operator, error) {
-	if err != nil {
-		return nil, err
-	}
-	if a == nil {
-		return nil, ErrOperatorNotFound
-	}
-	return a, nil
 }

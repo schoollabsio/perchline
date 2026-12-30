@@ -301,9 +301,15 @@ snapshot on every API mutation.
 Operators support a **soft delete**: `deleted_at` is set (never cleared) when the operator is
 deleted via the API. The record and its runs survive in the store, but the operator and its
 runs are excluded from the HTTP layer (`GET /v2/operators`, `GET /v2/runs`, and the
-per-operator/per-run endpoints), the scheduler, and the UI. The YAML snapshot excludes
-deleted operators as well, and reload never resurrects one (see §7). There is no
-restore path.
+per-operator/per-run endpoints), the scheduler, the worker pool, and the UI: a job already
+queued when an operator is deleted is refused at launch time and never executed. The YAML
+snapshot excludes deleted operators as well, and reload never resurrects one (see §7). There is
+no restore path.
+
+The rule itself — an operator is visible only when it exists and is not soft-deleted — is
+owned by `perchline/visibility.go`. The store deliberately does not filter (the by-id read
+returns a deleted record, the listings hide it), and every consumer goes through that one
+entry point rather than re-testing the delete marker per fetch site (see §7).
 
 ### YAML lifecycle
 
@@ -389,6 +395,7 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | YAML snapshot + re-arm     | `perchline/config_sync.go` (`ConfigSync`)                |
 | SSE hub                    | `perchline/hub.go`                                        |
 | YAML config model          | `perchline/config.go`, `perchline/agent.go`                     |
+| Operator visibility rule   | `perchline/visibility.go` (`getLiveOperator`, `lookupOperator`)   |
 | Custom providers (registry)| `perchline/custom_provider.go`, `perchline/snapshot.go`        |
 | AI chat (HTTP, session, tools, provider client, history) | `perchline/chat*.go` |
 | Secrets                    | `perchline/secrets.go`, `perchline/secrets_manager.go`, `perchline/secrets_http.go`, `store/secrets.go` |

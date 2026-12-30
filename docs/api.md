@@ -1,6 +1,6 @@
 # Perchline HTTP API Specification
 
-> **Keep this in sync.** This document is generated from `perchline/http.go`, `perchline/agent.go`, `perchline/store.go`, and `perchline/perchline.go`. When a route, field, status code, or response shape changes in code, update the matching section here. If unsure whether a change is API-relevant, ask: *would a client's request or response change?* If yes, document it.
+> **Keep this in sync.** This document is generated from `perchline/http.go`, `perchline/agent.go`, `perchline/store.go`, `perchline/visibility.go`, and `perchline/perchline.go`. When a route, field, status code, or response shape changes in code, update the matching section here. If unsure whether a change is API-relevant, ask: *would a client's request or response change?* If yes, document it.
 
 - **Base URL:** `http://<host>:<port>` — default `:8080` (`--port`, env `PERCHLINE_PORT`).
 - **Content type:** all bodies are JSON (`Content-Type: application/json`).
@@ -41,6 +41,25 @@
 - The in-process job queue is buffered at **1024**.
 - Invoking past that limit returns **429 `queue_full`** ("all workers busy"). Runs are **not** backfilled — a missed run is never retried.
 - `StatusRunning` (`"running"`) is a **live-count** filter only; it is not persisted as a final state. A run's terminal status is set exactly once.
+
+---
+
+## Operator visibility
+
+One rule, stated once and applied on every path: **an operator is visible only when it
+exists in the registry and is not soft-deleted.** A missing id and a soft-deleted id
+get the same answer: `404 operator_not_found`.
+
+`DELETE` is a soft delete, so the record and its run history survive in the store and
+can still be read back by id from there — but every path above and below treats a
+hidden operator as gone: it is excluded from every listing, never resurrected by
+`POST`/`PUT` or by a reload, never scheduled again, and a job already queued for it
+is refused at launch time rather than executed.
+
+The one route that does not answer `404` for a missing id is the operator-scoped runs
+listing: `GET /v2/operators/{id}/runs` returns an empty list, because a filter that
+matches nothing is an empty result and not an error. A `404` on that route means the
+operator was soft-deleted.
 
 ---
 
@@ -153,7 +172,8 @@ Returns the [`Operator`](#operator). **404** if it does not exist or is soft-del
 
 ### `PUT /v2/operators/{id}` — hot-patch
 
-Updates an existing operator in place (id taken from the URL). **404** if missing.
+Updates an existing operator in place (id taken from the URL). **404** if the id is
+missing or soft-deleted (see [`DELETE`](#delete-v2operatorsid)).
 
 The body is a **partial** patch: any field present in the JSON body overwrites the
 stored value (`enabled`, `prompt`, `model`, `name`, `description`, `provider`,
@@ -304,7 +324,7 @@ curl -X POST http://localhost:8080/v2/webhooks/digest \
 ### `GET /v2/operators/{id}/runs` — list runs
 
 Returns an operator's runs (newest first). **404** if the operator is soft-deleted;
-missing operators return an empty list.
+missing operators return an empty list (see [Operator visibility](#operator-visibility)).
 
 | param | type | effect |
 |-------|------|--------|

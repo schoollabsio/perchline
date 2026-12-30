@@ -65,10 +65,11 @@ func (sc *scheduler) stop() {
 }
 
 // register (re)arms the schedule for a single operator. A disabled operator or one
-// with no schedule is torn down instead.
+// with no schedule is torn down instead. A record that is not visible (missing or
+// soft-deleted) is never armed: the rule is the same one getLiveOperator enforces.
 func (sc *scheduler) register(a *Operator) {
 	sc.unregister(a.ID)
-	if !a.Enabled || a.Schedule == nil || a.Deleted() {
+	if !a.Enabled || a.Schedule == nil || visibleOperator(a) != operatorVisible {
 		return
 	}
 	if a.Schedule.Cron != "" {
@@ -187,13 +188,11 @@ func intervalStagger(operatorID string, interval time.Duration) time.Duration {
 // and no execution is attempted.
 func (sc *scheduler) fire(operatorID, input string) {
 	ctx := context.Background()
-	a, err := sc.srv.store.GetOperator(ctx, operatorID)
+	// The operator must be visible (in the registry and not soft-deleted) for a
+	// scheduled run to be enqueued; the rule is owned by getLiveOperator.
+	a, err := sc.srv.getLiveOperator(ctx, operatorID)
 	if err != nil {
 		logf("perchline: scheduled run for %q missed: %v", operatorID, err)
-		return
-	}
-	if a.Deleted() {
-		logf("perchline: scheduled run for %q missed: operator soft-deleted", operatorID)
 		return
 	}
 	if !a.Enabled {

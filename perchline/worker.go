@@ -40,7 +40,9 @@ func (s *Server) processJob(job Job) {
 	if IsTerminalStatus(r.Status) {
 		return
 	}
-	a, err := s.store.GetOperator(ctx, job.OperatorID)
+	// The operator must still be visible at launch time: an operator that is
+	// missing or soft-deleted is never started, the same rule the API enforces.
+	a, err := s.getLiveOperator(ctx, job.OperatorID)
 	if err != nil {
 		s.exec.finish(r, StatusError, "", err.Error(), "", 0, 0, 0)
 		return
