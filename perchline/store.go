@@ -51,9 +51,13 @@ type ListOpts struct {
 
 // RunQuery filters ListRuns.
 type RunQuery struct {
-	OperatorID     string
-	Status         string // empty = any
-	Limit          int    // 0 = default (100)
+	OperatorID string
+	Status     string // empty = any
+	// Limit caps the result; 0 means "every matching row". The public API
+	// applies its own default (100 — see docs/api.md) before calling the
+	// store; internal callers that need the full result set (the reaper, the
+	// stats sweep) pass an explicit limit or 0.
+	Limit          int
 	Since          string // RFC3339 date or date-only, optional
 	Before         string // RFC3339 date or date-only, optional — only runs started before this
 	HasContainerID bool   // only runs with a container ID set
@@ -146,15 +150,16 @@ type RunStore interface {
 	// UpdateRun is an update, never an upsert: a missing run id is
 	// ErrRunNotFound, and so is an id for an operator that does not exist.
 	UpdateRun(ctx context.Context, r *Run) error
-	// ListRuns returns the runs matching the filter. A filter that matches no run
-	// returns an empty list, never an error — that includes an operator id that
-	// does not exist, and one that has been deleted (the runs of a deleted
-	// operator stay readable by id, but are hidden from the listing).
+	// ListRuns returns the runs matching the filter, in one defined order on
+	// every implementation: results are ordered by start time, most recent
+	// first. Runs with no start time sort last. Ties on start time are broken
+	// by id, descending, so the order is total and "the most recent run" is
+	// the same run whichever store is injected.
 	//
-	// The row order is not part of the cross-store contract: the SQLite store
-	// orders by started_at and then id, while the memory store keeps its own
-	// insertion order. A caller that needs a defined order must sort the
-	// results itself.
+	// A filter that matches no run returns an empty list, never an error —
+	// that includes an operator id that does not exist, and one that has been
+	// deleted (the runs of a deleted operator stay readable by id, but are
+	// hidden from the listing).
 	ListRuns(ctx context.Context, q RunQuery) ([]*Run, error)
 	// SetContainerID sets (or clears, with "") a run's container ID without
 	// touching any other column. A missing run id is the typed ErrRunNotFound

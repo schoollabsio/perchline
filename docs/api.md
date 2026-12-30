@@ -306,6 +306,10 @@ curl -X POST http://localhost:8080/v2/webhooks/digest \
 Returns an operator's runs (newest first). **404** if the operator is soft-deleted;
 missing operators return an empty list.
 
+Results are ordered by start time, most recent first. Runs with no start time sort
+last. Ties on start time are broken by id, descending — the same order on every
+store implementation.
+
 | param | type | effect |
 |-------|------|--------|
 | `status` | string | filter by run status |
@@ -320,8 +324,8 @@ missing operators return an empty list.
 ### `GET /v2/runs` — list runs (all operators)
 
 Returns the newest runs across all operators. Runs belonging to soft-deleted (or
-missing) operators are excluded. Same filters as `GET /v2/operators/{id}/runs`, plus `operator`
-(narrows to one operator's runs).
+missing) operators are excluded. Same filters and ordering rule as
+`GET /v2/operators/{id}/runs`, plus `operator` (narrows to one operator's runs).
 
 | param | type | effect |
 |-------|------|--------|
