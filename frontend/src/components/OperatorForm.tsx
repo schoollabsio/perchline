@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
+import { durationError } from '../lib/duration'
 import { envVarNameError } from '../lib/envVarName'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { BUILTIN_PROVIDERS } from '../lib/providers'
@@ -147,8 +148,10 @@ export function OperatorForm({
     if (!maxRuntime) return fail('Max runtime is required')
     const maxRounds = Number.parseInt(form.max_rounds, 10)
     if (!Number.isFinite(maxRounds) || maxRounds < 1) return fail('Max rounds must be a positive integer')
-    // Build the schedule from the segmented control (the server owns validation;
-    // a bad expression surfaces as a 400 and is shown here).
+    // Build the schedule from the segmented control. The interval is checked
+    // against the shared rule in lib/duration, which mirrors the server's rule
+    // exactly; the server still re-checks, and a bad expression surfaces as a
+    // 400 and is shown here.
     let schedule: { cron?: string; interval?: string; input?: string } | null = null
     const scheduleInput = form.scheduleInput.trim()
     if (form.scheduleMode === 'cron') {
@@ -159,8 +162,8 @@ export function OperatorForm({
     } else if (form.scheduleMode === 'interval') {
       const interval = form.interval.trim()
       if (!interval) return fail('Interval is required')
-      if (!/^[0-9]+(ns|us|µs|ms|s|m|h|d)([0-9]+(ns|us|µs|ms|s|m|h|d))*$/.test(interval))
-        return fail('Interval must be a Go duration, e.g. 30s, 5m, 1h')
+      const intervalProblem = durationError('Interval', interval)
+      if (intervalProblem) return fail(intervalProblem)
       schedule = { interval }
       if (scheduleInput) schedule.input = scheduleInput
     }
