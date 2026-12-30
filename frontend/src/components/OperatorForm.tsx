@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
 import { envVarNameError } from '../lib/envVarName'
-import { useFormSubmit } from '../lib/useFormSubmit'
+import { useMutation } from '../lib/useMutation'
 import { BUILTIN_PROVIDERS } from '../lib/providers'
 import { FormFooter } from './FormFooter'
 
@@ -131,7 +131,7 @@ export function OperatorForm({
 }) {
   const isCreate = !operator
   const [form, setForm] = useState<FormState>(() => (operator ? formFrom(operator) : defaultForm()))
-  const { saving, error, fail, run } = useFormSubmit()
+  const { busy, error, fail, run } = useMutation()
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }))
 
@@ -389,7 +389,7 @@ export function OperatorForm({
       </label>
       {error && <div className="font-mono text-[10.5px] tracking-[0.03em] text-err">{error}</div>}
       <FormFooter
-        saving={saving}
+        saving={busy}
         isCreate={isCreate}
         onCancel={onCancel}
         onSubmit={save}

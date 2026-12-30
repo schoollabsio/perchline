@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { api } from '../lib/api'
-import { errMessage } from '../lib/errors'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
+import { useMutation } from '../lib/useMutation'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
 import { ProviderForm } from '../components/ProviderForm'
+import { ErrorBanner } from '../components/ErrorBanner'
 
 /* ---- page styling ----
  * The banner, the two-column facts layout and the inline edit area are styled
@@ -48,28 +49,27 @@ function formatContext(n?: number): string {
 
 export function ProviderDetail({ providerName }: { providerName: string }) {
   const [editing, setEditing] = useState(false)
-  const [deleting, setDeleting] = useState(false)
 
-  const { data: provider, error, reload, setError } = usePollingResource(
+  const { data: provider, error: loadError, reload } = usePollingResource(
     () => api.provider(providerName),
     POLL_INTERVALS.normal,
     { deps: [providerName], clearOnError: true },
   )
 
+  const { busy, error: writeError, run } = useMutation()
+
+  // The banner shows the newest failure on the screen: a write before the loader.
+  const error = writeError ?? loadError
+
   const inUse = provider?.in_use_by ?? []
 
-  const deleteProvider = async () => {
+  const deleteProvider = () => {
     if (!provider || inUse.length > 0) return
     if (!window.confirm(`Delete provider "${provider.name}"? Operators referencing it will fail to launch.`)) return
-    setDeleting(true)
-    setError(null)
-    try {
+    void run(async () => {
       await api.deleteProvider(provider.name)
       navigate('/providers')
-    } catch (e) {
-      setError(errMessage(e))
-      setDeleting(false)
-    }
+    })
   }
 
   const name = provider?.name ?? providerName
@@ -81,14 +81,7 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
         ← Back to providers
       </button>
 
-      {error && (
-        <div
-          className="rounded-md border border-[rgba(255,122,122,0.35)] bg-[rgba(255,122,122,0.08)] px-3.5 py-[11px] text-[12.5px] font-semibold text-err"
-          role="alert"
-        >
-          {error}
-        </div>
-      )}
+      <ErrorBanner message={error} />
 
       {!provider && !error && (
         <div className="px-0.5 py-1.5 font-mono text-[10.5px] tracking-[0.06em] text-dim">loading provider…</div>
@@ -118,10 +111,10 @@ export function ProviderDetail({ providerName }: { providerName: string }) {
                       type="button"
                       className="btn-danger"
                       onClick={deleteProvider}
-                      disabled={deleting || inUse.length > 0}
+                      disabled={busy || inUse.length > 0}
                       title={inUse.length > 0 ? `In use by ${inUse.join(', ')}` : undefined}
                     >
-                      {deleting ? 'Deleting…' : 'Delete'}
+                      {busy ? 'Deleting…' : 'Delete'}
                     </button>
                   </>
                 )}

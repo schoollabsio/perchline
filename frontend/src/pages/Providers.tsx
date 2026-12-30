@@ -5,6 +5,7 @@ import { ProvidersGrid } from '../components/ProvidersGrid'
 import { ProviderForm } from '../components/ProviderForm'
 import { navigate } from '../lib/router'
 import { BUILTIN_PROVIDERS } from '../lib/providers'
+import { ErrorBanner } from '../components/ErrorBanner'
 
 /** Providers — the shared custom-provider registry as a clickable grid. */
 export function Providers() {
@@ -30,14 +31,7 @@ export function Providers() {
         </button>
       </header>
       <div className="flex flex-col gap-4">
-        {error && (
-          <div
-            className="rounded-md border border-[rgba(255,122,122,0.35)] bg-[rgba(255,122,122,0.08)] px-3.5 py-[11px] text-[12.5px] font-semibold text-err"
-            role="alert"
-          >
-            {error}
-          </div>
-        )}
+      <ErrorBanner message={error} />
         {providers === null && (
           <div className="px-0.5 py-1.5 font-mono text-[10.5px] tracking-[0.06em] text-dim">loading providers…</div>
         )}

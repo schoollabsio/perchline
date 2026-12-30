@@ -3,6 +3,7 @@ import { api, type Provider } from '../lib/api'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { OperatorsGrid } from '../components/OperatorsGrid'
 import { OperatorForm } from '../components/OperatorForm'
+import { ErrorBanner } from '../components/ErrorBanner'
 import { navigate } from '../lib/router'
 
 /** Operators — every operator on one page, editable in place. */
@@ -39,14 +40,7 @@ export function Operators() {
           + Add operator
         </button>
       </header>
-      {error && (
-        <div
-          className="rounded-md border border-[rgba(255,122,122,0.35)] bg-[rgba(255,122,122,0.08)] px-3.5 py-[11px] text-[12.5px] font-semibold text-err"
-          role="alert"
-        >
-          {error}
-        </div>
-      )}
+      <ErrorBanner message={error} />
       {creating && (
         <section className="flex flex-col rounded-[10px] border border-line bg-panel p-[18px]">
           <OperatorForm

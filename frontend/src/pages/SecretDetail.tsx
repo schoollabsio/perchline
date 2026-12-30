@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from '../lib/api'
-import { errMessage } from '../lib/errors'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
+import { useMutation } from '../lib/useMutation'
+import { useTimedConfirm } from '../lib/useTimedConfirm'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
-import { secretBadge, secretStatLabels, secretStatValue } from '../lib/secrets'
+import { secretBadge, secretReferencedBy, secretStatLabels, secretStatValue } from '../lib/secrets'
 import { stampOf } from '../lib/format'
 import { Avatar } from '../components/library/Avatar'
 import { navigate } from '../lib/router'
 import { SecretForm } from '../components/SecretForm'
 import { Badge } from '../components/Badge'
+import { ErrorBanner } from '../components/ErrorBanner'
 
 /* ---- page styling ----
  * The banner, the two-column facts layout, the inline edit area and the reset
@@ -50,10 +52,8 @@ const factCls = 'min-w-0 border-t border-line px-[18px] py-[14px] first:border-t
 
 export function SecretDetail({ secretName }: { secretName: string }) {
   const [editing, setEditing] = useState(false)
-  const [confirmingReset, setConfirmingReset] = useState(false)
-  const [resetting, setResetting] = useState(false)
 
-  const { data, error, reload, setError } = usePollingResource(
+  const { data, error: loadError, reload } = usePollingResource(
     async () => {
       const [secrets, operators] = await Promise.all([api.secrets(), api.operators()])
       return { secret: secrets.find((s) => s.name === secretName) ?? null, operators }
@@ -62,28 +62,23 @@ export function SecretDetail({ secretName }: { secretName: string }) {
     { deps: [secretName], clearOnError: true },
   )
 
+  const { busy, error: writeError, run } = useMutation()
+  const { confirming, begin, end } = useTimedConfirm()
+
+  // The banner shows the newest failure on the screen: a write before the loader.
+  const error = writeError ?? loadError
+
   const secret = data?.secret ?? null
   const operators = data?.operators ?? []
 
-  useEffect(() => {
-    if (!confirmingReset) return
-    const t = setTimeout(() => setConfirmingReset(false), 5000)
-    return () => clearTimeout(t)
-  }, [confirmingReset])
+  const referencedBy = secretReferencedBy(operators, secretName)
 
-  const referencedBy = operators.filter((a) => a.permissions?.env?.includes(secretName)).map((a) => a.id)
-
-  const reset = async () => {
-    setConfirmingReset(false)
-    setResetting(true)
-    setError(null)
-    try {
+  const reset = () => {
+    end()
+    void run(async () => {
       await api.deleteSecret(secretName)
       navigate('/secrets')
-    } catch (e) {
-      setError(errMessage(e))
-      setResetting(false)
-    }
+    })
   }
 
   const { kind: badgeKind, text: badgeText } = secretBadge(secret)
@@ -95,14 +90,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
         ← Back to secrets
       </button>
 
-      {error && (
-        <div
-          className="rounded-md border border-[rgba(255,122,122,0.35)] bg-[rgba(255,122,122,0.08)] px-3.5 py-[11px] text-[12.5px] font-semibold text-err"
-          role="alert"
-        >
-          {error}
-        </div>
-      )}
+      <ErrorBanner message={error} />
 
       {!secret && !error && (
         <div className="px-0.5 py-1.5 font-mono text-[10.5px] tracking-[0.06em] text-dim">loading secret…</div>
@@ -128,8 +116,8 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                     <button type="button" className="btn-ghost" onClick={() => setEditing(true)}>
                       {secret.has_manual ? 'Replace' : 'Override'}
                     </button>
-                    {secret.has_manual && !confirmingReset && (
-                      <button type="button" className="btn-danger" onClick={() => setConfirmingReset(true)} disabled={resetting}>
+                    {secret.has_manual && !confirming && (
+                      <button type="button" className="btn-danger" onClick={begin} disabled={busy}>
                         Reset
                       </button>
                     )}
@@ -151,7 +139,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                 onCancel={() => setEditing(false)}
               />
             </div>
-          ) : confirmingReset ? (
+          ) : confirming ? (
             <div className="flex flex-col gap-[11px] p-[18px]">
               <p className="m-0 max-w-[560px] text-[13px] leading-[1.55] text-text">
                 {secret.has_env
@@ -159,11 +147,11 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                   : 'Clear the manual override — this secret will be unset?'}
               </p>
               <div className="flex flex-wrap items-center justify-end gap-2.5 pt-0.5">
-                <button type="button" className="btn-ghost" onClick={() => setConfirmingReset(false)} disabled={resetting}>
+                <button type="button" className="btn-ghost" onClick={end} disabled={busy}>
                   Cancel
                 </button>
-                <button type="button" className="btn-danger" onClick={reset} disabled={resetting}>
-                  {resetting ? '…' : 'Confirm reset'}
+                <button type="button" className="btn-danger" onClick={reset} disabled={busy}>
+                  {busy ? '…' : 'Confirm reset'}
                 </button>
               </div>
             </div>

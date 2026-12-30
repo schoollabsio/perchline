@@ -1,8 +1,10 @@
-import { useCallback, useState } from 'react'
+import { useState } from 'react'
 import { api } from '../lib/api'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
+import { secretReferencedBy } from '../lib/secrets'
 import { SecretsList } from '../components/SecretsList'
 import { SecretForm } from '../components/SecretForm'
+import { ErrorBanner } from '../components/ErrorBanner'
 import { navigate } from '../lib/router'
 
 /* ---- page styling ----
@@ -26,10 +28,6 @@ const addBtnCls =
 const noteCls =
   'rounded-md border border-dashed border-line-2 px-3.5 py-2.5 font-sans text-[10.5px] leading-[1.75] tracking-[0.02em] text-dim'
 
-/** The error banner. */
-const errorCls =
-  'rounded-md border border-[rgba(255,122,122,0.35)] bg-[rgba(255,122,122,0.08)] px-3.5 py-[11px] text-[12.5px] font-semibold text-err'
-
 /** The loading / empty line. */
 const stateCls = 'px-0.5 py-1.5 font-mono text-[10.5px] tracking-[0.06em] text-dim'
 
@@ -52,16 +50,7 @@ export function Secrets() {
   const secrets = data?.secrets ?? null
   const operators = data?.operators ?? []
 
-  const referencedBy = useCallback(
-    (name: string): string[] => {
-      const out: string[] = []
-      for (const a of operators) {
-        if (a.permissions?.env?.includes(name)) out.push(a.id)
-      }
-      return out
-    },
-    [operators],
-  )
+  const referencedBy = (name: string) => secretReferencedBy(operators, name)
 
   const total = secrets?.length ?? 0
   const manualCount = secrets?.filter((s) => s.has_manual).length ?? 0
@@ -84,11 +73,7 @@ export function Secrets() {
         back. Values are never displayed or returned by the API.
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-4">
-        {error && (
-          <div className={errorCls} role="alert">
-            {error}
-          </div>
-        )}
+      <ErrorBanner message={error} />
         {secrets === null && !error && <div className={stateCls}>loading secrets…</div>}
         {secrets?.length === 0 && !creating && <div className={stateCls}>no secrets configured</div>}
         {creating && (

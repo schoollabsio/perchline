@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
-import { errMessage } from '../lib/errors'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
+import { useMutation } from '../lib/useMutation'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from '../components/library/Avatar'
 import { scheduleLabel } from '../lib/operators'
@@ -10,6 +10,7 @@ import { statusToDot } from '../components/StatusDot'
 import { StatusDot } from '../components/StatusDot'
 import { OperatorForm } from '../components/OperatorForm'
 import { Switch } from '../components/library/Switch'
+import { ErrorBanner } from '../components/ErrorBanner'
 
 /* ---- page styling ----
  * The banner, the two-column facts layout and the inline edit area are styled
@@ -64,13 +65,17 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
   const [operators, setOperators] = useState<OperatorView[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
   const [editing, setEditing] = useState(false)
-  const [deleting, setDeleting] = useState(false)
 
-  const { data: operator, error, reload, setError, setData } = usePollingResource(
+  const { data: operator, error: loadError, reload, setData } = usePollingResource(
     () => api.operator(operatorId),
     POLL_INTERVALS.normal,
     { deps: [operatorId], clearOnError: true },
   )
+
+  const { busy, error: writeError, run } = useMutation()
+
+  // The banner shows the newest failure on the screen: a write before the loader.
+  const error = writeError ?? loadError
 
   // The auxiliary lists feed the delegate chips below. They used to refresh whenever
   // the screen's loader changed — and the loader changed with `operatorId` — so the
@@ -88,28 +93,22 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
       .catch(() => setOperators([]))
   }, [operatorId])
 
-  const toggleEnable = async () => {
+  const toggleEnable = () => {
     if (!operator) return
-    try {
+    void run(async () => {
       const updated = await api.update(operator.id, { enabled: !operator.enabled })
       setData(updated)
-    } catch (e) {
-      setError(errMessage(e))
-    }
+    })
   }
 
-  const deleteOperator = async () => {
+  const deleteOperator = () => {
     if (!operator) return
     const name = operator.name ?? operator.id
     if (!window.confirm(`Delete operator "${name}"? The operator stays in the store but is hidden from the UI — its runs are hidden too.`)) return
-    setDeleting(true)
-    try {
+    void run(async () => {
       await api.delete(operator.id)
       navigate('/operators')
-    } catch (e) {
-      setError(errMessage(e))
-      setDeleting(false)
-    }
+    })
   }
 
   const name = operator?.name ?? operator?.id ?? 'Operator'
@@ -135,14 +134,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
         ← Back to operators
       </button>
 
-      {error && (
-        <div
-          className="rounded-md border border-[rgba(255,122,122,0.35)] bg-[rgba(255,122,122,0.08)] px-3.5 py-[11px] text-[12.5px] font-semibold text-err"
-          role="alert"
-        >
-          {error}
-        </div>
-      )}
+      <ErrorBanner message={error} />
 
       {!operator && !error && (
         <div className="px-0.5 py-1.5 font-mono text-[10.5px] tracking-[0.06em] text-dim">loading operator…</div>
@@ -175,8 +167,8 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
                     <button type="button" className="btn-ghost" onClick={() => setEditing(true)}>
                       Edit
                     </button>
-                    <button type="button" className="btn-danger" onClick={deleteOperator} disabled={deleting}>
-                      {deleting ? 'Deleting…' : 'Delete'}
+                    <button type="button" className="btn-danger" onClick={deleteOperator} disabled={busy}>
+                      {busy ? 'Deleting…' : 'Delete'}
                     </button>
                   </>
                 )}
