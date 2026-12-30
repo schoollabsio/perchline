@@ -277,10 +277,10 @@ func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 		clone := *r
 		out = append(out, &clone)
 	}
-	// runOrder is insertion order; reverse to most-recent-first.
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
+	// The shared ordering rule (order.go): start time, most recent first; runs
+	// with no start time sort last; ties on start time are broken by id,
+	// descending — the same rule the SQLite store enforces in SQL.
+	sortRunsMostRecentFirst(out)
 	if q.Limit > 0 && len(out) > q.Limit {
 		out = out[:q.Limit]
 	}
@@ -321,30 +321,30 @@ func (m *Memory) ListEvents(ctx context.Context, runID string, afterSeq int) ([]
 	return out, nil
 }
 
+// afterOrEqual and beforeDate apply the since/before cutoff filters, using
+// the shared timestamp layouts (order.go) so both stores parse a cutoff the
+// same way: an RFC3339 date or a date-only string. An unparseable cutoff is
+// treated as "no cutoff" on both stores.
 func afterOrEqual(t *time.Time, s string) bool {
 	if t == nil {
 		return false
 	}
-	// Accept RFC3339 or date-only (YYYY-MM-DD).
-	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
-		if p, err := time.Parse(layout, s); err == nil {
-			return !t.Before(p)
-		}
+	p, ok := parseTimestamp(s)
+	if !ok {
+		return true
 	}
-	return true
+	return !t.Before(p)
 }
 
 func beforeDate(t *time.Time, s string) bool {
 	if t == nil {
 		return false
 	}
-	// Accept RFC3339 or date-only (YYYY-MM-DD).
-	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
-		if p, err := time.Parse(layout, s); err == nil {
-			return t.Before(p)
-		}
+	p, ok := parseTimestamp(s)
+	if !ok {
+		return true
 	}
-	return true
+	return t.Before(p)
 }
 
 var _ perchline.Store = (*Memory)(nil)

@@ -83,6 +83,14 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, err
 	}
+	// Legacy databases may hold timestamps in the zero-trimmed RFC3339Nano
+	// form, which does not compare lexicographically in chronological order.
+	// Rewrite them into the canonical fixed-width form once, on open, so the
+	// ORDER BY on the started_at column is chronological for every row.
+	if err := normalizeRunTimestamps(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &SQLite{db: db, key: key}, nil
 }
 
@@ -470,17 +478,27 @@ func (s *SQLite) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 		where = append(where, "status=?")
 		args = append(args, q.Status)
 	}
+	// Cutoffs are converted to the canonical form, so both stores compare the
+	// same instants; an unparseable cutoff is dropped ("no cutoff"), matching
+	// the memory store's filters.
 	if q.Since != "" {
-		where = append(where, "started_at >= ?")
-		args = append(args, q.Since)
+		if c, ok := canonicalCutoff(q.Since); ok {
+			where = append(where, "started_at >= ?")
+			args = append(args, c)
+		}
 	}
 	if q.Before != "" {
-		where = append(where, "started_at < ?")
-		args = append(args, q.Before)
+		if c, ok := canonicalCutoff(q.Before); ok {
+			where = append(where, "started_at < ?")
+			args = append(args, c)
+		}
 	}
 	if len(where) > 0 {
 		query += " WHERE " + joinWhere(where)
 	}
+	// The shared ordering rule (order.go): start time, most recent first; runs
+	// with no start time (NULL) sort last; ties on start time are broken by
+	// id, descending.
 	query += " ORDER BY started_at DESC, id DESC"
 	if q.Limit > 0 {
 		query += " LIMIT ?"
@@ -676,6 +694,74 @@ func migrateInlineProviders(db *sql.DB) error {
 	return nil
 }
 
+// normalizeRunTimestamps rewrites every stored run timestamp that is not in
+// the canonical fixed-width form into it, in one transaction. The legacy
+// write path used the zero-trimming RFC3339Nano layout, and those strings do
+// not compare lexicographically in chronological order ("…05.5" sorts before
+// "…05", because "." < "Z"). Rewriting them on open keeps the ORDER BY on
+// the raw TEXT column chronological for every row, so an upgrade never
+// silently reorders or makes run history unreadable. It is idempotent: rows
+// already in canonical form are left untouched, and a timestamp that fails
+// to parse is kept as-is (there is no safe way to rewrite it).
+func normalizeRunTimestamps(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query("SELECT id, started_at, ended_at FROM runs")
+	if err != nil {
+		return err
+	}
+	type legacyRow struct {
+		id             string
+		started, ended sql.NullString
+	}
+	var legacy []legacyRow
+	for rows.Next() {
+		var r legacyRow
+		if err := rows.Scan(&r.id, &r.started, &r.ended); err != nil {
+			rows.Close()
+			return err
+		}
+		// Only collect rows that actually need a rewrite: a row already in the
+		// canonical form, and an unparseable value (there is no safe way to
+		// rewrite it), are both left untouched.
+		started, ended := canonicalizeNullTime(r.started), canonicalizeNullTime(r.ended)
+		if started.String != r.started.String || ended.String != r.ended.String {
+			legacy = append(legacy, legacyRow{id: r.id, started: started, ended: ended})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	for _, r := range legacy {
+		if _, err := tx.Exec("UPDATE runs SET started_at=?, ended_at=? WHERE id=?",
+			r.started, r.ended, r.id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// canonicalizeNullTime rewrites a stored timestamp into the canonical form.
+// A NULL, an empty value, and a value that fails to parse are returned
+// unchanged: there is no safe way to rewrite them.
+func canonicalizeNullTime(s sql.NullString) sql.NullString {
+	if !s.Valid || s.String == "" {
+		return s
+	}
+	t, ok := parseTimestamp(s.String)
+	if !ok {
+		return s
+	}
+	return sql.NullString{String: formatTimestamp(t), Valid: true}
+}
+
 // tableColumns returns the column names present in a table.
 func tableColumns(db *sql.DB, table string) (map[string]bool, error) {
 	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
@@ -751,14 +837,14 @@ func ptrTime(t *time.Time) sql.NullString {
 	if t == nil {
 		return sql.NullString{Valid: false}
 	}
-	return sql.NullString{String: t.Format(time.RFC3339Nano), Valid: true}
+	return sql.NullString{String: formatTimestamp(*t), Valid: true}
 }
 
 func nullTime(s sql.NullString) *time.Time {
 	if !s.Valid {
 		return nil
 	}
-	if t, err := time.Parse(time.RFC3339Nano, s.String); err == nil {
+	if t, ok := parseTimestamp(s.String); ok {
 		return &t
 	}
 	return nil

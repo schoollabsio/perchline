@@ -131,7 +131,12 @@ func buildRunQuery(q url.Values) RunQuery {
 		Status:     q.Get("status"),
 		Since:      q.Get("since"),
 		Before:     q.Get("before"),
-		Limit:      queryInt(q, "limit", 0),
+		// The public contract (docs/api.md) promises a default of 100. The
+		// store layer itself keeps "0 = every matching row" for internal
+		// callers that need the full result set (the reaper, the stats
+		// sweep), so the documented default is applied here, at the API
+		// boundary, once.
+		Limit: queryInt(q, "limit", 100),
 	}
 }
 

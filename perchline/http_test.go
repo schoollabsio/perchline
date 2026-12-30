@@ -252,17 +252,21 @@ func TestAPIListRuns(t *testing.T) {
 		}
 	}
 
+	// Three runs with distinct start times, one minute apart, inserted oldest
+	// start first so insertion order and chronological order disagree.
 	now := time.Now().UTC()
-	old := &perchline.Run{ID: "run-old", OperatorID: "operator-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now, DurationMs: 100}
-	mid := &perchline.Run{ID: "run-mid", OperatorID: "operator-b", Trigger: "schedule", Status: perchline.StatusError, StartedAt: &now, DurationMs: 200}
-	newer := &perchline.Run{ID: "run-new", OperatorID: "operator-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &now, DurationMs: 300}
+	oldAt, midAt, newAt := now.Add(-2*time.Minute), now.Add(-time.Minute), now
+	old := &perchline.Run{ID: "run-old", OperatorID: "operator-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &oldAt, DurationMs: 100}
+	mid := &perchline.Run{ID: "run-mid", OperatorID: "operator-b", Trigger: "schedule", Status: perchline.StatusError, StartedAt: &midAt, DurationMs: 200}
+	newer := &perchline.Run{ID: "run-new", OperatorID: "operator-a", Trigger: "http", Status: perchline.StatusOK, StartedAt: &newAt, DurationMs: 300}
 	for _, r := range []*perchline.Run{old, mid, newer} {
 		if err := st.InsertRun(ctx, r); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	// All runs, newest first (memory store: reverse insertion order).
+	// All runs, newest first (the shared ordering rule: start time, most
+	// recent first — the same on every store).
 	status, body := doJSON(t, ts, http.MethodGet, "/v2/runs", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d (%s)", status, body)
