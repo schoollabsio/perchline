@@ -249,6 +249,26 @@ func (m *Memory) SetContainerID(ctx context.Context, runID, id string) error {
 }
 
 func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchline.Run, error) {
+	// Date bounds are parsed through the shared helper, once, before comparing:
+	// an unparseable bound is the typed ErrInvalidDateBound error here too —
+	// never a silently disabled filter. since stays an inclusive lower bound
+	// (started_at >= since) and before an exclusive one (started_at < before).
+	var sinceBound, beforeBound time.Time
+	if q.Since != "" {
+		t, err := perchline.ParseDateBound(q.Since)
+		if err != nil {
+			return nil, err
+		}
+		sinceBound = t
+	}
+	if q.Before != "" {
+		t, err := perchline.ParseDateBound(q.Before)
+		if err != nil {
+			return nil, err
+		}
+		beforeBound = t
+	}
+
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var out []*perchline.Run
@@ -268,11 +288,15 @@ func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 		if q.HasContainerID && r.ContainerID == "" {
 			continue
 		}
-		if q.Since != "" && !afterOrEqual(r.StartedAt, q.Since) {
-			continue
+		if q.Since != "" {
+			if r.StartedAt == nil || r.StartedAt.Before(sinceBound) {
+				continue
+			}
 		}
-		if q.Before != "" && !beforeDate(r.StartedAt, q.Before) {
-			continue
+		if q.Before != "" {
+			if r.StartedAt == nil || !r.StartedAt.Before(beforeBound) {
+				continue
+			}
 		}
 		clone := *r
 		out = append(out, &clone)
@@ -319,32 +343,6 @@ func (m *Memory) ListEvents(ctx context.Context, runID string, afterSeq int) ([]
 		}
 	}
 	return out, nil
-}
-
-func afterOrEqual(t *time.Time, s string) bool {
-	if t == nil {
-		return false
-	}
-	// Accept RFC3339 or date-only (YYYY-MM-DD).
-	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
-		if p, err := time.Parse(layout, s); err == nil {
-			return !t.Before(p)
-		}
-	}
-	return true
-}
-
-func beforeDate(t *time.Time, s string) bool {
-	if t == nil {
-		return false
-	}
-	// Accept RFC3339 or date-only (YYYY-MM-DD).
-	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
-		if p, err := time.Parse(layout, s); err == nil {
-			return t.Before(p)
-		}
-	}
-	return true
 }
 
 var _ perchline.Store = (*Memory)(nil)

@@ -156,6 +156,8 @@ func (s *Server) writeAPIError(w http.ResponseWriter, err error, operatorID stri
 		status = http.StatusConflict
 	case errors.Is(err, ErrRunTerminal):
 		status = http.StatusConflict
+	case errors.Is(err, ErrInvalidDateBound):
+		status = http.StatusBadRequest
 	}
 	writeErr(w, status, err, operatorID)
 }
@@ -707,10 +709,13 @@ func (s *Server) handleListRuns(w http.ResponseWriter, req *http.Request) {
 // writeRunList runs the listing query and writes the 200 envelope, normalizing
 // a nil slice to [] so clients always receive an array instead of null. The
 // nil→empty normalization happens here, once, for every listing endpoint.
+// Errors go through writeAPIError so typed sentinels — including an
+// unparseable since/before bound (ErrInvalidDateBound, 400) — map to their
+// own status and envelope on every listing endpoint.
 func (s *Server) writeRunList(w http.ResponseWriter, req *http.Request, q RunQuery, errID string) {
 	runs, err := s.store.ListRuns(req.Context(), q)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err, errID)
+		s.writeAPIError(w, err, errID)
 		return
 	}
 	if runs == nil {

@@ -313,6 +313,11 @@ missing operators return an empty list.
 | `before` | date   | RFC 3339 or date-only cutoff — keep runs started strictly before this (use for lazy paging) |
 | `limit`  | int    | max rows (default 100) |
 
+`since` and `before` accept an RFC 3339 timestamp (any UTC offset) or a zero-padded
+date-only value (`YYYY-MM-DD`, read as UTC midnight). An invalid value returns
+**400 `invalid_date_bound`** on both run-listing endpoints — a bound that cannot be
+parsed never silently disables the filter.
+
 ```json
 [ {"id":"<uuid>","operator_id":"digest","trigger":"http","status":"ok","cost_usd":0.002,"tokens_in":240,"tokens_out":95}, ... ]
 ```
@@ -330,6 +335,9 @@ missing) operators are excluded. Same filters as `GET /v2/operators/{id}/runs`, 
 | `since`  | date   | RFC 3339 or date-only cutoff — keep runs started at or after this |
 | `before` | date   | RFC 3339 or date-only cutoff — keep runs started strictly before this (use for lazy paging) |
 | `limit`  | int    | max rows (default 100) |
+
+`since` and `before` follow the same rule as above: an invalid value returns
+**400 `invalid_date_bound`**.
 
 ```json
 [ {"id":"<uuid>","operator_id":"digest","trigger":"http","status":"ok","cost_usd":0.002,"tokens_in":240,"tokens_out":95}, ... ]
