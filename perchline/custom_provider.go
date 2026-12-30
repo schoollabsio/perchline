@@ -130,6 +130,12 @@ func resolveCustomProvider(a *Operator) string {
 // ProviderEntryProblems validates one registry entry (shape + the optional
 // model check). Pass model == "" to skip the model-membership check (e.g.
 // when creating/editing a provider without an operator in mind).
+//
+// This is the server-side owner of the entry rules: the name rule lives in
+// validProviderName, and the client owns its own copy in
+// frontend/src/lib/providerEntry.ts. The two are kept in step by
+// testdata/provider-validation-cases.json, which both sides read, so a rule
+// that changes here without the same change there fails the suite.
 func ProviderEntryProblems(provider string, p CustomProvider, model string) []string {
 	var problems []string
 
@@ -162,13 +168,26 @@ func ProviderEntryProblems(provider string, p CustomProvider, model string) []st
 	if len(p.Models) == 0 {
 		problems = append(problems, fmt.Sprintf("provider %s: models must not be empty", provider))
 	} else {
+		// Ids are matched exactly, unlike API types: "a" and "A" are two model ids.
+		// A repeated id is rejected rather than stored, because a duplicate makes
+		// every reference to it ambiguous — models.json would carry the same id
+		// twice and pi could not tell which entry an operator meant.
 		seen := map[string]bool{}
+		reported := map[string]bool{}
 		for _, m := range p.Models {
-			if strings.TrimSpace(m.ID) == "" {
+			id := strings.TrimSpace(m.ID)
+			if id == "" {
 				problems = append(problems, fmt.Sprintf("provider %s: every model entry needs a non-empty id", provider))
 				continue
 			}
-			seen[strings.TrimSpace(m.ID)] = true
+			if seen[id] {
+				if !reported[id] {
+					reported[id] = true
+					problems = append(problems, fmt.Sprintf("provider %s: duplicate model id %q", provider, id))
+				}
+				continue
+			}
+			seen[id] = true
 		}
 		if model := strings.TrimSpace(model); model != "" && !seen[model] {
 			problems = append(problems, fmt.Sprintf("provider %s: model %q is not in its models list", provider, model))

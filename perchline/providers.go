@@ -6,11 +6,14 @@ import (
 )
 
 // providers.go is the single source of truth for the provider catalog and the
-// API types a custom provider may declare. Every consumer — env-var resolution,
-// secret management, and models.json generation — derives from the definitions
-// here, so the lists cannot drift out of sync. The frontend mirrors this catalog
-// in frontend/src/lib/providers.ts; the two sides are maintained by hand and
-// must be kept in step.
+// API types a custom provider may declare, on the server side.
+//
+// The client owns the same two lists in frontend/src/lib/providers.ts, and the
+// rules that judge a provider entry live in frontend/src/lib/providerEntry.ts
+// there, and in validProviderName and ProviderEntryProblems here. Both sides are
+// maintained by hand and kept in step by one shared table,
+// testdata/provider-validation-cases.json, which each side's tests read: a rule
+// that changes on one side without the other fails the suite.
 
 // builtInProviders is the canonical provider catalog: each entry maps a provider
 // name (as written on an operator's provider field, or before the slash in a
@@ -37,6 +40,11 @@ var modelAPIs = []string{
 // its API key. Perchline uses it to supply only the key an operator declares
 // (least privilege); the runner relies on Perchline having passed that variable
 // in. The ok result is false for names that are not built-in providers.
+//
+// The lookup folds case, because an operator writes a provider field by hand and
+// "Anthropic" and "anthropic" name the same provider. A validator that judges a
+// name an operator typed into a form must not reuse this: see
+// isBuiltInProviderName.
 func ProviderEnvVar(provider string) (string, bool) {
 	env, ok := builtInProviders[normalizeProviderName(provider)]
 	return env, ok
@@ -45,6 +53,27 @@ func ProviderEnvVar(provider string) (string, bool) {
 // normalizeProviderName canonicalizes a provider name for catalog lookups.
 func normalizeProviderName(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// isBuiltInProviderName reports whether a name is a built-in provider, matched
+// exactly. It is the membership half of the provider-entry name rule; the
+// character rule runs first (see validProviderName), which already admits lower
+// case only, so no further folding happens here: "OpenAI" is not "openai", it is
+// simply not an allowed name.
+func isBuiltInProviderName(name string) bool {
+	_, ok := builtInProviders[name]
+	return ok
+}
+
+// builtInProvidersHint renders the built-in provider names for error messages, e.g.
+// "anthropic, gemini, google, openai, openrouter".
+func builtInProvidersHint() string {
+	names := make([]string, 0, len(builtInProviders))
+	for name := range builtInProviders {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }
 
 // standardSecretEnvVars are the API-key env vars Perchline passes through to pi

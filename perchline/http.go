@@ -393,24 +393,40 @@ func providerViewFor(name string, p CustomProvider, operators []*Operator) provi
 	}
 }
 
+// providerNameMaxLength is the length cap on a provider name, counted in
+// characters. The client-side copy (frontend/src/lib/providerEntry.ts) enforces
+// the same cap.
+const providerNameMaxLength = 64
+
+// isProviderNameRune reports whether r is an allowed character in a provider
+// name: a lowercase letter, a digit, a dot, an underscore or a dash.
+func isProviderNameRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-'
+}
+
 // validProviderName enforces the name contract: a slug-like name (lowercase
 // letters, digits, dot, underscore, dash) that is not a built-in provider.
 // It becomes the key in models.json and the string operators reference.
+//
+// The character rule runs first and admits lowercase only, so the membership
+// check below matches exactly: "OpenAI" never reaches it, and "openai" is
+// refused. The client owns its own copy of both halves in
+// frontend/src/lib/providerEntry.ts, and the two are kept in step by
+// testdata/provider-validation-cases.json, which both sides read.
 func validProviderName(name string) error {
 	if name == "" {
 		return errors.New("provider name is required")
 	}
-	if len(name) > 64 {
-		return errors.New("provider name must be at most 64 characters")
+	if len(name) > providerNameMaxLength {
+		return fmt.Errorf("provider name must be at most %d characters", providerNameMaxLength)
 	}
 	for _, r := range name {
-		ok := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-'
-		if !ok {
-			return fmt.Errorf("provider name may contain only lowercase letters, digits, '.', '_' and '-'")
+		if !isProviderNameRune(r) {
+			return errors.New("provider name may contain only lowercase letters, digits, '.', '_' and '-'")
 		}
 	}
-	if _, builtin := ProviderEnvVar(name); builtin {
-		return fmt.Errorf("provider name %q is a built-in (%s) — pick another name for the custom entry", name, name)
+	if isBuiltInProviderName(name) {
+		return fmt.Errorf("provider name %q is a built-in (%s) — pick another name for the custom entry", name, builtInProvidersHint())
 	}
 	return nil
 }
