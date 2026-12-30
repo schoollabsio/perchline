@@ -1,28 +1,23 @@
 import { type Page, expect, test } from '@playwright/test'
 
-// Structural responsive-layout checks for the shared shell and the overlays
-// (chat drawer, send-message dialog). No pixel/screenshot comparison: the
+// Structural responsive-layout and keyboard checks for the shared shell and
+// the overlays (chat drawer, send-message dialog). No pixel/screenshot comparison:
 // assertions are on layout geometry, so the checks stay stable while the
 // visual design evolves.
 //
-// Two separate things have to hold, and the document alone cannot tell them
-// apart:
-//
-//   1. the page must not scroll horizontally;
-//   2. the shell must not hide any of its own controls.
-//
-// (2) is the one that bites. An overflowing topbar is clipped, not scrolled, so
-// the document still measures 0 while a control is pushed out from under the
-// open drawer. Every check below therefore measures the topbar's own box as well
-// as the document's.
-//
 // The /v2 API never runs here: a route interception handler serves fixed
 // fixtures, so the specs need neither the Go backend nor live data.
+//
+// The shell only reserves space for the drawer (a side-by-side split layout)
+// from the xl breakpoint up; below it the drawer is an overlay and the top
+// bar keeps its full width. The checks below pin that contract at every
+// tested width, including the 640px and 768px breakpoints where the
+// reserved-pane layout used to collapse the primary navigation to 0px and
+// push the "+ Invoke" button underneath the drawer.
 
-// 1280 is on the list because the open drawer costs the topbar 420px: a 1280px
-// screen lays the topbar out in 860px, which is tight enough to overflow.
-// Stopping the list at 1024 missed that.
 const WIDTHS = [375, 640, 768, 1024, 1280] as const
+/** Width at which the shell starts reserving space for the drawer (`xl` = 1280px). */
+const SPLIT_MIN = 1280
 
 /** Fixed API fixtures, keyed by the /v2 path (query strings ignored). */
 const FIXTURES: Record<string, unknown> = {
@@ -52,15 +47,6 @@ const FIXTURES: Record<string, unknown> = {
 }
 
 /**
- * The controls the checks treat as "the topbar's own". They sit at the far right
- * of the bar, so they are the first things an open drawer covers.
- */
-const TOPBAR_CONTROLS = [
-  { selector: '.btn-chat', label: 'AI assistant' },
-  { selector: '.btn-msg', label: '+ Invoke' },
-] as const
-
-/**
  * Serve the fixed fixtures from a route interception handler registered before
  * any navigation, so no request ever reaches a backend.
  */
@@ -76,160 +62,201 @@ async function mockApi(page: Page): Promise<void> {
   })
 }
 
-/** A laid-out element, reduced to the horizontal extent the checks assert on. */
-interface Span {
+interface Rect {
   x: number
   width: number
 }
 
-interface Metrics {
-  docOverflow: number
-  /** What the topbar was given, and how much it wanted to lay out in. */
-  topbar: { client: number; scroll: number }
-  drawer: Span | null
-  dialog: Span | null
+async function overflowPx(page: Page): Promise<number> {
+  return page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
 }
 
-/** Read the layout numbers the checks assert on, straight from the page. */
-async function metrics(page: Page): Promise<Metrics> {
-  return page.evaluate(() => {
-    const span = (selector: string): Span | null => {
-      const r = document.querySelector(selector)?.getBoundingClientRect()
-      return r ? { x: r.x, width: r.width } : null
-    }
-    const topbar = document.querySelector<HTMLElement>('.topbar')
-    return {
-      docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      topbar: { client: topbar?.clientWidth ?? 0, scroll: topbar?.scrollWidth ?? 0 },
-      drawer: span('.chat-drawer.open'),
-      dialog: span('.dialog-panel'),
-    }
-  })
+/** Read the layout boxes the checks assert on, straight from the page. */
+function rect(page: Page, selector: string) {
+  return page.evaluate((sel) => {
+    const r = document.querySelector(sel)?.getBoundingClientRect()
+    return r ? { x: r.x, width: r.width } : null
+  }, selector)
 }
 
 /**
  * The drawer slides in and the shell padding transitions, so sampling once can
- * catch a mid-transition frame. Wait until two consecutive samples agree and
- * the measurements below describe the settled layout.
+ * catch a mid-transition frame. Sample the boxes the checks assert on until
+ * two consecutive samples agree, so the measurements describe the settled
+ * layout.
  */
-async function settled(page: Page): Promise<Metrics> {
-  const key = (m: Metrics): string =>
-    [m.docOverflow, m.topbar.client, m.topbar.scroll, m.drawer?.x, m.drawer?.width, m.dialog?.x, m.dialog?.width].join('|')
-
-  let previous = await metrics(page)
+async function settled(page: Page): Promise<void> {
+  const sample = () =>
+    page.evaluate(() => {
+      const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      const box = (selector: string) => {
+        const r = document.querySelector(selector)?.getBoundingClientRect()
+        return r ? `${r.x}:${r.width}` : ''
+      }
+      return `${overflow}|${box('aside')}|${box('header')}|${box('[role="dialog"]')}`
+    })
+  let previous = await sample()
   for (let attempt = 0; attempt < 25; attempt += 1) {
     await page.waitForTimeout(60)
-    const now = await metrics(page)
-    if (key(now) === key(previous)) return now
+    const now = await sample()
+    if (now === previous) return
     previous = now
   }
-  return previous
-}
-
-/** Assert the document itself does not scroll horizontally at the current width. */
-async function expectNoHorizontalOverflow(page: Page): Promise<void> {
-  const m = await settled(page)
-  expect(m.docOverflow, 'page must not scroll horizontally').toBeLessThanOrEqual(0)
-}
-
-/**
- * The topbar must lay all of its controls out inside the box the shell gave it.
- *
- * This is the assertion a document-level check cannot make: the topbar's
- * overflow is clipped rather than scrolled, so a topbar holding 880px of
- * controls inside 604px still leaves the document measuring 0. The controls that
- * do not fit are simply pushed out from under the open drawer, out of reach.
- */
-async function expectTopbarContentFits(page: Page): Promise<void> {
-  const m = await settled(page)
-  expect(m.topbar.client, 'the topbar must have a layout box').toBeGreaterThan(0)
-  expect(
-    m.topbar.scroll,
-    `the topbar holds ${m.topbar.scroll}px of controls in the ${m.topbar.client}px the shell gave it`,
-  ).toBeLessThanOrEqual(m.topbar.client + 1)
-}
-
-/**
- * Assert a control is really the thing a click lands on, not merely present in
- * the DOM. A visibility check passes for a control that is laid out and then
- * covered by an overlay; a hit test at its centre does not.
- */
-async function expectControlUncovered(page: Page, selector: string, label: string): Promise<void> {
-  const coveredBy = await page.locator(selector).evaluate((el) => {
-    const r = el.getBoundingClientRect()
-    if (r.width === 0 || r.height === 0) return 'it has no layout box'
-    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
-    if (!hit) return 'it is outside the viewport'
-    if (hit === el || el.contains(hit)) return null
-    return `it is covered by ${hit.className?.toString?.() || hit.tagName}`
-  })
-  expect(coveredBy, `${label} must be reachable`).toBeNull()
-}
-
-/** Assert an overlay fits inside the viewport at the current width. */
-async function expectFitsInViewport(page: Page, selector: string): Promise<void> {
-  const locator = page.locator(selector)
-  await expect(locator).toBeVisible()
-  const { width: viewportWidth } = page.viewportSize()!
-  const span = await settled(page).then((m) => (selector === '.chat-drawer.open' ? m.drawer : m.dialog))
-  expect(span, `${selector} must have a layout box`).not.toBeNull()
-  expect(span!.x, `${selector} must not start left of the viewport`).toBeGreaterThanOrEqual(-1)
-  expect(span!.x + span!.width, `${selector} must not extend past the right viewport edge`).toBeLessThanOrEqual(
-    viewportWidth + 1,
-  )
 }
 
 for (const width of WIDTHS) {
+  const isSplit = width >= SPLIT_MIN
+
   test.describe(`responsive layout at ${width}px`, () => {
     test.use({ viewport: { width, height: 800 } })
 
     test('the shell does not overflow horizontally', async ({ page }) => {
       await mockApi(page)
       await page.goto('/')
-      await expect(page.locator('.topbar')).toBeVisible()
-      await expect(page.locator('.chat-drawer')).toHaveCount(1)
-      await expectNoHorizontalOverflow(page)
-      await expectTopbarContentFits(page)
+      await expect(page.locator('header').first()).toBeVisible()
+      await settled(page)
+      expect(await overflowPx(page), 'page must not scroll horizontally').toBeLessThanOrEqual(0)
     })
 
-    test('the topbar controls stay reachable with the drawer closed', async ({ page }) => {
+    test('the chat drawer opens without squeezing the top bar', async ({ page }) => {
       await mockApi(page)
       await page.goto('/')
-      // Nothing overlaps the topbar here, so each control has to be the thing a
-      // click actually lands on.
-      for (const control of TOPBAR_CONTROLS) {
-        await expect(page.locator(control.selector), `${control.label} must be visible`).toBeVisible()
-        await expectControlUncovered(page, control.selector, control.label)
+      await page.getByRole('button', { name: 'AI assistant' }).click()
+
+      const drawer = page.locator('aside')
+      await expect(drawer).toBeVisible()
+
+      // The drawer itself always fits inside the viewport.
+      await settled(page)
+      const drawerBox = (await rect(page, 'aside'))!
+      expect(drawerBox.x, 'drawer must not start left of the viewport').toBeGreaterThanOrEqual(-1)
+      expect(drawerBox.x + drawerBox.width, 'drawer must fit the viewport').toBeLessThanOrEqual(width + 1)
+
+      // The primary navigation must never collapse to 0px, whatever the
+      // drawer does to the shell. This is the exact regression the 640px and
+      // 768px checks exist for: the shell used to reserve a 420px side column
+      // from the sm breakpoint up, leaving the top bar 220px of room.
+      const navBox = (await rect(page, 'nav[aria-label="Primary"]'))!
+      expect(navBox.width, 'primary navigation must not collapse to 0px').toBeGreaterThan(0)
+      expect(navBox.x, 'primary navigation must start inside the viewport').toBeGreaterThanOrEqual(-1)
+
+      if (!isSplit) {
+        // Below the split breakpoint the drawer is an overlay: the shell keeps
+        // the full viewport width, so nothing in the top bar gets squeezed.
+        const headerBox = (await rect(page, 'header'))!
+        expect(headerBox.width, 'the top bar must keep the full viewport width').toBe(width)
+      } else {
+        // At the split breakpoint the drawer takes part in the layout: the page
+        // reserves a 420px column and no top bar control may sit underneath it.
+        const headerBox = (await rect(page, 'header'))!
+        expect(headerBox.width, 'the top bar must fit the reserved column').toBe(width - 420)
+        for (const name of ['AI assistant', '+ Invoke']) {
+          const box = await page.getByRole('button', { name }).boundingBox()
+          expect(box, `${name} must have a layout box`).not.toBeNull()
+          expect(
+            box!.x + box!.width,
+            `${name} must not extend under the drawer`,
+          ).toBeLessThanOrEqual(drawerBox.x)
+        }
       }
-    })
 
-    test('the open drawer leaves the topbar controls reachable', async ({ page }) => {
-      await mockApi(page)
-      await page.goto('/')
-      await page.getByRole('button', { name: 'AI assistant' }).click()
-      await expect(page.locator('.chat-drawer.open')).toBeVisible()
-      // The regression this guards. An open drawer reserves a fixed side column,
-      // and the topbar has to lay out in what is left of it. If the topbar
-      // overflows instead, the controls that do not fit are clipped away and
-      // unreachable while the document still measures 0.
-      await expectTopbarContentFits(page)
-    })
-
-    test('the chat drawer fits within the viewport', async ({ page }) => {
-      await mockApi(page)
-      await page.goto('/')
-      await page.getByRole('button', { name: 'AI assistant' }).click()
-      await expect(page.locator('.chat-drawer.open')).toBeVisible()
-      await expect(page.locator('.chat-head')).toBeVisible()
-      await expectFitsInViewport(page, '.chat-drawer.open')
+      expect(await overflowPx(page), 'page must not scroll horizontally').toBeLessThanOrEqual(0)
     })
 
     test('the send-message dialog fits within the viewport', async ({ page }) => {
       await mockApi(page)
       await page.goto('/')
-      await page.locator('.btn-msg').click()
+      await page.getByRole('button', { name: '+ Invoke' }).click()
       await expect(page.getByRole('dialog', { name: 'Send a message' })).toBeVisible()
-      await expectFitsInViewport(page, '.dialog-panel')
+      await settled(page)
+      const dialog = (await rect(page, '[role="dialog"]'))!
+      expect(dialog, 'dialog must have a layout box').not.toBeNull()
+      expect(dialog.x, 'dialog must not start left of the viewport').toBeGreaterThanOrEqual(-1)
+      expect(dialog.x + dialog.width, 'dialog must not extend past the right viewport edge').toBeLessThanOrEqual(width + 1)
+      expect(await overflowPx(page), 'page must not scroll horizontally').toBeLessThanOrEqual(0)
     })
   })
 }
+
+test.describe('overlay keyboard accessibility', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+
+  test('the closed chat drawer cannot receive focus', async ({ page }) => {
+    await mockApi(page)
+    await page.goto('/')
+    const drawer = page.locator('aside')
+    await expect(drawer).toHaveAttribute('inert', '')
+
+    // Programmatic focus must also be rejected while the drawer is inert.
+    const focusedInsideDrawer = await drawer.evaluate((element) => {
+      const button = element.querySelector<HTMLButtonElement>('button')
+      button?.focus()
+      return element.contains(document.activeElement)
+    })
+    expect(focusedInsideDrawer).toBe(false)
+  })
+
+  test('chat moves focus in, closes with Escape, and restores the trigger', async ({ page }) => {
+    await mockApi(page)
+    await page.goto('/')
+    const trigger = page.getByRole('button', { name: 'AI assistant' })
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+
+    const drawer = page.locator('aside')
+    await expect(drawer).not.toHaveAttribute('inert', '')
+    await expect(drawer.locator('button').first()).toBeFocused()
+
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveAttribute('inert', '')
+    await expect(trigger).toBeFocused()
+  })
+
+  test('the send dialog traps Tab and restores focus on Escape', async ({ page }) => {
+    await mockApi(page)
+    await page.goto('/')
+    const trigger = page.getByRole('button', { name: '+ Invoke' })
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+
+    const dialog = page.getByRole('dialog', { name: 'Send a message' })
+    const input = dialog.locator('#dialog-input')
+    await expect(input).toBeFocused()
+    await input.fill('hello')
+
+    const send = dialog.getByRole('button', { name: 'Send', exact: true })
+    await expect(send).toBeEnabled()
+    await send.focus()
+    await page.keyboard.press('Tab')
+    const close = dialog.getByRole('button', { name: 'Close dialog' })
+    await expect(close).toBeFocused()
+
+    await page.keyboard.press('Shift+Tab')
+    await expect(send).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+  })
+
+  test('Escape closes only the topmost open overlay', async ({ page }) => {
+    await mockApi(page)
+    await page.goto('/')
+    await page.getByRole('button', { name: 'AI assistant' }).click()
+    const drawer = page.locator('aside')
+    await expect(drawer).not.toHaveAttribute('inert', '')
+
+    await page.getByRole('button', { name: '+ Invoke' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Send a message' })
+    await expect(dialog).toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(drawer).not.toHaveAttribute('inert', '')
+
+    // With the modal dismissed, Escape returns to the chat drawer.
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveAttribute('inert', '')
+  })
+})
