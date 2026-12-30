@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -107,6 +108,29 @@ func resolveProviderForOperator(provider, model string) string {
 		return m[:i]
 	}
 	return m
+}
+
+// operatorIDsReferencing is the single place the provider-reference rule is
+// defined for API and mutation views: it returns the ids of the operators that
+// reference the named provider. Nil operator entries are skipped, and the ids
+// come back in sorted order, so the rule's output is deterministic regardless
+// of which store the caller received the list from. Returns nil when no
+// operator references the provider, so "unused" stays distinguishable.
+func operatorIDsReferencing(operators []*Operator, provider string) []string {
+	var ids []string
+	for _, a := range operators {
+		if a == nil {
+			continue
+		}
+		if resolveProviderForOperator(a.Provider, a.Model) == provider {
+			ids = append(ids, a.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // resolveCustomProvider is the single place an operator's provider is resolved
