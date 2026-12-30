@@ -86,7 +86,9 @@ func (s *Server) executeChatTool(ctx context.Context, name string, args json.Raw
 			ID string `json:"id"`
 		}
 		_ = json.Unmarshal(args, &a)
-		operator, err := s.store.GetOperator(ctx, a.ID)
+		// The assistant sees exactly what the API sees: an operator that is missing
+		// or soft-deleted is not found.
+		operator, err := s.getLiveOperator(ctx, a.ID)
 		if err != nil {
 			return fmt.Sprintf("get operator %s failed: %s", a.ID, err.Error()), map[string]any{"error": err.Error()}
 		}

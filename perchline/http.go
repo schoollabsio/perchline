@@ -553,20 +553,20 @@ func (s *Server) handleDeleteOperator(w http.ResponseWriter, req *http.Request) 
 }
 func (s *Server) handleGetOperator(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
-	a, err := s.store.GetOperator(req.Context(), id)
+	a, err := s.getLiveOperator(req.Context(), id)
 	if err != nil {
+		// Missing and soft-deleted are the same answer here: the operator is not
+		// visible, so it does not exist as far as the API is concerned.
 		s.writeAPIError(w, err, id)
-		return
-	}
-	if a.Deleted() {
-		s.writeAPIError(w, ErrOperatorNotFound, id)
 		return
 	}
 	writeJSON(w, http.StatusOK, operatorResponse(a))
 }
 
-// validateDelegateTargets checks a whitelist of delegate targets: each must exist,
-// not be soft-deleted, and not be the operator itself (a self-invocation would recurse).
+// validateDelegateTargets checks a whitelist of delegate targets: each must be an
+// operator the caller may use — in the registry and not soft-deleted, the same
+// rule getLiveOperator enforces — and it must not be the operator itself (a
+// self-invocation would recurse).
 func (s *Server) validateDelegateTargets(ctx context.Context, id string, targets []string) error {
 	for _, target := range targets {
 		if target == "" {
@@ -575,12 +575,13 @@ func (s *Server) validateDelegateTargets(ctx context.Context, id string, targets
 		if target == id {
 			return fmt.Errorf("operator %q cannot delegate to itself", id)
 		}
-		a, err := s.store.GetOperator(ctx, target)
-		if err != nil {
-			return fmt.Errorf("delegate target %q not found", target)
-		}
-		if a.Deleted() {
-			return fmt.Errorf("delegate target %q has been deleted", target)
+		if _, err := s.getLiveOperator(ctx, target); err != nil {
+			if errors.Is(err, ErrOperatorNotFound) {
+				return fmt.Errorf("delegate target %q not found", target)
+			}
+			// An infrastructure failure stays a failure: it is never reported as
+			// an unusable target.
+			return err
 		}
 	}
 	return nil
@@ -597,13 +598,8 @@ func (s *Server) handleDelegateOperator(w http.ResponseWriter, req *http.Request
 		writeErr(w, http.StatusBadRequest, err, id)
 		return
 	}
-	target, err := s.store.GetOperator(req.Context(), id)
-	if err != nil {
+	if _, err := s.getLiveOperator(req.Context(), id); err != nil {
 		s.writeAPIError(w, err, id)
-		return
-	}
-	if target.Deleted() {
-		s.writeAPIError(w, ErrOperatorNotFound, id)
 		return
 	}
 	r, err := s.Invoke(req.Context(), id, in.Input, "delegate")
@@ -648,14 +644,9 @@ func (s *Server) handleWebhook(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("read body: %w", err), id)
 		return
 	}
-	a, err := s.store.GetOperator(req.Context(), id)
+	a, err := s.getLiveOperator(req.Context(), id)
 	if err != nil {
 		s.writeAPIError(w, err, id)
-		return
-	}
-	if a.Deleted() {
-		// Soft-deleted: the operator is invisible; no signature check, no enqueue.
-		s.writeAPIError(w, ErrOperatorNotFound, id)
 		return
 	}
 	sig := req.Header.Get("X-ATC-Signature")
@@ -687,8 +678,14 @@ func validWebhookSig(secret string, body, sig []byte) bool {
 
 func (s *Server) handleListOperatorRuns(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
-	// A soft-deleted operator is invisible: its runs are too.
-	if a, err := s.store.GetOperator(req.Context(), id); err == nil && a.Deleted() {
+	// A soft-deleted operator is invisible: its runs are too. An id that is not in
+	// the registry simply has no runs, so that listing stays an empty list.
+	_, state, err := s.lookupOperator(req.Context(), id)
+	if err != nil {
+		s.writeAPIError(w, err, id)
+		return
+	}
+	if state == operatorHidden {
 		s.writeAPIError(w, ErrOperatorNotFound, id)
 		return
 	}
@@ -722,11 +719,8 @@ func (s *Server) writeRunList(w http.ResponseWriter, req *http.Request, q RunQue
 // hiddenRun reports whether the run's operator is hidden — missing or soft-deleted.
 // Such runs are invisible to the UI and the API, even if the run row survives.
 func (s *Server) hiddenRun(ctx context.Context, r *Run) bool {
-	a, err := s.store.GetOperator(ctx, r.OperatorID)
-	if err != nil {
-		return true
-	}
-	return a.Deleted()
+	_, err := s.getLiveOperator(ctx, r.OperatorID)
+	return err != nil
 }
 
 // writeRunNotFound writes the standard run-not-found envelope.

@@ -298,13 +298,12 @@ func (s *Server) unregisterCancel(runID string) {
 }
 
 // Invoke enqueues an operator invocation and returns the reserved run id.
+// An operator that is missing or soft-deleted is not visible, and the call is
+// refused with the typed ErrOperatorNotFound sentinel.
 func (s *Server) Invoke(ctx context.Context, operatorID, input, trigger string) (*Run, error) {
-	a, err := s.store.GetOperator(ctx, operatorID)
+	a, err := s.getLiveOperator(ctx, operatorID)
 	if err != nil {
 		return nil, err
-	}
-	if a.Deleted() {
-		return nil, ErrOperatorNotFound
 	}
 	if !a.Enabled {
 		return nil, ErrOperatorDisabled

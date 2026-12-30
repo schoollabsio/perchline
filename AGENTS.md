@@ -99,6 +99,9 @@ go test -race ./...
 ## Where to look
 
 - Control tower wiring: `perchline/perchline.go` · API: `perchline/http.go` · scheduler: `perchline/scheduler.go`
+- Operator visibility ("exists and not soft-deleted"): `perchline/visibility.go` — the single owner
+  of the rule. Read the registry through `getLiveOperator` (or `lookupOperator` when you need the
+  absent/hidden/visible state); never re-test the delete marker at a call site.
 - Execution: `perchline/executor.go` (drive) · container: `perchline/container.go`, `perchline/sandbox.go`
   · container reaper: `perchline/reaper.go` · worker: `perchline/worker.go` · SSE hub: `perchline/hub.go`
 - pi wrapper: `piadapter/` · config: `perchline/config.go`, `perchline/agent.go`

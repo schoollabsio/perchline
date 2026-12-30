@@ -102,19 +102,21 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 			return err
 		}
 		// An existing, non-deleted operator is allowed (create-or-update), but a
-		// soft-deleted operator must not be resurrected.
-		if existing, err := s.store.GetOperator(ctx, a.ID); err == nil && existing.Deleted() {
+		// soft-deleted one must not be resurrected. A failed read is refused too,
+		// so an infrastructure failure never looks like a usable id.
+		_, state, err := s.lookupOperator(ctx, a.ID)
+		if err != nil {
+			return err
+		}
+		if state == operatorHidden {
 			return fmt.Errorf("operator %q has been deleted", a.ID)
 		}
 		return nil
 
 	case ProposalOperatorUpdate:
-		a, err := s.store.GetOperator(ctx, p.Target)
+		a, err := s.getLiveOperator(ctx, p.Target)
 		if err != nil {
 			return err
-		}
-		if a.Deleted() {
-			return ErrOperatorNotFound
 		}
 		var in operatorUpdate
 		if err := json.Unmarshal(p.Body, &in); err != nil {
@@ -138,12 +140,8 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		return nil
 
 	case ProposalOperatorDelete:
-		a, err := s.store.GetOperator(ctx, p.Target)
-		if err != nil {
+		if _, err := s.getLiveOperator(ctx, p.Target); err != nil {
 			return err
-		}
-		if a.Deleted() {
-			return ErrOperatorNotFound
 		}
 		return nil
 
