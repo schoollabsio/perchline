@@ -149,8 +149,8 @@ func (s *probeStore) ListEvents(ctx context.Context, runID string, afterSeq int)
 func (s *probeStore) ListSecrets(ctx context.Context) ([]SecretMeta, error) {
 	return nil, nil
 }
-func (s *probeStore) ResolveSecret(ctx context.Context, name string) (string, bool) {
-	return "", false
+func (s *probeStore) ResolveSecret(ctx context.Context, name string) (string, bool, error) {
+	return "", false, nil
 }
 func (s *probeStore) SeedSecret(ctx context.Context, name, value string) error { return nil }
 func (s *probeStore) SetSecret(ctx context.Context, name, value string) error  { return nil }

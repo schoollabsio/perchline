@@ -295,9 +295,21 @@ func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[strin
 	}
 
 	env := DenoEnvArgs(allowFlags, imports, e.denoBinary)
-	env = append(env, e.operatorEnv(ctx, a)...)
-	env = append(env, e.providerKeys(ctx)...)
-	env = append(env, CustomProviderEnv(ctx, e.store, providers, resolveCustomProvider(a))...)
+	operatorEnv, err := e.operatorEnv(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	providerKeys, err := e.providerKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	customEnv, err := CustomProviderEnv(ctx, e.store, providers, resolveCustomProvider(a))
+	if err != nil {
+		return nil, err
+	}
+	env = append(env, operatorEnv...)
+	env = append(env, providerKeys...)
+	env = append(env, customEnv...)
 	// pi reads its agent dir (where models.json lives) from PI_CODING_AGENT_DIR.
 	env = append(env, "PI_CODING_AGENT_DIR="+filepath.Join(dir, ".pi", "agent"))
 	// Delegate operators get the server base URL + whitelist so the delegate
@@ -325,28 +337,38 @@ func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[strin
 
 // operatorEnv passes through the operator's allowed env vars, resolved from the
 // shared secret store (default-deny: only vars listed in Permissions.Env).
-func (e *executor) operatorEnv(ctx context.Context, a *Operator) []string {
+// A genuine store failure propagates as an ordinary error, never as absence.
+func (e *executor) operatorEnv(ctx context.Context, a *Operator) ([]string, error) {
 	var out []string
 	for _, name := range a.Permissions.Env {
-		if v, ok := resolveSecretValue(ctx, e.store, name); ok && v != "" {
+		v, found, err := resolveSecretValue(ctx, e.store, name)
+		if err != nil {
+			return nil, fmt.Errorf("resolve secret %s: %w", name, err)
+		}
+		if found && v != "" {
 			out = append(out, name+"="+v)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // providerKeys passes through known LLM provider keys that are present in
 // the shared secret store (environment-seeded or a manual override). These
 // are read by pi (not the Deno sandbox), so they are not gated by
-// Permissions.Env.
-func (e *executor) providerKeys(ctx context.Context) []string {
+// Permissions.Env. A genuine store failure propagates as an ordinary error,
+// never as absence.
+func (e *executor) providerKeys(ctx context.Context) ([]string, error) {
 	var out []string
 	for _, name := range standardSecretEnvVars {
-		if v, ok := resolveSecretValue(ctx, e.store, name); ok && v != "" {
+		v, found, err := resolveSecretValue(ctx, e.store, name)
+		if err != nil {
+			return nil, fmt.Errorf("resolve secret %s: %w", name, err)
+		}
+		if found && v != "" {
 			out = append(out, name+"="+v)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (e *executor) finish(r *Run, status, output, errMsg, model string, in, out int, cost float64) {

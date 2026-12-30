@@ -177,17 +177,23 @@ type RunStore interface {
 //
 // This domain deliberately does not follow the operator/provider/run
 // not-found/conflict sentinel contract: a secret name is created on first
-// write and simply does not exist until then, so absence is reported through
-// the return values, never through an error. Every mutation method here is an
-// upsert (or an idempotent no-op), and an unknown name is not an error.
+// write and simply does not exist until then, so true absence is reported
+// through the bool return, never through an error. An error return means a
+// genuine infrastructure failure (a failed query, a canceled context), which
+// is the only case a caller can tell from absence. Every mutation method here
+// is an upsert (or an idempotent no-op), and an unknown name is not an error.
 type SecretStore interface {
 	// ListSecrets returns metadata for every stored name, ordered by name.
 	// An empty registry yields an empty list, never an error.
 	ListSecrets(ctx context.Context) ([]SecretMeta, error)
 	// ResolveSecret returns the effective value for name — the manual override
-	// if one is set, otherwise the environment-seeded value. An unknown name
-	// (or an undecryptable row) is reported as ("", false), never as an error.
-	ResolveSecret(ctx context.Context, name string) (string, bool)
+	// if one is set, otherwise the environment-seeded value. A name with no
+	// stored value is reported as ("", false, nil): absence travels in the bool,
+	// never in the error. Any other failure (a failed query, a canceled
+	// context, a closed database, an undecryptable row) is a genuine
+	// infrastructure failure and propagates as an ordinary error without a
+	// typed sentinel, so callers can always tell absence from a broken store.
+	ResolveSecret(ctx context.Context, name string) (string, bool, error)
 	// SeedSecret inserts the environment-seeded value only when the name is
 	// not yet stored: stored values win, and a second seed is a no-op, not a
 	// conflict.
@@ -232,8 +238,9 @@ type SecretStore interface {
 // The secret methods follow their own, upsert-shaped semantics rather than
 // the not-found/conflict sentinels: SeedSecret is a no-op on a stored name,
 // SetSecret upserts the manual value, DeleteSecret is idempotent (an unknown
-// name returns nil), and ResolveSecret reports absence through its bool
-// return. See SecretStore for the per-method contract.
+// name returns nil), and ResolveSecret reports true absence through its bool
+// return, reserving its error return for infrastructure failures. See
+// SecretStore for the per-method contract.
 //
 // The typed sentinels are the only errors a caller can codes against; their
 // message text is not a contract. Any other error a method returns (a failed

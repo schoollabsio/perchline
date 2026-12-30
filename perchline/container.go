@@ -264,6 +264,11 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Operator) error 
 		s.ensureTerminal(r, StatusError, "load providers: "+err.Error())
 		return err
 	}
+	extraEnv, err := leastPrivilegeEnv(ctx, s.store, a, registry)
+	if err != nil {
+		s.ensureTerminal(r, StatusError, "least-privilege env: "+err.Error())
+		return err
+	}
 	spec := RunSpec{Operator: a, Run: r, Providers: providersForOperator(a, registry)}
 	cfg := ContainerConfig{
 		Image:      s.opts.Image,
@@ -273,7 +278,7 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Operator) error 
 		DataDir:    "/perchline",
 		PiBinary:   s.opts.PiBinary,
 		DenoBinary: s.opts.DenoBinary,
-		ExtraEnv:   leastPrivilegeEnv(ctx, s.store, a, registry),
+		ExtraEnv:   extraEnv,
 	}
 	cfg.ExtraEnv = append(cfg.ExtraEnv, s.delegateEnv(a)...)
 	if len(a.DelegateTargets) > 0 {
@@ -375,23 +380,36 @@ func (s *Server) ensureTerminal(r *Run, status, errMsg string) {
 // the API key for the operator's declared provider (resolved from the shared
 // secret store — the environment-seeded value or a manual override) plus any
 // env vars the operator declares in Permissions.Env (same source, default-deny).
-// Nothing else leaks in.
-func leastPrivilegeEnv(ctx context.Context, store SecretStore, a *Operator, registry map[string]CustomProvider) []string {
+// Nothing else leaks in. A genuine store failure propagates as an ordinary
+// error, never as absence.
+func leastPrivilegeEnv(ctx context.Context, store SecretStore, a *Operator, registry map[string]CustomProvider) ([]string, error) {
 	var env []string
 	if name, ok := providerEnv(a); ok {
-		if v, ok := store.ResolveSecret(ctx, name); ok && v != "" {
+		v, found, err := store.ResolveSecret(ctx, name)
+		if err != nil {
+			return nil, fmt.Errorf("resolve secret %s: %w", name, err)
+		}
+		if found && v != "" {
 			env = append(env, name+"="+v)
 		}
 	}
 	// Custom-provider api keys (resolved from the shared store). These carry no
 	// other secrets; models.json references them as "$<NAME>".
-	env = append(env, CustomProviderEnv(ctx, store, registry, resolveCustomProvider(a))...)
+	custom, err := CustomProviderEnv(ctx, store, registry, resolveCustomProvider(a))
+	if err != nil {
+		return nil, err
+	}
+	env = append(env, custom...)
 	for _, name := range a.Permissions.Env {
-		if v, ok := store.ResolveSecret(ctx, name); ok && v != "" {
+		v, found, err := store.ResolveSecret(ctx, name)
+		if err != nil {
+			return nil, fmt.Errorf("resolve secret %s: %w", name, err)
+		}
+		if found && v != "" {
 			env = append(env, name+"="+v)
 		}
 	}
-	return env
+	return env, nil
 }
 
 // delegateEnv returns the ["KEY=value"] entries a delegating container needs:

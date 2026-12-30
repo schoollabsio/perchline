@@ -154,7 +154,10 @@ func TestCustomProviderEnv(t *testing.T) {
 	if err := st.SeedSecret(ctx, "RADIANCE_API_KEY", "env-value-never-written"); err != nil {
 		t.Fatal(err)
 	}
-	env := perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	env, err := perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	if err != nil {
+		t.Fatalf("custom provider env: %v", err)
+	}
 	var found bool
 	for _, e := range env {
 		if e == "RADIANCE_API_KEY=env-value-never-written" {
@@ -169,7 +172,10 @@ func TestCustomProviderEnv(t *testing.T) {
 	if err := st.SetSecret(ctx, "RADIANCE_API_KEY", "manual-value-override"); err != nil {
 		t.Fatal(err)
 	}
-	env = perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	env, err = perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	if err != nil {
+		t.Fatalf("custom provider env: %v", err)
+	}
 	found = false
 	for _, e := range env {
 		if e == "RADIANCE_API_KEY=manual-value-override" {
@@ -184,7 +190,10 @@ func TestCustomProviderEnv(t *testing.T) {
 	if err := st.DeleteSecret(ctx, "RADIANCE_API_KEY"); err != nil {
 		t.Fatal(err)
 	}
-	env = perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	env, err = perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "radiance")
+	if err != nil {
+		t.Fatalf("custom provider env: %v", err)
+	}
 	found = false
 	for _, e := range env {
 		if e == "RADIANCE_API_KEY=env-value-never-written" {
@@ -197,12 +206,20 @@ func TestCustomProviderEnv(t *testing.T) {
 
 	// Missing env var -> omit, never leak an empty value.
 	st2 := store.NewMemory()
-	if env := perchline.CustomProviderEnv(ctx, st2, radianceRegistry(), "radiance"); len(env) != 0 {
-		t.Fatalf("env = %v, want empty", env)
+	env2, err := perchline.CustomProviderEnv(ctx, st2, radianceRegistry(), "radiance")
+	if err != nil {
+		t.Fatalf("custom provider env: %v", err)
+	}
+	if len(env2) != 0 {
+		t.Fatalf("env = %v, want empty", env2)
 	}
 
 	// Unknown provider -> no env at all.
-	if env := perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "nonexistent"); len(env) != 0 {
-		t.Fatalf("env = %v, want empty", env)
+	env3, err := perchline.CustomProviderEnv(ctx, st, radianceRegistry(), "nonexistent")
+	if err != nil {
+		t.Fatalf("custom provider env: %v", err)
+	}
+	if len(env3) != 0 {
+		t.Fatalf("env = %v, want empty", env3)
 	}
 }
