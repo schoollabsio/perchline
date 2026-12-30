@@ -373,15 +373,7 @@ type providerView struct {
 }
 
 func providerViewFor(name string, p CustomProvider, operators []*Operator) providerView {
-	var inUse []string
-	for _, a := range operators {
-		if resolveProviderForOperator(a.Provider, a.Model) == name {
-			inUse = append(inUse, a.ID)
-		}
-	}
-	if len(inUse) == 0 {
-		inUse = nil
-	}
+	inUse := operatorIDsReferencing(operators, name)
 	return providerView{
 		Name:       name,
 		BaseURL:    p.BaseURL,
