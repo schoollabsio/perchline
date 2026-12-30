@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/schoollabsio/perchline/perchline"
 )
@@ -69,15 +68,19 @@ func validateConfig(cfg *perchline.Config, dataDir string) []string {
 			problems = append(problems, prefix+": duplicate id")
 		}
 		seen[d.ID] = true
-		if d.Name == "" {
-			problems = append(problems, prefix+": missing name")
+		// The definition rule has one owner: the CLI and the API enforce the
+		// same rule, because the answer comes from the same function call. The
+		// CLI keeps only its entry-point checks (id, uniqueness, import
+		// resolution, file existence) here.
+		def := &perchline.Operator{
+			ID:          d.ID,
+			Name:        d.Name,
+			Prompt:      d.Prompt,
+			Permissions: d.Permissions,
+			MaxRuntime:  d.MaxRuntime,
 		}
-		if d.Prompt == "" {
-			problems = append(problems, prefix+": missing prompt")
-		}
-		if len(d.Permissions.Net) == 0 && len(d.Permissions.Read) == 0 &&
-			len(d.Permissions.Write) == 0 && len(d.Permissions.Env) == 0 {
-			problems = append(problems, prefix+": no permissions declared (default-deny grants nothing)")
+		for _, p := range perchline.OperatorDefProblems(def) {
+			problems = append(problems, prefix+": "+p)
 		}
 		// imports must resolve to existing library files.
 		for _, key := range d.Imports {
@@ -97,12 +100,6 @@ func validateConfig(cfg *perchline.Config, dataDir string) []string {
 				problems = append(problems, prefix+": "+err.Error())
 			}
 		}
-		// max_runtime.
-		if rt := firstNonEmptyOrMaxRuntime(d); rt != "" {
-			if _, err := time.ParseDuration(rt); err != nil {
-				problems = append(problems, prefix+": invalid max_runtime "+rt)
-			}
-		}
 		// custom providers. The model is resolved the same way Resolve and
 		// the launch path resolve it: the operator's model, else the config default.
 		model := d.Model
@@ -114,13 +111,6 @@ func validateConfig(cfg *perchline.Config, dataDir string) []string {
 		}
 	}
 	return problems
-}
-
-func firstNonEmptyOrMaxRuntime(d perchline.OperatorDef) string {
-	if d.MaxRuntime != "" {
-		return d.MaxRuntime
-	}
-	return ""
 }
 
 // resolveLibPath turns a library reference (file://~/... or a bare path)

@@ -99,13 +99,18 @@ func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool,
 			a.Schedule = nil
 		}
 	}
-	if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
+	// The default policy has one owner: an operator that declares no max_runtime
+	// gets the shared default, on the API surface as on the YAML surface, so
+	// the same missing field means the same timeout everywhere.
+	a.MaxRuntime = effectiveMaxRuntime(a.MaxRuntime, "")
+	// The definition rule has one owner: the API, the CLI, and the proposal
+	// staging path all enforce the same rule, because the answer comes from the
+	// same function call.
+	if err := ValidateOperatorDef(a); err != nil {
 		return false, err
 	}
-	// An operator may only declare env var names the rule accepts — the same
-	// rule the secrets routes and the provider registry enforce.
-	if err := validateEnvVarNames("permissions.env", a.Permissions.Env); err != nil {
-		return false, validationErrAt(err)
+	if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
+		return false, err
 	}
 	// The stored list is the validated list: surrounding whitespace is trimmed
 	// here, the one place the request becomes a stored entry, so the names
@@ -245,17 +250,19 @@ func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdat
 	if err != nil {
 		return nil, err
 	}
+	// The default policy has one owner, and the definition rule has one owner:
+	// the hot-patch path enforces the same rule on the merged result as the
+	// create path, and the stored list is the validated list — trimmed, so the
+	// names reaching launch time are byte-identical to the ones the rule
+	// accepted.
+	a.MaxRuntime = effectiveMaxRuntime(a.MaxRuntime, "")
+	if err := ValidateOperatorDef(a); err != nil {
+		return nil, err
+	}
 	if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
 		return nil, err
 	}
 	if err := s.validateDelegateTargets(ctx, id, a.DelegateTargets); err != nil {
-		return nil, validationErrAt(err)
-	}
-	// Same rule on the hot-patch path: a name the secrets routes would reject is
-	// rejected here too, and the stored list is the validated list — trimmed, so
-	// the names reaching launch time are byte-identical to the ones the rule
-	// accepted.
-	if err := validateEnvVarNames("permissions.env", a.Permissions.Env); err != nil {
 		return nil, validationErrAt(err)
 	}
 	a.Permissions.Env = normalizeEnvVarNames(a.Permissions.Env)

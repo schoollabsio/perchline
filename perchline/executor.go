@@ -77,14 +77,6 @@ func (e *executor) executeOperatorRun(ctx context.Context, r *Run, a *Operator) 
 func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map[string]CustomProvider,
 	emit func(*RunEvent), finish func(*Run)) {
 
-	if a.MaxRuntime != "" {
-		if d, err := time.ParseDuration(a.MaxRuntime); err == nil {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, d)
-			defer cancel()
-		}
-	}
-
 	settle := func(status, output, errMsg string, in, out int, cost float64) {
 		now := time.Now().UTC()
 		r.Status, r.Output, r.Error = status, output, errMsg
@@ -96,6 +88,21 @@ func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map
 		}
 		finish(r)
 	}
+
+	// The run timeout has one owner: the definition rule. An unparseable
+	// max_runtime fails the run with a reported error instead of being silently
+	// dropped — the entry points reject such a value, so this guard only fires
+	// for a legacy or hand-edited record, and it reports the bad value rather
+	// than starting the run with no timeout.
+	timeout, err := operatorTimeout(a)
+	if err != nil {
+		settle(StatusError, "", err.Error(), 0, 0, 0)
+		e.logError("operator %s: %v", a.ID, err)
+		return
+	}
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	// Prepare workspace + pi config.
 	if err := e.prepareOperator(a, providers); err != nil {

@@ -47,7 +47,7 @@ func TestApproveProposalAppliesOperatorCreate(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	a := map[string]any{"id": "seeded", "name": "Seeded", "prompt": "Do work", "model": "anthropic/claude-sonnet-4-6", "enabled": true}
+	a := map[string]any{"id": "seeded", "name": "Seeded", "prompt": "Do work", "model": "anthropic/claude-sonnet-4-6", "enabled": true, "permissions": map[string]any{"net": []string{"*"}}}
 	body, _ := json.Marshal(a)
 	seedChatProposal(t, dataDir, perchline.Proposal{
 		ID:          "prop_1",
@@ -99,11 +99,12 @@ func TestApproveProposalMigratesLegacyOperatorCreate(t *testing.T) {
 			"target":      "legacy-op",
 			"description": "Create operator legacy-op",
 			"body": map[string]any{
-				"id":      "legacy-op",
-				"name":    "Legacy Op",
-				"prompt":  "Do work",
-				"model":   "anthropic/claude-sonnet-4-6",
-				"enabled": true,
+				"id":          "legacy-op",
+				"name":        "Legacy Op",
+				"prompt":      "Do work",
+				"model":       "anthropic/claude-sonnet-4-6",
+				"enabled":     true,
+				"permissions": map[string]any{"net": []string{"*"}},
 			},
 			"created_at": "2025-01-01T00:00:00Z",
 			"status":     "pending",

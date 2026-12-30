@@ -280,14 +280,19 @@ func (s *Server) runInContainer(ctx context.Context, r *Run, a *Operator) error 
 		cfg.AddHostGateway = true
 	}
 
-	runCtx := ctx
-	if a.MaxRuntime != "" {
-		if d, err := time.ParseDuration(a.MaxRuntime); err == nil {
-			var cancel context.CancelFunc
-			runCtx, cancel = context.WithTimeout(ctx, d)
-			defer cancel()
-		}
+	// The run timeout has one owner: the definition rule. An unparseable
+	// max_runtime fails the run with a reported error instead of being silently
+	// dropped — the entry points reject such a value, so this guard only fires
+	// for a legacy or hand-edited record, and it reports the bad value rather
+	// than starting the run with no timeout.
+	timeout, timeoutErr := operatorTimeout(a)
+	if timeoutErr != nil {
+		s.ensureTerminal(r, StatusError, timeoutErr.Error())
+		logfErr("run %s (container): %v", r.ID, timeoutErr)
+		return timeoutErr
 	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	res, err := s.launcher.Launch(runCtx, spec, cfg)
 	if err != nil {
