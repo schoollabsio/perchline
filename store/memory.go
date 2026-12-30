@@ -33,6 +33,103 @@ type memorySecret struct {
 	updated time.Time
 }
 
+// cloneStrings returns a detached copy of a string slice, preserving the
+// nil-versus-empty distinction: a nil slice stays nil, an empty non-nil slice
+// stays a (distinct) empty non-nil slice, never a one-element slice.
+func cloneStrings(s []string) []string {
+	if s == nil {
+		return nil
+	}
+	out := make([]string, len(s))
+	copy(out, s)
+	return out
+}
+
+// cloneSchedule returns a detached copy of a schedule pointer. Schedule holds
+// only value fields, so copying the struct is a full deep copy; a nil
+// schedule stays nil.
+func cloneSchedule(s *perchline.Schedule) *perchline.Schedule {
+	if s == nil {
+		return nil
+	}
+	c := *s
+	return &c
+}
+
+// cloneModelOpts returns a copy of the model options with each pointer field
+// pointing at a fresh value, so assigning through a returned *float64 or
+// *int cannot reach the stored record. nil fields stay nil.
+func cloneModelOpts(m perchline.ModelOpts) perchline.ModelOpts {
+	out := perchline.ModelOpts{System: m.System}
+	if m.Temperature != nil {
+		t := *m.Temperature
+		out.Temperature = &t
+	}
+	if m.MaxTokens != nil {
+		n := *m.MaxTokens
+		out.MaxTokens = &n
+	}
+	return out
+}
+
+// cloneOperator returns a detached snapshot of an operator record: the struct
+// plus every field it carries by reference (the Perms slices, the Imports
+// map, the DelegateTargets slice, and the Schedule and ModelOpts pointers,
+// whose own fields are copied too). Without it, a shallow `clone := *a`
+// would leave the stored record sharing slices, maps, and pointees with the
+// caller, so a record a caller still held could mutate stored state —
+// something the SQLite store (which serializes to JSON) never allows.
+func cloneOperator(a *perchline.Operator) *perchline.Operator {
+	if a == nil {
+		return nil
+	}
+	out := *a
+	out.Permissions = perchline.Perms{
+		Net:   cloneStrings(a.Permissions.Net),
+		Read:  cloneStrings(a.Permissions.Read),
+		Write: cloneStrings(a.Permissions.Write),
+		Env:   cloneStrings(a.Permissions.Env),
+	}
+	if a.Imports != nil {
+		out.Imports = make(map[string]string, len(a.Imports))
+		for k, v := range a.Imports {
+			out.Imports[k] = v
+		}
+	}
+	out.DelegateTargets = cloneStrings(a.DelegateTargets)
+	out.Schedule = cloneSchedule(a.Schedule)
+	out.ModelOpts = cloneModelOpts(a.ModelOpts)
+	return &out
+}
+
+// cloneTimePtr returns a detached copy of a *time.Time, so assigning through
+// a pointer on a returned record cannot reach the stored record. A nil time
+// stays nil.
+func cloneTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := *t
+	return &v
+}
+
+// cloneRun returns a detached snapshot of a run record. Run has no slices or
+// maps, so only the *time.Time pointees need copying.
+func cloneRun(r *perchline.Run) *perchline.Run {
+	out := *r
+	out.StartedAt = cloneTimePtr(r.StartedAt)
+	out.EndedAt = cloneTimePtr(r.EndedAt)
+	return &out
+}
+
+// cloneEvent returns a detached snapshot of a run event record; its only
+// reference-typed field is the CreatedAt pointer.
+func cloneEvent(e *perchline.RunEvent) *perchline.RunEvent {
+	out := *e
+	out.CreatedAt = cloneTimePtr(e.CreatedAt)
+	return &out
+}
+
 // NewMemory returns an empty in-memory store.
 func NewMemory() *Memory {
 	return &Memory{
@@ -51,8 +148,7 @@ func (m *Memory) CreateOperator(ctx context.Context, a *perchline.Operator) erro
 	if _, ok := m.operators[a.ID]; ok {
 		return perchline.ErrOperatorConflict
 	}
-	clone := *a
-	m.operators[a.ID] = &clone
+	m.operators[a.ID] = cloneOperator(a)
 	return nil
 }
 
@@ -63,8 +159,7 @@ func (m *Memory) GetOperator(ctx context.Context, id string) (*perchline.Operato
 	if !ok {
 		return nil, perchline.ErrOperatorNotFound
 	}
-	clone := *a
-	return &clone, nil
+	return cloneOperator(a), nil
 }
 
 func (m *Memory) UpdateOperator(ctx context.Context, a *perchline.Operator) error {
@@ -73,9 +168,9 @@ func (m *Memory) UpdateOperator(ctx context.Context, a *perchline.Operator) erro
 	if _, ok := m.operators[a.ID]; !ok {
 		return perchline.ErrOperatorNotFound
 	}
-	clone := *a
+	clone := cloneOperator(a)
 	clone.UpdatedAt = time.Now().UTC()
-	m.operators[a.ID] = &clone
+	m.operators[a.ID] = clone
 	return nil
 }
 
@@ -113,8 +208,7 @@ func (m *Memory) ListOperators(ctx context.Context, opts perchline.ListOpts) ([]
 				continue
 			}
 		}
-		clone := *a
-		out = append(out, &clone)
+		out = append(out, cloneOperator(a))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
@@ -191,8 +285,8 @@ func (m *Memory) InsertRun(ctx context.Context, r *perchline.Run) error {
 	if _, ok := m.operators[r.OperatorID]; !ok {
 		return perchline.ErrOperatorNotFound
 	}
-	clone := *r
-	m.runs[r.ID] = &clone
+	clone := cloneRun(r)
+	m.runs[r.ID] = clone
 	m.runOrder = append(m.runOrder, r.ID)
 	m.nextSeq[r.ID] = 0
 	return nil
@@ -205,8 +299,7 @@ func (m *Memory) GetRun(ctx context.Context, id string) (*perchline.Run, error) 
 	if !ok {
 		return nil, perchline.ErrRunNotFound
 	}
-	clone := *r
-	return &clone, nil
+	return cloneRun(r), nil
 }
 
 // UpdateRun is an update, never an upsert: a missing run id returns the typed
@@ -225,7 +318,7 @@ func (m *Memory) UpdateRun(ctx context.Context, r *perchline.Run) error {
 	if _, ok := m.operators[r.OperatorID]; !ok {
 		return perchline.ErrOperatorNotFound
 	}
-	clone := *r
+	clone := cloneRun(r)
 	// An empty incoming container_id preserves the stored one — the finish
 	// record written by the streaming goroutine carries no container ID
 	// (the sandbox never knows it), but must not wipe the one the launcher
@@ -233,7 +326,7 @@ func (m *Memory) UpdateRun(ctx context.Context, r *perchline.Run) error {
 	if clone.ContainerID == "" {
 		clone.ContainerID = stored.ContainerID
 	}
-	m.runs[r.ID] = &clone
+	m.runs[r.ID] = clone
 	return nil
 }
 
@@ -274,8 +367,8 @@ func (m *Memory) ListRuns(ctx context.Context, q perchline.RunQuery) ([]*perchli
 		if q.Before != "" && !beforeDate(r.StartedAt, q.Before) {
 			continue
 		}
-		clone := *r
-		out = append(out, &clone)
+		clone := cloneRun(r)
+		out = append(out, clone)
 	}
 	// runOrder is insertion order; reverse to most-recent-first.
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
@@ -303,8 +396,8 @@ func (m *Memory) AppendEvent(ctx context.Context, e *perchline.RunEvent) error {
 		now := time.Now().UTC()
 		e.CreatedAt = &now
 	}
-	clone := *e
-	m.events[e.RunID] = append(m.events[e.RunID], &clone)
+	clone := cloneEvent(e)
+	m.events[e.RunID] = append(m.events[e.RunID], clone)
 	return nil
 }
 
@@ -314,8 +407,7 @@ func (m *Memory) ListEvents(ctx context.Context, runID string, afterSeq int) ([]
 	var out []*perchline.RunEvent
 	for _, e := range m.events[runID] {
 		if e.Seq > afterSeq {
-			clone := *e
-			out = append(out, &clone)
+			out = append(out, cloneEvent(e))
 		}
 	}
 	return out, nil

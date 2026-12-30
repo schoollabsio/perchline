@@ -819,3 +819,150 @@ func TestStoreConformanceDeletedOperatorVisibility(t *testing.T) {
 		})
 	}
 }
+
+// TestStoreConformanceOperatorRecordsAreDetachedSnapshots pins the snapshot
+// contract of the operator domain on both stores: a record a caller hands to
+// CreateOperator or UpdateOperator, and a record handed back by GetOperator
+// or ListOperators, never alias stored state. The caller may mutate every
+// field of the record it holds — including writing through the Schedule and
+// ModelOpts pointers — and the stored record must not change, and the next
+// read must keep returning the original values. A store that shares slices,
+// maps, or pointers between the stored record and the returned one fails
+// this scenario on one implementation and not the other.
+func TestStoreConformanceOperatorRecordsAreDetachedSnapshots(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			temp := 0.5
+			maxTok := 128
+			a := &perchline.Operator{
+				ID:        "snapshot",
+				Name:      "Snap",
+				Prompt:    "p",
+				Model:     "anthropic/claude-sonnet-4-6",
+				ModelOpts: perchline.ModelOpts{Temperature: &temp, MaxTokens: &maxTok},
+				Permissions: perchline.Perms{
+					Net:   []string{"example.com"},
+					Read:  []string{"/read"},
+					Write: []string{"/write"},
+					Env:   []string{"NET=original"},
+				},
+				Imports:         map[string]string{"mail": "file:///original"},
+				DelegateTargets: []string{"delegate"},
+				Schedule:        &perchline.Schedule{Cron: "0 9 * * *"},
+				Enabled:         true,
+				Source:          perchline.SourceAPI,
+			}
+			if err := st.CreateOperator(ctx, a); err != nil {
+				t.Fatalf("create operator: %v", err)
+			}
+
+			// Mutating the record that was handed to CreateOperator — through
+			// its slices, its map, and through its Schedule and ModelOpts
+			// pointers — must not reach the stored record: a later read keeps
+			// returning the original values.
+			a.Name = "MUTATED"
+			a.Permissions.Env[0] = "NET=MUTATED"
+			a.Imports["mail"] = "file:///MUTATED"
+			a.DelegateTargets[0] = "MUTATED"
+			a.Schedule.Cron = "0 0 * * 1"
+			*a.ModelOpts.Temperature = 0.9
+
+			got, err := st.GetOperator(ctx, "snapshot")
+			if err != nil {
+				t.Fatalf("get operator: %v", err)
+			}
+			if got.Name != "Snap" {
+				t.Fatalf("name = %q, want Snap (the create must snapshot the record)", got.Name)
+			}
+			if len(got.Permissions.Env) != 1 || got.Permissions.Env[0] != "NET=original" {
+				t.Fatalf("permissions.env = %v, want [NET=original] (the create must snapshot the record)", got.Permissions.Env)
+			}
+			if got.Imports["mail"] != "file:///original" {
+				t.Fatalf("imports.mail = %q, want file:///original (the create must snapshot the record)", got.Imports["mail"])
+			}
+			if len(got.DelegateTargets) != 1 || got.DelegateTargets[0] != "delegate" {
+				t.Fatalf("delegate targets = %v, want [delegate] (the create must snapshot the record)", got.DelegateTargets)
+			}
+			if got.Schedule == nil || got.Schedule.Cron != "0 9 * * *" {
+				t.Fatalf("schedule = %+v, want cron %q (the create must snapshot the record)", got.Schedule, "0 9 * * *")
+			}
+			if got.ModelOpts.Temperature == nil || *got.ModelOpts.Temperature != 0.5 {
+				t.Fatalf("model_opts.temperature = %v, want 0.5 (the create must snapshot the record)", got.ModelOpts.Temperature)
+			}
+
+			// Mutating a record returned from GetOperator — again through its
+			// slices, its map, and its pointer fields — must not change the
+			// stored record: the next read keeps returning the original
+			// values.
+			got.Name = "REWRITTEN"
+			got.Permissions.Env[0] = "NET=REWRITTEN"
+			got.Imports["mail"] = "file:///REWRITTEN"
+			got.DelegateTargets[0] = "REWRITTEN"
+			got.Schedule.Cron = "0 0 * * 2"
+			*got.ModelOpts.Temperature = 0.1
+			*got.ModelOpts.MaxTokens = 7
+
+			again, err := st.GetOperator(ctx, "snapshot")
+			if err != nil {
+				t.Fatalf("re-read operator: %v", err)
+			}
+			if again.Name != "Snap" {
+				t.Fatalf("name = %q, want Snap (a returned record must be detached from the stored one)", again.Name)
+			}
+			if len(again.Permissions.Env) != 1 || again.Permissions.Env[0] != "NET=original" {
+				t.Fatalf("permissions.env = %v, want [NET=original] (a returned record must be detached from the stored one)", again.Permissions.Env)
+			}
+			if again.Imports["mail"] != "file:///original" {
+				t.Fatalf("imports.mail = %q, want file:///original (a returned record must be detached from the stored one)", again.Imports["mail"])
+			}
+			if again.ModelOpts.Temperature == nil || *again.ModelOpts.Temperature != 0.5 {
+				t.Fatalf("model_opts.temperature = %v, want 0.5 (a returned record must be detached from the stored one)", again.ModelOpts.Temperature)
+			}
+			if again.ModelOpts.MaxTokens == nil || *again.ModelOpts.MaxTokens != 128 {
+				t.Fatalf("model_opts.max_tokens = %v, want 128 (a returned record must be detached from the stored one)", again.ModelOpts.MaxTokens)
+			}
+			if again.Schedule == nil || again.Schedule.Cron != "0 9 * * *" {
+				t.Fatalf("schedule = %+v, want cron %q (a returned record must be detached from the stored one)", again.Schedule, "0 9 * * *")
+			}
+
+			// The same holds for the listing path: mutating a record returned
+			// from ListOperators must not change the stored record either.
+			ops, err := st.ListOperators(ctx, perchline.ListOpts{})
+			if err != nil {
+				t.Fatalf("list operators: %v", err)
+			}
+			if len(ops) != 1 || ops[0].ID != "snapshot" {
+				t.Fatalf("ListOperators = %d operators, want 1 for id snapshot", len(ops))
+			}
+			ops[0].Permissions.Env[0] = "NET=LISTED"
+			ops[0].Imports["mail"] = "file:///LISTED"
+			if ops[0].Schedule != nil {
+				ops[0].Schedule.Cron = "0 0 * * 3"
+			}
+			if ops[0].ModelOpts.Temperature != nil {
+				*ops[0].ModelOpts.Temperature = 0.2
+			}
+
+			third, err := st.GetOperator(ctx, "snapshot")
+			if err != nil {
+				t.Fatalf("get operator after the listed mutation: %v", err)
+			}
+			if third.Permissions.Env[0] != "NET=original" {
+				t.Fatalf("permissions.env = %v, want [NET=original] (a listed record must be detached from the stored one)", third.Permissions.Env)
+			}
+			if third.Imports["mail"] != "file:///original" {
+				t.Fatalf("imports.mail = %q, want file:///original (a listed record must be detached from the stored one)", third.Imports["mail"])
+			}
+			if third.Schedule == nil || third.Schedule.Cron != "0 9 * * *" {
+				t.Fatalf("schedule = %+v, want cron %q (a listed record must be detached from the stored one)", third.Schedule, "0 9 * * *")
+			}
+			if third.ModelOpts.Temperature == nil || *third.ModelOpts.Temperature != 0.5 {
+				t.Fatalf("model_opts.temperature = %v, want 0.5 (a listed record must be detached from the stored one)", third.ModelOpts.Temperature)
+			}
+		})
+	}
+}
