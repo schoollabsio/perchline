@@ -1,5 +1,12 @@
 // Display formatters.
 
+/** The one pluralization rule the count lines use: "operator" + 3 → "operators",
+ *  "operator" + 1 → "operator". Every screen that counts imports this rule instead
+ *  of writing its own ternary. */
+export function pluralize(noun: string, count: number): string {
+  return `${noun}${count === 1 ? '' : 's'}`
+}
+
 /** Local HH:MM:SS for an ISO timestamp (blank if missing). */
 export function timeOf(iso: string | null | undefined): string {
   if (!iso) return ''
