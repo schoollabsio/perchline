@@ -1,12 +1,15 @@
 import { type Page, expect, test } from '@playwright/test'
+import { FIXTURE_RUNS } from './fixtureRuns'
 
-// Structural responsive-layout and keyboard checks for the shared shell and
-// the overlays (chat drawer, send-message dialog). No pixel/screenshot comparison:
-// assertions are on layout geometry, so the checks stay stable while the
-// visual design evolves.
+// Structural responsive-layout and keyboard checks for the shared shell, the
+// overlays (chat drawer, send-message dialog) and the Inspector timeline with a
+// populated runs list. No pixel/screenshot comparison: the assertions are on
+// layout geometry, so the checks stay stable while the visual design evolves.
 //
 // The /v2 API never runs here: a route interception handler serves fixed
-// fixtures, so the specs need neither the Go backend nor live data.
+// fixtures (including a populated /v2/runs list, so the timeline is measured
+// with data on screen, not only with the empty state), so the specs need
+// neither the Go backend nor live data.
 //
 // The shell only reserves space for the drawer (a side-by-side split layout)
 // from the xl breakpoint up; below it the drawer is an overlay and the top
@@ -16,6 +19,8 @@ import { type Page, expect, test } from '@playwright/test'
 // push the "+ Invoke" button underneath the drawer.
 
 const WIDTHS = [375, 640, 768, 1024, 1280] as const
+/** The breakpoints these layouts are built on (Tailwind 4 defaults). */
+const SM = 640
 /** Width at which the shell starts reserving space for the drawer (`xl` = 1280px). */
 const SPLIT_MIN = 1280
 
@@ -40,7 +45,7 @@ const FIXTURES: Record<string, unknown> = {
       last_run: null,
     },
   ],
-  '/v2/runs': [],
+  '/v2/runs': FIXTURE_RUNS,
   '/v2/providers': { providers: [] },
   '/v2/secrets': { secrets: [] },
   '/v2/chat': { messages: [] },
@@ -80,6 +85,14 @@ function rect(page: Page, selector: string) {
     return r ? { x: r.x, width: r.width } : null
   }, selector)
 }
+
+/** The Inspector screen, measured with a populated timeline (never the empty
+ * state): the run rows, the timeline container, and the "load more" sentinel
+ * at the bottom of the list. */
+const CONTENT = 'main.content'
+const TIMELINE = `${CONTENT} .lib-card-body > div`
+const RUN_ROW = `${CONTENT} .lib-card-body button`
+const SENTINEL = `${CONTENT} .lib-card-body div[aria-hidden="true"]`
 
 /**
  * The drawer slides in and the shell padding transitions, so sampling once can
@@ -175,6 +188,76 @@ for (const width of WIDTHS) {
       expect(dialog, 'dialog must have a layout box').not.toBeNull()
       expect(dialog.x, 'dialog must not start left of the viewport').toBeGreaterThanOrEqual(-1)
       expect(dialog.x + dialog.width, 'dialog must not extend past the right viewport edge').toBeLessThanOrEqual(width + 1)
+      expect(await overflowPx(page), 'page must not scroll horizontally').toBeLessThanOrEqual(0)
+    })
+  })
+
+  test.describe(`Inspector timeline at ${width}px`, () => {
+    test.use({ viewport: { width, height: 800 } })
+
+    test('the populated timeline does not overflow horizontally', async ({ page }) => {
+      await mockApi(page)
+      await page.goto('/')
+      await expect(page.locator(RUN_ROW).first()).toBeVisible()
+      await expect(page.locator(SENTINEL)).toBeAttached()
+      expect(await overflowPx(page), 'page must not scroll horizontally').toBeLessThanOrEqual(0)
+    })
+
+    test('run rows stack below sm and use the two-column grid from sm up', async ({ page }) => {
+      await mockApi(page)
+      await page.goto('/')
+      const row = page.locator(RUN_ROW).first()
+      await expect(row).toBeVisible()
+      const layout = await row.evaluate((el) => {
+        const s = getComputedStyle(el)
+        return {
+          display: s.display,
+          flexDirection: s.flexDirection,
+          gridTemplateColumns: s.gridTemplateColumns,
+        }
+      })
+      // The declared layout: the time and the run stack below sm, and the row
+      // is a two-column grid (time | run) from sm up.
+      if (width < SM) {
+        expect(layout.display, 'row display below sm').toBe('flex')
+        expect(layout.flexDirection, 'rows stack below sm').toBe('column')
+      } else {
+        expect(layout.display, 'row display from sm').toBe('grid')
+        expect(layout.gridTemplateColumns.split(' ').filter((t) => t.length > 0).length, 'row grid track count').toBe(2)
+      }
+    })
+
+    test('run rows, the timeline and the sentinel fit the viewport with data on screen', async ({ page }) => {
+      await mockApi(page)
+      await page.goto('/')
+      await expect(page.locator(RUN_ROW).first()).toBeVisible()
+
+      // The timeline container: the first block of the panel body, holding every
+      // row. It must never be wider than the box the panel gave it.
+      const timelineBox = await page.locator(TIMELINE).first().boundingBox()
+      expect(timelineBox, 'the timeline must have a layout box').not.toBeNull()
+      expect(timelineBox!.x, 'the timeline must not start left of the viewport').toBeGreaterThanOrEqual(-1)
+      expect(timelineBox!.x + timelineBox!.width, 'the timeline must not extend past the right edge').toBeLessThanOrEqual(width + 1)
+
+      // No row may be pushed past the viewport: the name truncates, the badge
+      // and the duration stay fixed, so nothing hides behind a horizontal scroll.
+      const rows = page.locator(RUN_ROW)
+      for (const row of await rows.all()) {
+        const box = await row.boundingBox()
+        expect(box, 'every run row must have a layout box').not.toBeNull()
+        expect(box!.x, 'run rows must not start left of the viewport').toBeGreaterThanOrEqual(-1)
+        expect(box!.x + box!.width, 'run rows must not extend past the right edge').toBeLessThanOrEqual(width + 1)
+      }
+
+      // The "load more" sentinel sits at the bottom of the list: it must have a
+      // layout box inside the viewport once scrolled to, with data above it.
+      const sentinel = page.locator(SENTINEL)
+      await sentinel.scrollIntoViewIfNeeded()
+      const sentinelBox = await sentinel.boundingBox()
+      expect(sentinelBox, 'the load-more sentinel must have a layout box').not.toBeNull()
+      expect(sentinelBox!.x, 'the sentinel must not start left of the viewport').toBeGreaterThanOrEqual(-1)
+      expect(sentinelBox!.x + sentinelBox!.width, 'the sentinel must not extend past the right edge').toBeLessThanOrEqual(width + 1)
+
       expect(await overflowPx(page), 'page must not scroll horizontally').toBeLessThanOrEqual(0)
     })
   })

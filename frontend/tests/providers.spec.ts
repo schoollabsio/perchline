@@ -1,4 +1,5 @@
 import { type Page, expect, test } from '@playwright/test'
+import { FIXTURE_RUNS } from './fixtureRuns'
 
 // Structural responsive-layout checks for the Providers list and detail routes
 // (issue #62). No pixel/screenshot comparison: the assertions are on layout
@@ -74,7 +75,9 @@ const FIXTURES: Record<string, unknown> = {
       last_run: null,
     },
   ],
-  '/v2/runs': [],
+  // A populated runs list, so the timeline fixtures here match the ones the
+  // Inspector checks measure against (see tests/fixtureRuns.ts).
+  '/v2/runs': FIXTURE_RUNS,
   '/v2/providers': { providers: [FIXTURE_PROVIDER] },
   '/v2/providers/acme': FIXTURE_PROVIDER,
   '/v2/secrets': { secrets: [] },
