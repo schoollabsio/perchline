@@ -363,8 +363,8 @@ erDiagram
     }
 ```
 
-Run status is set exactly once at the end (`settle` / `ensureTerminal` never
-overwrites an already-terminal status). A run can be stopped explicitly via
+Run status is set exactly once at the end (the run-lifecycle owner, `runLifecycle`,
+never overwrites an already-terminal status). A run can be stopped explicitly via
 `POST /v2/runs/{id}/stop`, which cancels the run's context; the in-process path
 kills pi, the container path calls `docker kill`, and the run is marked
 `cancelled`.
