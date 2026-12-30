@@ -35,7 +35,7 @@ func operatorWithSchedule(id string, schedule map[string]any) map[string]any {
 		"max_rounds":  5,
 		"enabled":     true,
 		"schedule":    schedule,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 }
 
@@ -160,7 +160,7 @@ func TestWebhookTriggersRun(t *testing.T) {
 		"max_rounds":     5,
 		"enabled":        true,
 		"webhook_secret": "topsecret",
-		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions":    map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
 		t.Fatalf("create operator status = %d (%s)", status, body)
@@ -227,7 +227,7 @@ func TestWebhookBadSignature(t *testing.T) {
 		"max_rounds":     5,
 		"enabled":        true,
 		"webhook_secret": "topsecret",
-		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions":    map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
 		t.Fatalf("create operator status = %d", status)
@@ -258,7 +258,7 @@ func TestWebhookMissingSecret(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
 		t.Fatalf("create operator status = %d", status)

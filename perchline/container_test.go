@@ -79,7 +79,7 @@ func containerOperator() map[string]any {
 		"model":       "anthropic/claude-sonnet-4-6",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 }
 

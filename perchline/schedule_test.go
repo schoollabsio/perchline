@@ -71,7 +71,7 @@ func TestAPIOperatorSchedulePatch(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create status = %d (%s)", status, body)

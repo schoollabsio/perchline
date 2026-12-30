@@ -94,7 +94,7 @@ func TestAPIOperatorCRUD(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 
 	// Create.
@@ -190,7 +190,7 @@ func TestAPIOperatorSecretRedacted(t *testing.T) {
 		"max_rounds":     5,
 		"enabled":        true,
 		"webhook_secret": secret,
-		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions":    map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator)
 	if status != http.StatusCreated {
@@ -408,7 +408,7 @@ func TestAPIInvokeEndToEnd(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator)
 	if status != http.StatusCreated {
@@ -491,7 +491,7 @@ func TestOperatorViews(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
 		t.Fatalf("create operator status = %d", status)
@@ -632,6 +632,7 @@ func TestAPIProviderValidation(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	status, body = doJSON(t, ts, http.MethodPost, "/v2/operators", builder)
 	if status != http.StatusCreated {
@@ -740,6 +741,7 @@ func TestAPIProviderInUseErrorEnvelope(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorIn); status != http.StatusCreated {
 		t.Fatalf("create operator status = %d, want 201", status)
@@ -849,7 +851,7 @@ func TestAPIOperatorSoftDelete(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
 		t.Fatalf("create status = %d (%s)", status, body)
@@ -1152,7 +1154,7 @@ func TestAPIDelegateRun(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	base["id"] = "delegate-target"
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", base); status != http.StatusCreated {
@@ -1168,7 +1170,7 @@ func TestAPIDelegateRun(t *testing.T) {
 		"max_rounds":       5,
 		"enabled":          true,
 		"delegate_targets": []string{"delegate-target"},
-		"permissions":      map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions":      map[string]any{"net": []string{"*"}, "read": []string{}, "write": []string{}, "env": []string{}},
 	}
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", caller); status != http.StatusCreated {
 		t.Fatalf("create caller status = %d (%s)", status, body)
@@ -1229,6 +1231,7 @@ func TestAPIDelegateTargetValidation(t *testing.T) {
 	// Self-target on create -> 400.
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
 		"id": "me", "name": "Me", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "max_runtime": "30s", "enabled": true,
+		"permissions":      map[string]any{"net": []string{"*"}},
 		"delegate_targets": []string{"me"},
 	}); status != http.StatusBadRequest {
 		t.Fatalf("self-target create status = %d, want 400 (%s)", status, body)
@@ -1237,6 +1240,7 @@ func TestAPIDelegateTargetValidation(t *testing.T) {
 	// Unknown target on create -> 400.
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
 		"id": "x", "name": "X", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "max_runtime": "30s", "enabled": true,
+		"permissions":      map[string]any{"net": []string{"*"}},
 		"delegate_targets": []string{"nope"},
 	}); status != http.StatusBadRequest {
 		t.Fatalf("unknown-target create status = %d, want 400 (%s)", status, body)
@@ -1245,6 +1249,7 @@ func TestAPIDelegateTargetValidation(t *testing.T) {
 	// Valid target on create -> 201.
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
 		"id": "ok-caller", "name": "OK", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "max_runtime": "30s", "enabled": true,
+		"permissions":      map[string]any{"net": []string{"*"}},
 		"delegate_targets": []string{"real-target"},
 	}); status != http.StatusCreated {
 		t.Fatalf("valid create status = %d, want 201 (%s)", status, body)

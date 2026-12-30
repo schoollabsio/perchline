@@ -166,13 +166,14 @@ func newScheduleProbe(t *testing.T) (*Server, string) {
 	dataDir := t.TempDir()
 	st := &probeStore{
 		operators: []*Operator{{
-			ID:       "daily-digest",
-			Name:     "Daily digest",
-			Prompt:   "summarize",
-			Model:    "gpt-test",
-			Provider: "openai",
-			Enabled:  true,
-			Schedule: &Schedule{Cron: "0 9 * * *", Input: "run"},
+			ID:          "daily-digest",
+			Name:        "Daily digest",
+			Prompt:      "summarize",
+			Model:       "gpt-test",
+			Provider:    "openai",
+			Enabled:     true,
+			Permissions: Perms{Net: []string{"*"}},
+			Schedule:    &Schedule{Cron: "0 9 * * *", Input: "run"},
 		}},
 		providers: map[string]CustomProvider{
 			"openai": {BaseURL: "https://api.openai.com/v1", API: "openai-completions", APIKeyEnv: "OPENAI_API_KEY", Models: []CustomModel{{ID: "gpt-test", Name: "GPT Test"}}},

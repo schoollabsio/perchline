@@ -102,13 +102,23 @@ Create-or-update (upsert by `id`). Mirrors the YAML reconcile.
 
 Request body = an [`Operator`](#operator) object. `id` is required.
 
+The operator definition is validated by **one shared rule**, enforced the same way on
+every entry point (this route, the hot-patch route, and the proposal staging path):
+
+- `id` is required, and the write returns **400** when it is missing.
+- `name` and `prompt` must be non-empty.
+- at least one permission must be declared: an empty `permissions` object (or an absent
+  one) means the default-deny grants nothing, and the write returns **400**.
+- every `permissions.env` entry must be a valid env var name (letters, digits and
+  underscores, at most 127 characters — the rule the secrets routes enforce), otherwise
+  the write returns **400**.
+- `max_runtime` must be a parseable duration. An absent or empty `max_runtime` means
+  "unset" and resolves to the shared default `3m`, on this route as on the YAML
+  surface, so the same missing field means the same timeout everywhere.
+
 `schedule` is validated up front when present: an invalid cron expression, an invalid or
 zero/negative interval, or both set returns **400** and the operator is not created or
 updated. An empty `schedule` object is normalized to no schedule.
-
-`permissions.env` is validated the same way: every entry must be a valid env var name
-(letters, digits and underscores, at most 127 characters — the rule the secrets routes
-enforce), otherwise the write returns **400**.
 
 **404** if the id already exists but is soft-deleted (see [`DELETE`](#delete-v2operatorsid)) —
 create does not resurrect a deleted operator.
@@ -168,8 +178,13 @@ stored value (`enabled`, `prompt`, `model`, `name`, `description`, `provider`,
 (`{}`) clears the schedule. Setting a schedule validates it — an invalid cron
 expression, an invalid or zero/negative interval, or both cron and interval set
 returns **400** and leaves the stored schedule untouched. An absent `schedule`
-key preserves the stored value. A `permissions.env` entry that is not a valid env var
-name (letters, digits and underscores, at most 127 characters) returns **400**.
+key preserves the stored value. The same shared definition rule applies to the merged
+result (see [`POST`](#post-v2operators--create-or-update)): a patch that empties the
+`name`, the `prompt`, or the `permissions`, or that carries a `permissions.env` entry
+that is not a valid env var name (letters, digits and underscores, at most 127
+characters) or an unparseable `max_runtime`, returns **400** and leaves the stored
+operator untouched. An absent or empty `max_runtime` resolves to the shared default
+`3m`.
 
 ```bash
 curl -X PUT http://localhost:8080/v2/operators/digest \
@@ -450,7 +465,7 @@ The full operator definition. `provider` is optional (inferred from `model` when
 | `delegate_targets` | string[] | ids of operators this operator may call via the `delegate` tool (empty or absent = no delegation) |
 | `schedule` | object\|null | `cron` \| `interval` (+ optional scheduled `input`) |
 | `webhook_secret` | string | secret for `POST /v2/webhooks/{id}` HMAC — **never returned** (redacted from all operator responses) |
-| `max_runtime` | string | duration (`30s`); container lifetime / kill timeout |
+| `max_runtime` | string | duration (`30s`); container lifetime / kill timeout. An absent or empty value means "unset" and resolves to the shared default `3m` on both the API and YAML surfaces |
 | `max_rounds` | int | max pi agent rounds |
 | `enabled` | bool | |
 | `source` | string | `"yaml"` \| `"api"` |
@@ -475,7 +490,9 @@ The full operator definition. `provider` is optional (inferred from `model` when
 | `write` | string[] | `--allow-write=<paths>` |
 | `env` | string[] | `--allow-env=<csv>`; each entry must be a valid env var name (letters, digits and underscores, at most 127 characters) |
 
-An empty list means **no** permission in that category (deny-by-default).
+An empty list means **no** permission in that category (deny-by-default). An operator
+must declare at least one non-empty permission list: a definition whose `permissions`
+is empty (or absent) is rejected with **400** on every write path.
 
 #### Schedule
 

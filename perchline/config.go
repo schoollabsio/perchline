@@ -107,13 +107,11 @@ func (d OperatorDef) Resolve(defaults OperatorDefaults, libraries map[string]str
 		Enabled:         true,
 		Source:          SourceYAML,
 	}
-	if d.MaxRuntime != "" {
-		a.MaxRuntime = d.MaxRuntime
-	} else if defaults.MaxRuntime != "" {
-		a.MaxRuntime = defaults.MaxRuntime
-	} else {
-		a.MaxRuntime = "3m"
-	}
+	// The default policy has one owner: the per-operator value, then the
+	// config defaults section, then the shared default. The API path applies the
+	// same policy, so the same missing field means the same timeout on both
+	// surfaces.
+	a.MaxRuntime = effectiveMaxRuntime(d.MaxRuntime, defaults.MaxRuntime)
 	if d.Enabled != nil {
 		a.Enabled = *d.Enabled
 	}

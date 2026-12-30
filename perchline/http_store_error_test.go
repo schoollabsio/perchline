@@ -103,11 +103,12 @@ func TestAPIRunConflictStatusMapping(t *testing.T) {
 // prevent.
 func TestAPIOperatorConflictStatusMapping(t *testing.T) {
 	body := map[string]any{
-		"id":      "dupe",
-		"name":    "Dupe",
-		"prompt":  "p",
-		"model":   "anthropic/claude-sonnet-4-6",
-		"enabled": true,
+		"id":          "dupe",
+		"name":        "Dupe",
+		"prompt":      "p",
+		"model":       "anthropic/claude-sonnet-4-6",
+		"enabled":     true,
+		"permissions": map[string]any{"net": []string{"*"}},
 	}
 
 	// A store that honors the typed contract answers 409 with the typed

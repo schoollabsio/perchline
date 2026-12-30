@@ -95,6 +95,13 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 				return err
 			}
 		}
+		// The definition rule has one owner: staging and the direct API path
+		// enforce the same rule — name, prompt, permissions (including the
+		// env-var name rule), and max_runtime — because the answer comes from
+		// the same function call.
+		if err := ValidateOperatorDef(&a); err != nil {
+			return err
+		}
 		if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
 			return err
 		}
@@ -125,6 +132,11 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		// byte-identical logic.
 		merged, err := mergeOperatorUpdate(a, in, p.Body)
 		if err != nil {
+			return err
+		}
+		// The definition rule has one owner: the merged result is judged by the
+		// same rule the direct API path enforces, env-var names included.
+		if err := ValidateOperatorDef(merged); err != nil {
 			return err
 		}
 		if err := s.checkOperatorProviderModel(ctx, merged.Provider, merged.Model); err != nil {
