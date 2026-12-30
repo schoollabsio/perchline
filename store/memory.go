@@ -120,13 +120,25 @@ func (m *Memory) ListOperators(ctx context.Context, opts perchline.ListOpts) ([]
 	return out, nil
 }
 
+// copyProvider is the single owner of the defensive-copy rule for a stored
+// provider: the returned value shares no slice with the registry, so a caller
+// can never mutate stored state (or another entry) through it. Every provider
+// method in this file builds its value through here, so the rule is stated once.
+//
+// CustomModel is a plain struct, so the fresh backing slice is a complete copy.
+func copyProvider(p perchline.CustomProvider) perchline.CustomProvider {
+	p.Models = append([]perchline.CustomModel(nil), p.Models...)
+	return p
+}
+
+// ListProviders hands out copies, never the stored values: the registry map
+// itself is never returned, and each entry is run through copyProvider first.
 func (m *Memory) ListProviders(ctx context.Context) (map[string]perchline.CustomProvider, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make(map[string]perchline.CustomProvider, len(m.providers))
 	for name, p := range m.providers {
-		p.Models = append([]perchline.CustomModel(nil), p.Models...)
-		out[name] = p
+		out[name] = copyProvider(p)
 	}
 	return out, nil
 }
@@ -138,29 +150,31 @@ func (m *Memory) GetProvider(ctx context.Context, name string) (*perchline.Custo
 	if !ok {
 		return nil, perchline.ErrProviderNotFound
 	}
-	p.Models = append([]perchline.CustomModel(nil), p.Models...)
-	return &p, nil
+	c := copyProvider(p)
+	return &c, nil
 }
 
+// CreateProvider stores a copy: the caller keeps, and may mutate, its own value
+// without touching the registry.
 func (m *Memory) CreateProvider(ctx context.Context, name string, p perchline.CustomProvider) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.providers[name]; ok {
 		return perchline.ErrProviderConflict
 	}
-	p.Models = append([]perchline.CustomModel(nil), p.Models...)
-	m.providers[name] = p
+	m.providers[name] = copyProvider(p)
 	return nil
 }
 
+// UpdateProvider overwrites the stored entry, never an upsert: a missing name is
+// the typed sentinel and creates no entry.
 func (m *Memory) UpdateProvider(ctx context.Context, name string, p perchline.CustomProvider) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.providers[name]; !ok {
 		return perchline.ErrProviderNotFound
 	}
-	p.Models = append([]perchline.CustomModel(nil), p.Models...)
-	m.providers[name] = p
+	m.providers[name] = copyProvider(p)
 	return nil
 }
 

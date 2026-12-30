@@ -269,45 +269,58 @@ func scanOperators(rows *sql.Rows) ([]*perchline.Operator, error) {
 
 // --- providers ---
 
+// providerCols is the canonical custom_providers column list, in scanProvider's
+// expected order, mirroring operatorCols. An explicit list (not SELECT *) means
+// the provider read contract is stated once, and both read paths below build
+// their SELECT from it.
+const providerCols = "name,base_url,api,auth_header,api_key_env,models"
+
+// scanProvider is the single owner of the stored-row-to-entity mapping for the
+// provider domain, the counterpart of scanOperator and scanRun. It reads the six
+// columns in providerCols order and maps them to the domain entity.
+//
+// The registry key comes back alongside the entity: the name column keys the
+// custom_providers registry, and CustomProvider carries no field of its own to
+// hold it.
+func scanProvider(r rowScanner) (string, *perchline.CustomProvider, error) {
+	var name, baseURL, api, keyEnv, models string
+	var authHeader int
+	if err := r.Scan(&name, &baseURL, &api, &authHeader, &keyEnv, &models); err != nil {
+		return "", nil, err
+	}
+	p := &perchline.CustomProvider{
+		BaseURL: baseURL, API: api, AuthHeader: authHeader != 0, APIKeyEnv: keyEnv,
+	}
+	if err := jsonUnmarshalStrict(models, &p.Models); err != nil {
+		return "", nil, err
+	}
+	return name, p, nil
+}
+
 func (s *SQLite) ListProviders(ctx context.Context) (map[string]perchline.CustomProvider, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT name, base_url, api, auth_header, api_key_env, models FROM custom_providers ORDER BY name ASC")
+	rows, err := s.db.QueryContext(ctx, "SELECT "+providerCols+" FROM custom_providers ORDER BY name ASC")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make(map[string]perchline.CustomProvider)
 	for rows.Next() {
-		var name, baseURL, api, keyEnv, models string
-		var authHeader int
-		if err := rows.Scan(&name, &baseURL, &api, &authHeader, &keyEnv, &models); err != nil {
+		name, p, err := scanProvider(rows)
+		if err != nil {
 			return nil, err
 		}
-		p := perchline.CustomProvider{
-			BaseURL: baseURL, API: api, AuthHeader: authHeader != 0, APIKeyEnv: keyEnv,
-		}
-		if err := jsonUnmarshalStrict(models, &p.Models); err != nil {
-			return nil, err
-		}
-		out[name] = p
+		out[name] = *p
 	}
 	return out, rows.Err()
 }
 
 func (s *SQLite) GetProvider(ctx context.Context, name string) (*perchline.CustomProvider, error) {
-	query := "SELECT name, base_url, api, auth_header, api_key_env, models FROM custom_providers WHERE name=?"
-	row := s.db.QueryRowContext(ctx, query, name)
-	var n, baseURL, api, keyEnv, models string
-	var authHeader int
-	if err := row.Scan(&n, &baseURL, &api, &authHeader, &keyEnv, &models); err != nil {
-		if err == sql.ErrNoRows {
-			return nil, perchline.ErrProviderNotFound
-		}
-		return nil, err
+	row := s.db.QueryRowContext(ctx, "SELECT "+providerCols+" FROM custom_providers WHERE name=?", name)
+	_, p, err := scanProvider(row)
+	if err == sql.ErrNoRows {
+		return nil, perchline.ErrProviderNotFound
 	}
-	p := &perchline.CustomProvider{
-		BaseURL: baseURL, API: api, AuthHeader: authHeader != 0, APIKeyEnv: keyEnv,
-	}
-	if err := jsonUnmarshalStrict(models, &p.Models); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return p, nil
