@@ -43,13 +43,6 @@ func (s *Server) handleResetChat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ChatHistory{Messages: []ChatMessage{}, Proposals: []Proposal{}})
 }
 
-// writeSSE writes one SSE frame.
-func writeSSE(w http.ResponseWriter, flusher http.Flusher, event string, data any) {
-	b, _ := json.Marshal(data)
-	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
-	flusher.Flush()
-}
-
 func (s *Server) handleSendChat(w http.ResponseWriter, r *http.Request) {
 	var req chatRequest
 	body, err := io.ReadAll(r.Body)
