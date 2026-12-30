@@ -98,18 +98,18 @@ func (s *SQLite) Close() error { return s.db.Close() }
 // column was created in place (fresh schema) or appended by the migration.
 const operatorCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets"
 
+// CreateOperator stores a new operator, stamping the two timestamp columns the
+// store owns: created_at is the incoming CreatedAt when the caller supplied a
+// non-zero value (an import carrying a historical timestamp keeps it) and now
+// otherwise, and updated_at is always now.
 func (s *SQLite) CreateOperator(ctx context.Context, a *perchline.Operator) error {
-	created := a.CreatedAt
-	if created.IsZero() {
-		created = time.Now().UTC()
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	created, updated := stampOperatorTimestamps(a, time.Time{})
 	_, err := s.db.ExecContext(ctx,
 		"INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		a.ID, a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
 		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
 		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
-		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets))
+		a.Source, created.Format(time.RFC3339Nano), updated.Format(time.RFC3339Nano), ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets))
 	if err != nil {
 		// A duplicate id is the typed conflict sentinel, not a raw driver
 		// error: the API layer maps ErrOperatorConflict to 409 with the
@@ -192,18 +192,21 @@ func scanOperator(r rowScanner) (*perchline.Operator, error) {
 // ErrOperatorNotFound and creates no row. It is a plain UPDATE (not
 // INSERT OR REPLACE) so an update never silently clobbers or materializes
 // state, matching the memory store's contract.
+//
+// created_at is write-once, so the column is left out of the statement entirely
+// and the value already on file survives every update: no incoming value can move
+// it, a zero included rather than being normalized to now. updated_at is the one
+// timestamp an update writes, and the helper is the single place that rule lives.
 func (s *SQLite) UpdateOperator(ctx context.Context, a *perchline.Operator) error {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	created := a.CreatedAt
-	if created.IsZero() {
-		created = time.Now().UTC()
-	}
+	// An update writes only updated_at, so the created half of the pair is the
+	// value on file and is not computed again here.
+	_, updated := stampOperatorTimestamps(a, time.Time{})
 	res, err := s.db.ExecContext(ctx,
-		"UPDATE agents SET name=?,description=?,prompt=?,model=?,provider=?,model_opts=?,permissions=?,imports=?,schedule=?,webhook_secret=?,max_runtime=?,max_rounds=?,enabled=?,source=?,created_at=?,updated_at=?,deleted_at=?,delegate_targets=? WHERE id=?",
+		"UPDATE agents SET name=?,description=?,prompt=?,model=?,provider=?,model_opts=?,permissions=?,imports=?,schedule=?,webhook_secret=?,max_runtime=?,max_rounds=?,enabled=?,source=?,updated_at=?,deleted_at=?,delegate_targets=? WHERE id=?",
 		a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
 		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
 		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
-		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets), a.ID)
+		a.Source, updated.Format(time.RFC3339Nano), ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets), a.ID)
 	if err != nil {
 		return err
 	}

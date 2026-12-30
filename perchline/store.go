@@ -78,6 +78,14 @@ type RunQuery struct {
 // the by-id lookups still return it and its runs, while the listing methods
 // hide it: ListOperators drops deleted operators and ListRuns drops the runs of
 // a deleted operator.
+//
+// The two timestamps are store-owned metadata, and every implementation stamps
+// them the same way. created_at is write-once: CreateOperator takes the incoming
+// CreatedAt when it is non-zero (an import with a historical timestamp keeps it)
+// and now otherwise, and UpdateOperator never rewrites it, so the creation time
+// on file survives every update whatever the incoming record carries. updated_at
+// is the current time on every write: create, update, and soft delete alike. A
+// record a store wrote therefore never carries a zero created_at or updated_at.
 type OperatorStore interface {
 	// CreateOperator stores a new operator under the given id. A duplicate id is
 	// ErrOperatorConflict on every implementation, and a rejected create never
@@ -89,7 +97,8 @@ type OperatorStore interface {
 	// UpdateOperator is an update, never an upsert: a missing id is
 	// ErrOperatorNotFound and no row is created. The incoming record replaces
 	// the stored one in full, the delete marker included — an update carrying a
-	// nil DeletedAt clears it.
+	// nil DeletedAt clears it. The creation time is the one field an update may
+	// not change: the stored created_at survives and updated_at moves to now.
 	UpdateOperator(ctx context.Context, a *Operator) error
 	// DeleteOperator soft-deletes the operator: the record and its runs stay in
 	// the store, hidden from the listing methods. A second delete on the same id

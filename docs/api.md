@@ -454,8 +454,8 @@ The full operator definition. `provider` is optional (inferred from `model` when
 | `max_rounds` | int | max pi agent rounds |
 | `enabled` | bool | |
 | `source` | string | `"yaml"` \| `"api"` |
-| `created_at` | string | RFC 3339 UTC |
-| `updated_at` | string | RFC 3339 UTC |
+| `created_at` | string | RFC 3339 UTC — stamped on create, and an update never rewrites it |
+| `updated_at` | string | RFC 3339 UTC — stamped on every write (create, update, soft delete) |
 | `deleted_at` | string\|null | set when the operator has been soft-deleted (see `DELETE`); absent otherwise |
 
 #### ModelOpts
