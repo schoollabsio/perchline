@@ -5,25 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-)
 
-// LaunchConfig describes how to spawn pi for one invocation.
-type LaunchConfig struct {
-	Binary       string   // path to pi binary (or "pi" on PATH)
-	Args         []string // full argument list
-	Env          []string // extra environment (merged over os.Environ by caller)
-	Dir          string   // working directory (the agent workspace)
-	Extension    string   // path to the deno_run.ts extension to load
-	SessionDir   string   // pi session/state dir (the agent's .pi dir)
-	Provider     string   // optional provider override
-	Model        string   // optional model override
-	SystemPrompt string   // optional system prompt (agent instructions)
-}
+	"github.com/schoollabsio/perchline/piwire"
+)
 
 // StartProcess spawns pi and returns a ready Client. The Client owns the process:
 // Kill stops it, Wait reaps it. Neither the process nor its pipes escape this
 // module, so callers drive pi through the rpc protocol alone.
-func StartProcess(cfg LaunchConfig) (*Client, error) {
+func StartProcess(cfg piwire.LaunchConfig) (*Client, error) {
 	args := append([]string{"--mode", "rpc", "--no-extensions"}, cfg.Args...)
 	if cfg.Extension != "" {
 		args = append(args, "-e", cfg.Extension)

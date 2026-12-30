@@ -20,6 +20,9 @@ import (
 var fakepiBin string
 
 func TestMain(m *testing.M) {
+	// The tests drive pi through the same seam production uses: the adapter-backed
+	// launcher installed as the domain default (see adapterPiLauncher).
+	perchline.SetPiLauncher(adapterPiLauncher{})
 	dir, err := os.MkdirTemp("", "perchline-fakepi-*")
 	if err != nil {
 		panic(err)

@@ -46,7 +46,7 @@ func cmdRun(args []string) error {
 	if err := st.CreateOperator(context.Background(), a); err != nil {
 		return err
 	}
-	srv, err := perchline.New(perchline.Options{Store: st, PiBinary: *cf.piBin, DenoBinary: *cf.denoBin})
+	srv, err := perchline.New(perchline.Options{Store: st, PiBinary: *cf.piBin, DenoBinary: *cf.denoBin, PiLauncher: piProcessLauncher{}})
 	if err != nil {
 		return err
 	}

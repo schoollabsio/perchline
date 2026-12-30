@@ -34,7 +34,7 @@ type Options struct {
 	DockerBinary string            // docker binary path (default "docker")
 	Launcher     ContainerLauncher // injectable for tests
 	// PiLauncher starts the pi sidecar for the in-process execution path.
-	// Nil means the default (piadapter-backed) launcher.
+	// Nil means the launcher the wiring layer installed via SetPiLauncher.
 	PiLauncher PiLauncher
 	// ReaperInterval is how often the container reaper scans for runs whose
 	// status is terminal but whose container is still running (default
@@ -181,10 +181,14 @@ func New(opts Options) (*Server, error) {
 			s.logCloser = fl
 		}
 	}
-	// The pi sidecar launcher is injectable; the default spawns pi in-process.
+	// The pi sidecar launcher is injectable; the fallback is the launcher the
+	// wiring layer installed via SetPiLauncher.
 	piLauncher := opts.PiLauncher
 	if piLauncher == nil {
-		piLauncher = newPiLauncher()
+		piLauncher = defaultPiLauncher
+	}
+	if piLauncher == nil {
+		return nil, errNoPiLauncher
 	}
 
 	s.exec = &executor{

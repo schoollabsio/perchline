@@ -56,6 +56,7 @@ func cmdServe(args []string) error {
 		PiBinary:     *cf.piBin,
 		DenoBinary:   *cf.denoBin,
 		Store:        st,
+		PiLauncher:   piProcessLauncher{},
 		LogDir:       filepath.Join(*cf.dataDir, "logs"),
 		Execution:    *ef.execution,
 		Image:        *ef.image,

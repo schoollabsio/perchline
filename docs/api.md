@@ -682,7 +682,7 @@ Development: `npm run dev` in `frontend/` starts the Vite dev server on `:5173` 
 ## References
 
 - **Architecture (control/execution planes, container runtime):** [`docs/architecture.md`](architecture.md)
-- **pi 0.84.2 rpc protocol** that drives the event stream: `piadapter/protocol.go`
+- **pi 0.84.2 rpc protocol** that drives the event stream: `piwire/protocol.go`
 - **Route wiring:** `perchline/http.go` (`Handler`) · UI serving: `perchline/ui.go`
 - **Frontend build:** `frontend/` (React + Vite + Tailwind 4, see `frontend/README.md`)
 - **Domain models:** `perchline/agent.go`, `perchline/store.go`, `perchline/perchline.go`

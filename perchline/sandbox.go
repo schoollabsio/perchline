@@ -37,12 +37,14 @@ type StreamRecord struct {
 // it needs no store or hub; it is the entry point for the container runner
 // (cmd/sandbox), which streams events to stdout. dataDir is where the runner
 // writes the per-operator workspace and pi config inside the container. It
-// returns the terminal run (also delivered via finish).
+// returns the terminal run (also delivered via finish). The sidecar is started by
+// the default launcher the wiring layer installed (see SetPiLauncher); without
+// one the run settles as an error.
 func RunOperator(ctx context.Context, dataDir, piBinary, denoBinary string, a *Operator, r *Run,
 	providers map[string]CustomProvider,
 	emit func(*RunEvent), finish func(*Run)) *Run {
 	var final *Run
-	e := &executor{dataDir: dataDir, piBinary: piBinary, denoBinary: denoBinary, pi: newPiLauncher()}
+	e := &executor{dataDir: dataDir, piBinary: piBinary, denoBinary: denoBinary, pi: defaultPiLauncher}
 	e.drive(ctx, a, r, providers,
 		emit,
 		func(fr *Run) { final = fr; finish(fr) },

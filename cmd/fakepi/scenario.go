@@ -3,7 +3,7 @@
 // exercise the full executor without making LLM calls.
 //
 // It reads JSONL commands on stdin and writes JSONL responses/events on
-// stdout, framed per piadapter/protocol.go: records are split on '\n'.
+// stdout, framed per piwire/protocol.go: records are split on '\n'.
 // When it receives a "prompt" command it answers with a response envelope,
 // then replays the events from a scenario file (one per invocation),
 // then exits. Without -scenario it replays a tiny built-in scenario so
