@@ -35,8 +35,8 @@ export interface GridCardProps {
 
 /**
  * Grid — the card grid wrapper. The class list defaults to the shared grid; a
- * screen that needs different column behavior (the providers grid, which drops
- * to one column at phone widths and uses the standard breakpoints) passes its
+ * screens that need different column behavior (the operators and providers grids)
+ * drop to one column at phone widths and use the standard breakpoints, passing their
  * own utility classes instead.
  */
 export function Grid({ children, className = 'ag-grid' }: { children: ReactNode; className?: string }) {
