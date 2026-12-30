@@ -4,49 +4,19 @@ import { errMessage } from '../lib/errors'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { secretBadge, secretStatLabels, secretStatValue } from '../lib/secrets'
-import { stampOf } from '../lib/format'
-import { Avatar } from '../components/library/Avatar'
+import { countLabel, stampOf } from '../lib/format'
 import { navigate } from '../lib/router'
 import { SecretForm } from '../components/SecretForm'
 import { Badge } from '../components/Badge'
-
-/* ---- page styling ----
- * The banner, the two-column facts layout, the inline edit area and the reset
- * confirmation are styled entirely with utilities: below md the banner stacks
- * (avatar on top, then the title block, then the controls) and the facts
- * column sits above the main column, so every control fits the viewport at
- * phone widths. From md up the banner is the three-column grid and the layout
- * is the two-column facts/sidebar arrangement. Shared rules (.btn-ghost,
- * .btn-danger, .content, .back-link) are untouched; only this screen's
- * markup changed. */
-
-/** The banner: dark face, avatar + title block + controls. */
-const bannerCls =
-  'flex flex-col gap-4 border-b border-line bg-bg-2 px-4 py-4 md:grid md:grid-cols-[48px_minmax(0,1fr)_auto] md:items-center md:gap-[18px] md:px-[22px] md:py-[18px]'
-
-/** The small uppercase eyebrow above the title. */
-const kickerCls = 'mb-[5px] font-mono text-[9.5px] font-bold uppercase tracking-[0.18em] text-accent'
-
-/** The title block under the banner kicker. */
-const titleCls = 'm-0 mb-0.5 break-words font-mono text-[18px] font-medium tracking-[0.02em] text-bright'
-
-/** The last-updated line under the title. */
-const idLineCls = 'mt-[5px] break-words font-mono text-[11px] tracking-[0.04em] text-dim'
-
-/** The banner controls: buttons on top, badge below, right-aligned. */
-const actionsCls = 'flex shrink-0 flex-col items-start gap-2.5 md:items-end'
-
-/** The section head row inside the main column (title + count). */
-const sectionHeadCls = 'flex flex-wrap items-center gap-2.5 px-[18px] py-3.5'
-
-/** The section title face. */
-const sectionTitleCls = 'font-display text-[15px] font-medium text-bright'
-
-/** The section count face. */
-const sectionCountCls = 'ml-auto font-mono text-[9.5px] uppercase tracking-[0.12em] text-dim'
-
-/** One facts row in the sidebar. */
-const factCls = 'min-w-0 border-t border-line px-[18px] py-[14px] first:border-t-0'
+import {
+  DetailPage,
+  DetailHead,
+  DetailLayout,
+  DetailFact,
+  DetailSection,
+  DetailEditArea,
+  DetailCard,
+} from '../components/DetailPage'
 
 export function SecretDetail({ secretName }: { secretName: string }) {
   const [editing, setEditing] = useState(false)
@@ -90,35 +60,16 @@ export function SecretDetail({ secretName }: { secretName: string }) {
   const [discBg, discFg] = avatarPalette(secretName)
 
   return (
-    <main className="content">
-      <button type="button" className="back-link" onClick={() => navigate('/secrets')}>
-        ← Back to secrets
-      </button>
-
-      {error && (
-        <div
-          className="rounded-md border border-[rgba(255,122,122,0.35)] bg-[rgba(255,122,122,0.08)] px-3.5 py-[11px] text-[12.5px] font-semibold text-err"
-          role="alert"
-        >
-          {error}
-        </div>
-      )}
-
-      {!secret && !error && (
-        <div className="px-0.5 py-1.5 font-mono text-[10.5px] tracking-[0.06em] text-dim">loading secret…</div>
-      )}
-
+    <DetailPage to="/secrets" label="secrets" noun="secret" error={error} loading={!secret}>
       {secret && (
-        <div className="overflow-hidden rounded-[10px] border border-line bg-panel">
-          <div className={bannerCls}>
-            <Avatar letter={avatarLetter(secret.name)} color={discBg} fg={discFg} size="lg" />
-            <div className="min-w-0">
-              <div className={kickerCls}>Secret</div>
-              <h1 className={titleCls}>{secret.name}</h1>
-              <div className={idLineCls}>last updated {stampOf(secret.updated_at)}</div>
-            </div>
-            <div className={actionsCls}>
-              <div className="flex flex-wrap items-center justify-start gap-2.5 md:justify-end">
+        <DetailCard>
+          <DetailHead
+            avatar={{ letter: avatarLetter(secret.name), color: discBg, fg: discFg }}
+            kicker="Secret"
+            title={secret.name}
+            subtitle={`last updated ${stampOf(secret.updated_at)}`}
+            actions={
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
                 {editing ? (
                   <button type="button" className="btn-ghost" onClick={() => setEditing(false)}>
                     Cancel
@@ -136,12 +87,12 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                   </>
                 )}
               </div>
-              <Badge kind={badgeKind}>{badgeText}</Badge>
-            </div>
-          </div>
+            }
+            status={<Badge kind={badgeKind}>{badgeText}</Badge>}
+          />
 
           {editing ? (
-            <div className="flex flex-col p-[18px]">
+            <DetailEditArea>
               <SecretForm
                 secret={secret}
                 onSaved={() => {
@@ -150,7 +101,7 @@ export function SecretDetail({ secretName }: { secretName: string }) {
                 }}
                 onCancel={() => setEditing(false)}
               />
-            </div>
+            </DetailEditArea>
           ) : confirmingReset ? (
             <div className="flex flex-col gap-[11px] p-[18px]">
               <p className="m-0 max-w-[560px] text-[13px] leading-[1.55] text-text">
@@ -168,64 +119,49 @@ export function SecretDetail({ secretName }: { secretName: string }) {
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-[220px_minmax(0,1fr)]">
-              <aside className="flex min-w-0 flex-col border-b border-line md:border-b-0 md:border-r">
-                <div className={factCls}>
-                  <div className="mb-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-dim">Source</div>
-                  <div className="truncate text-[13px] font-semibold text-bright">{badgeText}</div>
-                </div>
-                <div className={factCls}>
-                  <div className="mb-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-dim">{secretStatLabels.fromEnv}</div>
-                  <div className="truncate font-mono text-[11px] font-semibold text-bright">{secretStatValue(secret, 'fromEnv')}</div>
-                </div>
-                <div className={factCls}>
-                  <div className="mb-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-dim">{secretStatLabels.manual}</div>
-                  <div className="truncate font-mono text-[11px] font-semibold text-bright">{secretStatValue(secret, 'manual')}</div>
-                </div>
-                <div className={factCls}>
-                  <div className="mb-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-dim">Last updated</div>
-                  <div className="truncate text-[13px] font-semibold text-bright">{stampOf(secret.updated_at)}</div>
-                </div>
-              </aside>
-              <div className="flex min-w-0 flex-col">
-                <div className={sectionHeadCls}>
-                  <span className={sectionTitleCls}>Referenced by</span>
-                  <span className={sectionCountCls}>
-                    {referencedBy.length > 0 ? `${referencedBy.length} operator${referencedBy.length === 1 ? '' : 's'}` : 'none'}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-start gap-2.5 border-b border-line px-[18px] py-[13px]">
-                  {referencedBy.length > 0 ? (
-                    referencedBy.map((id) => (
-                      <span
-                        key={id}
-                        className="max-w-full break-words rounded-full border border-line bg-panel-2 px-3 py-[5px] text-center font-mono text-[11px] font-semibold text-bright"
-                      >
-                        {id}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="rounded-lg border border-[rgba(108,169,168,0.3)] bg-[rgba(108,169,168,0.12)] px-2.5 py-1 font-mono text-[10px] font-semibold text-accent-2">
-                      —
+            <DetailLayout
+              facts={
+                <>
+                  <DetailFact label="Source">{badgeText}</DetailFact>
+                  <DetailFact label={secretStatLabels.fromEnv} mono>
+                    {secretStatValue(secret, 'fromEnv')}
+                  </DetailFact>
+                  <DetailFact label={secretStatLabels.manual} mono>
+                    {secretStatValue(secret, 'manual')}
+                  </DetailFact>
+                  <DetailFact label="Last updated">{stampOf(secret.updated_at)}</DetailFact>
+                </>
+              }
+            >
+              <DetailSection title="Referenced by" count={countLabel(referencedBy.length, 'operator')}>
+                {referencedBy.length > 0 ? (
+                  referencedBy.map((id) => (
+                    <span
+                      key={id}
+                      className="max-w-full break-words rounded-full border border-line bg-panel-2 px-3 py-[5px] text-center font-mono text-[11px] font-semibold text-bright"
+                    >
+                      {id}
                     </span>
-                  )}
+                  ))
+                ) : (
+                  <span className="rounded-lg border border-[rgba(108,169,168,0.3)] bg-[rgba(108,169,168,0.12)] px-2.5 py-1 font-mono text-[10px] font-semibold text-accent-2">
+                    —
+                  </span>
+                )}
+              </DetailSection>
+
+              <DetailSection title="Notes" variant="block" last>
+                <div className="whitespace-pre-wrap break-words font-sans text-[11.5px] leading-[1.7] text-text">
+                  Environment values are seeded once at boot. A manual value overrides the environment — pick
+                  Override to set one, Reset to fall back. Values are never displayed or returned by the API.
+                  Operators see this secret only if they declare it in permissions.env — the key env var of
+                  their provider is always passed through.
                 </div>
-                <div className={sectionHeadCls}>
-                  <span className={sectionTitleCls}>Notes</span>
-                </div>
-                <div className="min-h-5 border-b border-line px-[18px] py-3.5">
-                  <div className="whitespace-pre-wrap break-words font-sans text-[11.5px] leading-[1.7] text-text">
-                    Environment values are seeded once at boot. A manual value overrides the environment — pick
-                    Override to set one, Reset to fall back. Values are never displayed or returned by the API.
-                    Operators see this secret only if they declare it in permissions.env — the key env var of
-                    their provider is always passed through.
-                  </div>
-                </div>
-              </div>
-            </div>
+              </DetailSection>
+            </DetailLayout>
           )}
-        </div>
+        </DetailCard>
       )}
-    </main>
+    </DetailPage>
   )
 }
