@@ -57,11 +57,17 @@ export default function App() {
                 : 'notfound'
 
   return (
-    <div className={chatOpen ? 'shell has-chat' : 'shell'}>
+    <div
+      className={`flex h-screen min-h-0 flex-col transition-[padding] ${chatOpen ? 'xl:pr-[420px]' : ''}`}
+    >
       {route !== 'library' && (
         <Topbar onMessage={route === 'inspector' ? () => setSendOpen(true) : undefined} onChat={() => setChatOpen(true)} />
       )}
-      <ChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} />
+      <ChatDrawer
+        open={chatOpen}
+        onClose={() => setChatOpen(false)}
+        escapeEnabled={!sendOpen}
+      />
       <SendMessageDialog
         open={sendOpen}
         onClose={() => setSendOpen(false)}

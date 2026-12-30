@@ -91,6 +91,32 @@ function parseDelegateTargets(raw: string): { targets: string[] } {
   return { targets }
 }
 
+/* ---- form styling ----
+ * The form is styled entirely with utilities: field labels are small uppercase
+ * mono eyebrows over the control, and every row is a plain grid that collapses
+ * from two columns to one below md, so each field fits the viewport at phone
+ * widths without a stylesheet media query. */
+
+/** The field label: the small uppercase caption above a control. */
+const labelCls = 'flex flex-col gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.12em] text-dim'
+
+/** The control itself: dark input face, accent focus ring. Callers append the
+ *  font family (`font-sans` or `font-mono`) so exactly one face is emitted. */
+const controlBase =
+  'w-full box-border rounded-md border border-line bg-bg-2 px-[11px] py-[9px] text-[12.5px] text-bright outline-none transition-[border-color,box-shadow] duration-150 focus:border-accent focus:shadow-[0_0_0_3px_rgba(178,237,223,0.14)]'
+
+/** Data fields (ids, durations, env names, cron) render in the mono face. */
+const monoInput = `${controlBase} font-mono`
+
+/** A two-field row: one column below md, two from md up. */
+const rowCls = 'grid grid-cols-1 gap-3 md:grid-cols-2'
+
+/** The small uppercase section captions (Status, Schedule). */
+const captionCls = 'font-mono text-[9px] uppercase tracking-[0.12em] text-dim'
+
+const modeBtnBase =
+  'cursor-pointer rounded-md border bg-transparent px-[13px] py-1.5 font-mono text-[9.5px] uppercase tracking-[0.1em] transition-colors duration-150'
+
 export function OperatorForm({
   operator,
   providers,
@@ -190,28 +216,52 @@ export function OperatorForm({
     })
   }
 
+  /** One segmented-control button for the schedule mode picker. */
+  const modeButton = (mode: 'none' | 'cron' | 'interval') => {
+    const active = form.scheduleMode === mode
+    return `${modeBtnBase} ${
+      active
+        ? 'border-[rgba(178,237,223,0.35)] bg-[rgba(178,237,223,0.16)] text-accent'
+        : 'border-line-2 text-dim hover:border-dim hover:text-text'
+    }`
+  }
+
   return (
-    <div className="agent-form">
+    <div className="flex flex-col gap-[11px]">
       {isCreate && (
-        <label>
+        <label className={labelCls}>
           ID
-          <input value={form.id} onChange={(e) => set('id', e.target.value)} placeholder="my-operator" className="mono" />
+          <input
+            value={form.id}
+            onChange={(e) => set('id', e.target.value)}
+            placeholder="my-operator"
+            className={monoInput}
+          />
         </label>
       )}
-      <div className="agent-form-row">
-        <label>
+      <div className={rowCls}>
+        <label className={labelCls}>
           Name
-          <input value={form.name} onChange={(e) => set('name', e.target.value)} />
+          <input value={form.name} onChange={(e) => set('name', e.target.value)} className={`${controlBase} font-sans`} />
         </label>
-        <label>
+        <label className={labelCls}>
           Model
-          <input value={form.model} onChange={(e) => set('model', e.target.value)} placeholder="provider/model-id" />
+          <input
+            value={form.model}
+            onChange={(e) => set('model', e.target.value)}
+            placeholder="provider/model-id"
+            className={`${controlBase} font-sans`}
+          />
         </label>
       </div>
-      <div className="agent-form-row">
-        <label>
+      <div className={rowCls}>
+        <label className={labelCls}>
           Provider
-          <select value={form.provider} onChange={(e) => set('provider', e.target.value)}>
+          <select
+            value={form.provider}
+            onChange={(e) => set('provider', e.target.value)}
+            className={`${controlBase} cursor-pointer font-sans`}
+          >
             <option value="">(inferred from model)</option>
             <optgroup label="Built-in">
               {BUILTIN_PROVIDERS.map((name) => (
@@ -232,38 +282,49 @@ export function OperatorForm({
               )}
           </select>
         </label>
-        <div className="agent-form-status">
-          <span className="agent-form-caption">Status</span>
-          <label className="agent-enabled">
-            <input type="checkbox" checked={form.enabled} onChange={(e) => set('enabled', e.target.checked)} />
+        <div className="flex flex-col gap-1.5">
+          <span className={captionCls}>Status</span>
+          <label className="flex cursor-pointer flex-row items-center gap-2 text-[13px] font-semibold normal-case tracking-[0.03em] text-text">
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              onChange={(e) => set('enabled', e.target.checked)}
+              className="size-4 shrink-0 accent-accent"
+            />
             <span>Enabled</span>
           </label>
         </div>
       </div>
-      <label>
+      <label className={labelCls}>
         Description
-        <input value={form.description} onChange={(e) => set('description', e.target.value)} />
+        <input value={form.description} onChange={(e) => set('description', e.target.value)} className={`${controlBase} font-sans`} />
       </label>
-      <div className="agent-form-row">
-        <label>
+      <div className={rowCls}>
+        <label className={labelCls}>
           Max runtime
-          <input value={form.max_runtime} onChange={(e) => set('max_runtime', e.target.value)} placeholder="30s" />
+          <input
+            value={form.max_runtime}
+            onChange={(e) => set('max_runtime', e.target.value)}
+            placeholder="30s"
+            className={`${controlBase} font-sans`}
+          />
         </label>
-        <label>
+        <label className={labelCls}>
           Max rounds
-          <input type="number" min="1" value={form.max_rounds} onChange={(e) => set('max_rounds', e.target.value)} />
+          <input
+            type="number"
+            min="1"
+            value={form.max_rounds}
+            onChange={(e) => set('max_rounds', e.target.value)}
+            className={`${controlBase} font-sans`}
+          />
         </label>
       </div>
-      <div className="agent-form-schedule">
-        <span className="agent-form-caption">Schedule</span>
-        <div className="agent-schedule-modes">
+      <div className="flex flex-col gap-2 pt-0.5">
+        <span className={captionCls}>Schedule</span>
+        <div className="flex flex-wrap gap-1.5">
           {(['none', 'cron', 'interval'] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              className={`agent-schedule-mode${form.scheduleMode === mode ? ' active' : ''}`}
-              onClick={() => set('scheduleMode', mode)}
-            >
+            <button key={mode} type="button" className={modeButton(mode)} onClick={() => set('scheduleMode', mode)}>
               {mode === 'none' ? 'None' : mode === 'cron' ? 'Cron' : 'Interval'}
             </button>
           ))}
@@ -273,7 +334,7 @@ export function OperatorForm({
             value={form.cron}
             onChange={(e) => set('cron', e.target.value)}
             placeholder="0 0 * * * (5-field cron)"
-            className="mono"
+            className={monoInput}
           />
         )}
         {form.scheduleMode === 'interval' && (
@@ -281,7 +342,7 @@ export function OperatorForm({
             value={form.interval}
             onChange={(e) => set('interval', e.target.value)}
             placeholder="5m (Go duration)"
-            className="mono"
+            className={monoInput}
           />
         )}
         {form.scheduleMode !== 'none' && (
@@ -289,38 +350,44 @@ export function OperatorForm({
             value={form.scheduleInput}
             onChange={(e) => set('scheduleInput', e.target.value)}
             placeholder="Run input (optional)"
+            className={`${controlBase} font-sans`}
           />
         )}
       </div>
-      <label>
+      <label className={labelCls}>
         Env vars
         <input
           value={form.env}
           onChange={(e) => set('env', e.target.value)}
           placeholder="GITHUB_TOKEN, OPENAI_API_KEY"
-          className="mono"
+          className={monoInput}
         />
-        <span className="agent-form-help">
+        <span className="font-sans text-[11.5px] normal-case leading-[1.55] tracking-[0.02em] text-dim">
           Comma-separated environment variable names available to the run. Values come from the server's environment — nothing here stores secrets.
         </span>
       </label>
-      <label>
+      <label className={labelCls}>
         Prompt
-        <textarea rows={3} value={form.prompt} onChange={(e) => set('prompt', e.target.value)} />
+        <textarea
+          rows={3}
+          value={form.prompt}
+          onChange={(e) => set('prompt', e.target.value)}
+          className={`${controlBase} font-sans min-h-[72px] resize-y leading-[1.55]`}
+        />
       </label>
-      <label>
+      <label className={labelCls}>
         Delegate targets
         <input
           value={form.delegateTargets}
           onChange={(e) => set('delegateTargets', e.target.value)}
           placeholder="other-operator, another-operator"
-          className="mono"
+          className={monoInput}
         />
-        <span className="agent-form-help">
+        <span className="font-sans text-[11.5px] normal-case leading-[1.55] tracking-[0.02em] text-dim">
           Comma-separated operator ids this operator may call via the delegate tool (runs recorded as "delegate"). Each target must exist and not be deleted; an operator cannot delegate to itself.
         </span>
       </label>
-      {error && <div className="agent-form-error">{error}</div>}
+      {error && <div className="font-mono text-[10.5px] tracking-[0.03em] text-err">{error}</div>}
       <FormFooter
         saving={saving}
         isCreate={isCreate}
