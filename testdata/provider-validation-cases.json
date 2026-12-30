@@ -1,0 +1,527 @@
+{
+  "description": "The shared contract for the provider-entry rules. Each case is one provider entry an operator could submit, plus the one answer both validators must give for it. The Go side (perchline/custom_provider.go) and the client side (frontend/src/lib/providerEntry.ts) each read this file and assert their own validator agrees, so a rule that changes on one side without the other fails the suite. Change the rules in both files and the cases here together: a case that disagrees with a validator is a bug in that validator.",
+  "catalog": {
+    "providers": [
+      "anthropic",
+      "openai",
+      "gemini",
+      "google",
+      "openrouter"
+    ],
+    "apiTypes": [
+      "openai-completions",
+      "openai-responses",
+      "anthropic-messages",
+      "google-generative-ai"
+    ]
+  },
+  "cases": [
+    {
+      "id": "canonical-entry",
+      "expect": "accept",
+      "rule": "A well-formed entry: a lowercase name that is not built-in, an HTTPS base URL, a catalogued API type, a valid env var name, and two distinct model ids.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large",
+            "name": "Radiance Large"
+          },
+          {
+            "id": "radiance-fast",
+            "name": "Radiance Fast"
+          }
+        ]
+      }
+    },
+    {
+      "id": "minimal-entry",
+      "expect": "accept",
+      "rule": "The smallest accepted entry: an HTTP base URL, a catalogued API type, a valid env var name, and one model id.",
+      "entry": {
+        "name": "titan",
+        "base_url": "http://titan/radiance/v1",
+        "api": "anthropic-messages",
+        "api_key_env": "TITAN_KEY",
+        "models": [
+          {
+            "id": "titan-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "api-type-mixed-case",
+      "expect": "accept",
+      "rule": "An API type that differs from a catalogued entry only in case is accepted: both validators trim, lowercase, then match, so \"OpenAI-Completions\" names openai-completions.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "OpenAI-Completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "api-type-padded",
+      "expect": "accept",
+      "rule": "Surrounding whitespace is ignored on every field, so a padded entry matches the catalog the same way an unpadded one does.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "  https://radiance.example.com/v1  ",
+        "api": "  openai-responses  ",
+        "api_key_env": "  RADIANCE_API_KEY  ",
+        "models": [
+          {
+            "id": "  radiance-large  "
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-url-mixed-case-scheme",
+      "expect": "accept",
+      "rule": "The scheme check is case-insensitive: HTTPS and https name the same scheme.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "HTTPS://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "api-key-env-lowercase",
+      "expect": "accept",
+      "rule": "Case is not part of the env var name rule, so a lowercase name is as valid as an uppercase one.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "radiance_api_key",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "name-at-max-length",
+      "expect": "accept",
+      "rule": "A name of exactly the maximum length is acceptable: the cap is 64 characters, so the 64th character is still allowed.",
+      "entry": {
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "name-all-allowed-characters",
+      "expect": "accept",
+      "rule": "Every character the rule allows is allowed: lowercase letters, digits, dots, dashes and underscores.",
+      "entry": {
+        "name": "a.b_c-d.1",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "duplicate-model-ids-differ-only-in-case",
+      "expect": "accept",
+      "rule": "Model ids are matched exactly, unlike API types: \"radiance-large\" and \"Radiance-large\" are two ids, so the entry is accepted.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          },
+          {
+            "id": "Radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "name-empty",
+      "expect": "reject",
+      "rule": "A name is required: an entry has to be findable by the string an operator writes in its provider field.",
+      "entry": {
+        "name": "",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "name-over-max-length",
+      "expect": "reject",
+      "rule": "A name over the cap is rejected: the 65th character is one too many.",
+      "entry": {
+        "name": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "name-uppercase",
+      "expect": "reject",
+      "rule": "The character rule runs before the membership check and allows lowercase only, so an uppercase name is rejected.",
+      "entry": {
+        "name": "Radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "case-variant-built-in-name",
+      "expect": "reject",
+      "rule": "A built-in name is rejected whether it is written in lower case or in mixed case: the character rule is checked first, so both \"openai\" and \"OpenAI\" are refused.",
+      "entry": {
+        "name": "OpenAI",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "built-in-name-exact",
+      "expect": "reject",
+      "rule": "An exact built-in name is refused: the registry is for custom providers, and naming a built-in would shadow it.",
+      "entry": {
+        "name": "anthropic",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "built-in-alias-name",
+      "expect": "reject",
+      "rule": "An alias counts as a built-in name: \"google\" resolves to the same built-in provider as \"gemini\", so it is refused too.",
+      "entry": {
+        "name": "google",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "name-with-space",
+      "expect": "reject",
+      "rule": "A space is not an allowed character, so a two-word name is rejected.",
+      "entry": {
+        "name": "my provider",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "name-with-slash",
+      "expect": "reject",
+      "rule": "A slash is not an allowed character: the name is a plain string, not a path.",
+      "entry": {
+        "name": "acme/large",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-url-empty",
+      "expect": "reject",
+      "rule": "A base URL is required: without it there is nothing to call.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-url-missing-scheme",
+      "expect": "reject",
+      "rule": "A base URL without a scheme is rejected: \"radiance.example.com/v1\" is not a URL.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-url-wrong-scheme",
+      "expect": "reject",
+      "rule": "Only http and https are base URLs: ftp is a different scheme and is not accepted.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "ftp://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "api-empty",
+      "expect": "reject",
+      "rule": "An API type is required: it names the contract pi uses to talk to the provider.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "api-unknown",
+      "expect": "reject",
+      "rule": "An API type outside the catalog is rejected: pi could not honour it.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-chat",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "api-unknown-mixed-case",
+      "expect": "reject",
+      "rule": "Case is folded before the membership check, so a genuinely unknown API type is rejected even when it is well shaped: \"OpenAI-Chat\" is not openai-completions under any casing.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "OpenAI-Chat",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "api-key-env-empty",
+      "expect": "reject",
+      "rule": "An env var name is required: it is the only way the entry says where its key lives.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "api-key-env-malformed",
+      "expect": "reject",
+      "rule": "An env var name may not start with a digit: \"1ACME_KEY\" is not a valid name.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "1ACME_KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "api-key-env-too-long",
+      "expect": "reject",
+      "rule": "An env var name over the env var cap is rejected: the cap is 127 characters, so the 128th character is one too many.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "api-key-env-with-dash",
+      "expect": "reject",
+      "rule": "An env var name is letters, digits and underscores only: a dash is not allowed.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE-API-KEY",
+        "models": [
+          {
+            "id": "radiance-large"
+          }
+        ]
+      }
+    },
+    {
+      "id": "models-empty-list",
+      "expect": "reject",
+      "rule": "A model list may not be empty: an entry with no models would resolve to nothing.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": []
+      }
+    },
+    {
+      "id": "model-id-empty",
+      "expect": "reject",
+      "rule": "Every model needs an id: an entry with a blank id could not be referenced by an operator.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "",
+            "name": "Blank"
+          }
+        ]
+      }
+    },
+    {
+      "id": "duplicate-model-id",
+      "expect": "reject",
+      "rule": "A repeated model id is rejected: the same id cannot mean two different models in one entry.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "dup"
+          },
+          {
+            "id": "dup"
+          }
+        ]
+      }
+    },
+    {
+      "id": "duplicate-model-id-different-spacing",
+      "expect": "reject",
+      "rule": "Model ids are trimmed before comparison, so two ids that differ only in surrounding whitespace are one id.",
+      "entry": {
+        "name": "radiance",
+        "base_url": "https://radiance.example.com/v1",
+        "api": "openai-completions",
+        "api_key_env": "RADIANCE_API_KEY",
+        "models": [
+          {
+            "id": "  dup  "
+          },
+          {
+            "id": "dup"
+          }
+        ]
+      }
+    }
+  ]
+}
