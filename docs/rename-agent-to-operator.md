@@ -165,7 +165,7 @@ CSS classes (`agents-head`), and route paths (`/agents`) stay for Stages 2–3.
 
 ## Never change (pi's external contract)
 
-- pi protocol event strings in `piadapter/protocol.go`: `message_update`,
+- pi protocol event strings in `piwire/protocol.go`: `message_update`,
   `tool_execution_start|update|end`, `agent_settled`, Go constant
   `EventAgentSettled`
 - pi env var `PI_CODING_AGENT_DIR`

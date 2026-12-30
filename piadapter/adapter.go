@@ -1,3 +1,16 @@
+// Package piadapter wraps the pi sidecar process and its JSONL RPC protocol.
+// It owns the process lifecycle, command/response correlation, and the raw event
+// stream. It deliberately knows nothing about Perchline's domain: the executor in
+// package perchline does the domain work. The protocol vocabulary (the records,
+// their fields, and the event-type constants) is owned by piwire, which both
+// packages depend on.
+//
+// Perchline talks to pi in pi's native rpc mode (spawned with `--mode rpc`):
+// Perchline sends a single "prompt" command (the user message), then reads a
+// stream of agent events off pi's stdout until pi emits a terminal event
+// ("agent_settled") or the process exits. Events are passed through raw;
+// the domain decodes the fields it cares about. See the pi repo
+// (docs/rpc.md) for the wire spec.
 package piadapter
 
 import (
@@ -9,17 +22,12 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+
+	"github.com/schoollabsio/perchline/piwire"
 )
 
-// Event is one record from pi's stdout stream. Raw carries the full
-// record so the executor can decode the fields it cares about.
-type Event struct {
-	Type string
-	Raw  json.RawMessage
-}
-
 type pendingResult struct {
-	resp Response
+	resp piwire.Response
 	err  error
 }
 
@@ -35,7 +43,7 @@ type Client struct {
 	pending   map[string]chan pendingResult
 	nextID    atomic.Uint64
 
-	events   chan Event
+	events   chan piwire.Event
 	exited   chan struct{}
 	exitErr  error
 	readDone chan struct{}
@@ -65,7 +73,7 @@ func NewWithPipes(stdin io.WriteCloser, stdout io.Reader) *Client {
 		stdin:    stdin,
 		stdout:   stdout,
 		pending:  make(map[string]chan pendingResult),
-		events:   make(chan Event, 256),
+		events:   make(chan piwire.Event, 256),
 		exited:   make(chan struct{}),
 		readDone: make(chan struct{}),
 	}
@@ -74,7 +82,7 @@ func NewWithPipes(stdin io.WriteCloser, stdout io.Reader) *Client {
 }
 
 // Events returns pi's raw event stream. It closes when pi exits.
-func (c *Client) Events() <-chan Event { return c.events }
+func (c *Client) Events() <-chan piwire.Event { return c.events }
 
 // Exited is closed when the read loop ends. ExitErr reports why, if known.
 func (c *Client) Exited() <-chan struct{} { return c.exited }
@@ -84,7 +92,7 @@ func (c *Client) GetExitErr() error { return c.exitErr }
 
 // SendPrompt sends the prompt command and waits for pi's response envelope.
 // The ctx bounds the wait; it does not bound pi's execution.
-func (c *Client) SendPrompt(ctx context.Context, p Prompt) (Response, error) {
+func (c *Client) SendPrompt(ctx context.Context, p piwire.Prompt) (piwire.Response, error) {
 	if p.ID == "" {
 		p.ID = fmt.Sprintf("p%d", c.nextID.Add(1))
 	}
@@ -94,14 +102,14 @@ func (c *Client) SendPrompt(ctx context.Context, p Prompt) (Response, error) {
 	c.pendingMu.Lock()
 	if c.isClosedLocked() {
 		c.pendingMu.Unlock()
-		return Response{}, errors.New("piadapter: sidecar not running")
+		return piwire.Response{}, errors.New("piadapter: sidecar not running")
 	}
 	c.pending[p.ID] = ch
 	c.pendingMu.Unlock()
 
 	if err := c.writeJSON(p); err != nil {
 		c.dropPending(p.ID)
-		return Response{}, fmt.Errorf("piadapter: send prompt: %w", err)
+		return piwire.Response{}, fmt.Errorf("piadapter: send prompt: %w", err)
 	}
 
 	select {
@@ -109,9 +117,9 @@ func (c *Client) SendPrompt(ctx context.Context, p Prompt) (Response, error) {
 		return res.resp, res.err
 	case <-ctx.Done():
 		c.dropPending(p.ID)
-		return Response{}, ctx.Err()
+		return piwire.Response{}, ctx.Err()
 	case <-c.exited:
-		return Response{}, errors.New("piadapter: sidecar exited mid-task")
+		return piwire.Response{}, errors.New("piadapter: sidecar exited mid-task")
 	}
 }
 
@@ -185,17 +193,17 @@ func (c *Client) route(line []byte) {
 		ID   string `json:"id"`
 	}
 	if err := json.Unmarshal(line, &head); err != nil {
-		c.emit(Event{Type: "malformed_line", Raw: json.RawMessage(strQuote(string(line)))})
+		c.emit(piwire.Event{Type: "malformed_line", Raw: json.RawMessage(strQuote(string(line)))})
 		return
 	}
 
 	if head.Type == "response" {
 		var wr wireResponse
 		if err := json.Unmarshal(line, &wr); err != nil {
-			c.emit(Event{Type: "malformed_response", Raw: json.RawMessage(strQuote(string(line)))})
+			c.emit(piwire.Event{Type: "malformed_response", Raw: json.RawMessage(strQuote(string(line)))})
 			return
 		}
-		resp := Response{ID: wr.ID, Command: wr.Command, Success: wr.Success, Data: wr.Data, Err: wr.Error}
+		resp := piwire.Response{ID: wr.ID, Command: wr.Command, Success: wr.Success, Data: wr.Data, Err: wr.Error}
 		c.pendingMu.Lock()
 		ch, ok := c.pending[wr.ID]
 		if ok {
@@ -208,10 +216,10 @@ func (c *Client) route(line []byte) {
 		return
 	}
 
-	c.emit(Event{Type: head.Type, Raw: json.RawMessage(append([]byte(nil), line...))})
+	c.emit(piwire.Event{Type: head.Type, Raw: json.RawMessage(append([]byte(nil), line...))})
 }
 
-func (c *Client) emit(ev Event) {
+func (c *Client) emit(ev piwire.Event) {
 	select {
 	case c.events <- ev:
 	default:

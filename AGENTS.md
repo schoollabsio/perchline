@@ -69,9 +69,10 @@ go test -race ./...
 
 ## Non-negotiables (learn these now)
 
-- **pi protocol is authoritative.** `piadapter` must match `pi` 0.84.2's rpc wire
-  format exactly (`prompt` command; `message_update` / `tool_execution_*` /
-  `agent_settled` events). Terminal signal is `agent_settled`. Do not "simplify" it.
+- **pi protocol is authoritative.** `piwire` (the vocabulary) and `piadapter` (the
+  process) must match `pi` 0.84.2's rpc wire format exactly (`prompt` command;
+  `message_update` / `tool_execution_*` / `agent_settled` events). Terminal signal is
+  `agent_settled`. Do not "simplify" it.
 - **Cost comes from pi, not a table.** `pi` reports cumulative
   `message_update.usage.cost.total`; that becomes `Run.CostUSD`. There is deliberately
   no price lookup.
@@ -101,7 +102,9 @@ go test -race ./...
 - Control tower wiring: `perchline/perchline.go` · API: `perchline/http.go` · scheduler: `perchline/scheduler.go`
 - Execution: `perchline/executor.go` (drive) · container: `perchline/container.go`, `perchline/sandbox.go`
   · container reaper: `perchline/reaper.go` · worker: `perchline/worker.go` · SSE hub: `perchline/hub.go`
-- pi wrapper: `piadapter/` · config: `perchline/config.go`, `perchline/agent.go`
+- pi wrapper: `piadapter/` (process + framing) · pi rpc vocabulary: `piwire/` (types +
+  event constants, a dependency-free leaf both packages import) · config:
+  `perchline/config.go`, `perchline/agent.go`
 - Frontend: `frontend/` (React + Vite + Tailwind 4; `frontend/README.md`) · UI serving: `perchline/ui.go`
 - Persistence: `store/` (SQLite `modernc`, WAL) · Deno extension: `tools/deno_run.ts`
 - Domain vocabulary: `docs/glossary.md`
@@ -115,8 +118,11 @@ go test -race ./...
   (tests that need a store live in package `perchline_test`).
 - **`ContainerLauncher` interface** — `dockerLauncher` is the prod impl; tests inject a
   fake (see `perchline/container_test.go`).
-- **`PiLauncher` interface** — `newPiLauncher` is the prod impl (over `piadapter`); tests
-  inject a fake (see `perchline/pisession_test.go`).
+- **`PiLauncher` interface** — the domain declares the seam; the prod impl lives in the
+  wiring layer (`cmd/perchline/pilaunch.go`, over `piadapter`) and the domain never
+  imports the adapter. The launcher is injected (`Options.PiLauncher`) or installed as
+  the default (`SetPiLauncher`); tests inject a fake (see
+  `perchline/pisession_test.go`).
 - **`FireForTest`** — deterministically exercise the scheduler's missed-run policy.
 
 ## Conventions
@@ -124,3 +130,5 @@ go test -race ./...
 - `gofmt`/`goimports` clean before commit; the suite must pass under `-race`.
 - New public behavior gets a test in the matching `*_test.go`.
 - Keep `piadapter` domain-agnostic; put domain logic in `perchline`.
+- Keep the pi protocol vocabulary in `piwire` (types and constants only, no behavior):
+  the adapter and the domain both import it, and neither imports the other.
