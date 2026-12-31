@@ -709,31 +709,14 @@ func isUniqueViolation(err error) bool {
 
 // ensureColumn adds a column to an existing table if it is missing — a minimal,
 // idempotent migration for schema evolution (e.g. adding the provider column).
+// It asks tableColumns the "is this column there?" question, so the PRAGMA query
+// and its row scan live in exactly one place.
 func ensureColumn(db *sql.DB, table, col, decl string) error {
-	rows, err := db.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	cols, err := tableColumns(db, table)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	exists := false
-	for rows.Next() {
-		var (
-			cid     int
-			name    string
-			colType string
-			notnull int
-			dflt    sql.NullString
-			pk      int
-		)
-		if err := rows.Scan(&cid, &name, &colType, &notnull, &dflt, &pk); err != nil {
-			return err
-		}
-		if name == col {
-			exists = true
-			break
-		}
-	}
-	if exists {
+	if cols[col] {
 		return nil
 	}
 	_, err = db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, col, decl))
