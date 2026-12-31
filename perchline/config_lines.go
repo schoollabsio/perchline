@@ -8,13 +8,19 @@ import (
 // validateConfigLineGraph checks the YAML graph before InitFromConfig writes
 // anything. API mutations validate against the live store; boot-time YAML can
 // contain forward references, so it needs a separate whole-document check.
+//
+// The id rules are the same ones the mutation paths enforce, applied here before
+// a single store write: an id must be routable (non-empty, no "/"), because a
+// slash would store a Line that GET /v2/lines lists but /v2/lines/{id} can never
+// address. Rejecting bad ids in the preflight keeps a rejected config from
+// leaving an unroutable row behind.
 func validateConfigLineGraph(cfg *Config) error {
 	lines := make(map[string]*Line, len(cfg.Lines))
 	for i := range cfg.Lines {
 		line := cfg.Lines[i]
 		normalizeLine(&line)
-		if line.ID == "" {
-			return &ValidationError{Msg: "line id is required"}
+		if err := lineIDProblem(line.ID); err != nil {
+			return err
 		}
 		if _, exists := lines[line.ID]; exists {
 			return &ValidationError{Msg: fmt.Sprintf("line %q is declared more than once", line.ID)}

@@ -408,7 +408,24 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 		a := def.Resolve(cfg.Defaults, cfg.Libraries, s.opts.DataDir)
 		a.CreatedAt = time.Now().UTC()
 		a.UpdatedAt = a.CreatedAt
-		if err := s.store.CreateOperator(ctx, a); err != nil {
+		err := s.store.CreateOperator(ctx, a)
+		if errors.Is(err, ErrOperatorConflict) {
+			// The id is taken by a stored row that ListOperators hides: a
+			// soft-deleted record from before the restart. Restore that row from
+			// the config definition, keeping its original created_at, instead of
+			// failing startup — the same rule the Line seeding loop follows. A
+			// refused create would otherwise leave the store holding only part of
+			// the config, and the next boot would then skip the file entirely.
+			stored, gerr := s.store.GetOperator(ctx, a.ID)
+			if gerr != nil {
+				return nil, gerr
+			}
+			a.CreatedAt = stored.CreatedAt
+			// The resolved definition carries no delete marker, so the restore
+			// clears it: an operator seeded from YAML is always active.
+			err = s.store.UpdateOperator(ctx, a)
+		}
+		if err != nil {
 			return nil, err
 		}
 		res.Seeded++

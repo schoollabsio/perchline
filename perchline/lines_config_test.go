@@ -11,19 +11,32 @@ import (
 	"github.com/schoollabsio/perchline/store"
 )
 
-func newLineConfigServer(t *testing.T, yaml string) (*perchline.Server, *store.Memory, string) {
+// writeLineConfig writes yaml as the config file the server reads at boot.
+func writeLineConfig(t *testing.T, dir, yaml string) {
 	t.Helper()
-	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: dir, Store: st, ConfigPath: path})
+}
+
+// newLineConfigServerWith returns a server over the given store, reading the
+// config from <dir>/config.yaml.
+func newLineConfigServerWith(t *testing.T, st perchline.Store, dir, yaml string) *perchline.Server {
+	t.Helper()
+	writeLineConfig(t, dir, yaml)
+	srv, err := perchline.New(perchline.Options{DataDir: dir, Store: st, ConfigPath: filepath.Join(dir, "config.yaml")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return srv, st, dir
+	return srv
+}
+
+func newLineConfigServer(t *testing.T, yaml string) (*perchline.Server, *store.Memory, string) {
+	t.Helper()
+	dir := t.TempDir()
+	st := store.NewMemory()
+	return newLineConfigServerWith(t, st, dir, yaml), st, dir
 }
 
 func TestInitFromConfigSeedsLinesAndSnapshot(t *testing.T) {
@@ -101,10 +114,25 @@ func TestInitFromConfigRejectsInvalidLineGraphBeforeSeeding(t *testing.T) {
 			name: "unknown lead",
 			yaml: "lines:\n  - id: line\n    lead_operator_id: missing\nagents: []\n",
 		},
+		{
+			// An id with a slash is stored but can never be routed: GET
+			// /v2/lines/a%2Fb addresses nothing. Rejecting it in the preflight
+			// keeps the unroutable row out of the store entirely.
+			name: "slash in line id",
+			yaml: "lines:\n  - id: a/b\n    name: Bad\nagents: []\n",
+		},
+		{
+			name: "trailing slash in line id",
+			yaml: "lines:\n  - id: child/\n    name: Bad\nagents: []\n",
+		},
+		{
+			name: "slash in operator line_id",
+			yaml: "lines:\n  - id: root\n    name: Root\nagents:\n  - id: worker\n    prompt: p\n    model: anthropic/claude-sonnet-4-6\n    line_id: a/b\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, st, _ := newLineConfigServer(t, tt.yaml)
+			srv, st, dir := newLineConfigServer(t, tt.yaml)
 			if _, err := srv.InitFromConfig(context.Background()); err == nil {
 				t.Fatal("expected invalid config to fail")
 			} else if !strings.Contains(err.Error(), "line") && !strings.Contains(err.Error(), "operator") {
@@ -120,6 +148,21 @@ func TestInitFromConfigRejectsInvalidLineGraphBeforeSeeding(t *testing.T) {
 			}
 			if len(lines) != 0 || len(operators) != 0 {
 				t.Fatalf("invalid config partially seeded: lines=%d operators=%d", len(lines), len(operators))
+			}
+
+			// A rejection must leave no row behind: the store is still uninitialized,
+			// so the next boot applies the file instead of skipping it because a
+			// partial write from the rejected config is already there.
+			writeLineConfig(t, dir, "lines:\n  - id: root\n    name: Root\nagents: []\n")
+			if _, err := srv.InitFromConfig(context.Background()); err != nil {
+				t.Fatalf("re-init after rejection: %v", err)
+			}
+			lines, err = st.ListLines(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(lines) != 1 || lines[0].ID != "root" {
+				t.Fatalf("lines after re-init = %+v, want only root", lines)
 			}
 		})
 	}
@@ -173,5 +216,103 @@ func TestInitFromConfigRestoresSoftDeletedLine(t *testing.T) {
 	}
 	if len(active) != 1 || active[0].ID != "root" {
 		t.Fatalf("active lines after restore = %+v, want root", active)
+	}
+}
+
+// newSQLiteConfigStore returns a fresh store over a throwaway file in dir, so
+// the same config-init assertions run against the durable store as against the
+// in-memory one.
+func newSQLiteConfigStore(t *testing.T, dir string) perchline.Store {
+	t.Helper()
+	st, err := store.OpenSQLite(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+// TestInitFromConfigRestoresSoftDeletedOperator covers the operator side of the
+// stale-row rule: a soft-deleted operator row still holds its id, so the plain
+// re-create on a later boot would return operator_conflict. The seed loop must
+// restore the row from the config definition, exactly as it does for Lines,
+// rather than fail startup and leave a half-seeded store that makes the next
+// boot skip the file.
+func TestInitFromConfigRestoresSoftDeletedOperator(t *testing.T) {
+	tests := []struct {
+		name string
+		open func(t *testing.T, dir string) perchline.Store
+	}{
+		{
+			name: "memory",
+			open: func(t *testing.T, dir string) perchline.Store { return store.NewMemory() },
+		},
+		{
+			name: "sqlite",
+			open: func(t *testing.T, dir string) perchline.Store { return newSQLiteConfigStore(t, dir) },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			st := tt.open(t, dir)
+			// Boot 1: an operator and no Line.
+			boot1 := "agents:\n  - id: worker\n    name: Worker\n    prompt: do work\n    model: anthropic/claude-sonnet-4-6\n    permissions: {}\n"
+			srv := newLineConfigServerWith(t, st, dir, boot1)
+			if res, err := srv.InitFromConfig(context.Background()); err != nil {
+				t.Fatalf("first init: %v", err)
+			} else if res.Seeded != 1 {
+				t.Fatalf("first init seeded = %+v, want 1 operator", res)
+			}
+
+			// Soft-delete the only operator row. The row still holds the id, so a
+			// plain re-create would conflict.
+			if err := st.DeleteOperator(context.Background(), "worker"); err != nil {
+				t.Fatalf("delete operator: %v", err)
+			}
+			active, err := st.ListOperators(context.Background(), perchline.ListOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(active) != 0 {
+				t.Fatalf("active operators after delete = %+v, want none", active)
+			}
+
+			// Boot 2: the same id, now declared alongside a Line and with different
+			// fields. The stale row is restored from the config definition instead
+			// of blocking startup.
+			writeLineConfig(t, dir, "lines:\n  - id: root\n    name: Root\n    output: finished work\nagents:\n  - id: worker\n    name: Renamed\n    prompt: new prompt\n    model: anthropic/claude-sonnet-4-6\n    line_id: root\n    permissions: {}\n")
+			res, err := srv.InitFromConfig(context.Background())
+			if err != nil {
+				t.Fatalf("second init: %v", err)
+			}
+			if res.Seeded != 1 || res.SeededL != 1 {
+				t.Fatalf("second init seeded = %+v, want 1 operator and 1 line", res)
+			}
+			restored, err := st.GetOperator(context.Background(), "worker")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if restored.Deleted() {
+				t.Fatalf("restored operator is still deleted: %+v", restored)
+			}
+			if restored.Name != "Renamed" || restored.Prompt != "new prompt" || restored.LineID != "root" {
+				t.Fatalf("restored operator fields = %+v", restored)
+			}
+			active, err = st.ListOperators(context.Background(), perchline.ListOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(active) != 1 || active[0].ID != "worker" {
+				t.Fatalf("active operators after restore = %+v, want worker", active)
+			}
+			line, err := st.GetLine(context.Background(), "root")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if line.Deleted() || line.LeadOperatorID != "" {
+				t.Fatalf("restored line = %+v", line)
+			}
+		})
 	}
 }
