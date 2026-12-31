@@ -1,17 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { api, type OperatorView, type Run } from '../lib/api'
+import { api, type OperatorView } from '../lib/api'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
-import { Badge, statusToBadge } from '../components/Badge'
+import { Badge } from '../components/Badge'
+import { isRunActive, statusToView } from '../lib/runStatus'
 import { TriggerPill } from '../components/TriggerPill'
 import { SessionCard } from '../components/SessionCard'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from '../components/library/Avatar'
 import { costOf, durationOf, timeOf } from '../lib/format'
 import { navigate } from '../lib/router'
-
-function isActive(run: Run | null): boolean {
-  return !!run && (run.status === 'pending' || run.status === 'running')
-}
 
 /* ---- page styling ----
  * Every rule on this screen is a Tailwind utility, mobile-first, so the whole run
@@ -125,8 +122,8 @@ export function RunDetail({ runId }: { runId: string }) {
     </a>
   )
 
-  const active = isActive(run)
-  const badge = statusToBadge(run?.status)
+  const active = isRunActive(run?.status)
+  const badge = statusToView(run?.status)
   const [bg, fg] = avatarPalette(operator?.id ?? run?.operator_id ?? '?')
 
   if (!run) {

@@ -1,10 +1,11 @@
 // Shared secret status vocabulary.
 //
-// The "status to badge" mapping (status string to BadgeKind plus label text)
-// and the "From env" / "Manual" stat labels live here once, so every view
-// renders the same kind and wording for the same secret.
+// The "status to badge" mapping (status string to a kind plus label text) and the
+// "From env" / "Manual" stat labels live here once, so every view renders the
+// same kind and wording for the same secret. The kind vocabulary itself is owned
+// by lib/runStatus.ts, shared with the screens that render a run's status.
 import type { Secret } from './api'
-import type { BadgeKind } from '../components/Badge'
+import type { RunStatusKind } from './runStatus'
 
 export type SecretStatus = 'manual' | 'env' | 'unset'
 
@@ -17,7 +18,7 @@ const TEXT_BY_STATUS: Record<SecretStatus, string> = {
   unset: 'not set',
 }
 
-const KIND_BY_STATUS: Record<SecretStatus, BadgeKind> = {
+const KIND_BY_STATUS: Record<SecretStatus, RunStatusKind> = {
   manual: 'idle',
   env: 'run',
   unset: 'off',
@@ -35,7 +36,7 @@ export function secretStatus(secret: SecretPresence | null | undefined): SecretS
 /** The canonical status to badge kind + label text mapping. */
 export function secretBadge(secret: SecretPresence | null | undefined): {
   status: SecretStatus
-  kind: BadgeKind
+  kind: RunStatusKind
   text: string
 } {
   const status = secretStatus(secret)

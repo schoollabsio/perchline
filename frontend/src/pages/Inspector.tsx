@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type OperatorView, type Run } from '../lib/api'
 import { errMessage } from '../lib/errors'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
-import { Badge, statusToBadge } from '../components/Badge'
+import { Badge } from '../components/Badge'
+import { statusToView } from '../lib/runStatus'
 import { Panel } from '../components/Panel'
 import { navigate } from '../lib/router'
 import { durationOf, dayTimeOf, shortId } from '../lib/format'
@@ -113,7 +114,7 @@ export function Inspector() {
         <div className="relative flex flex-col py-1 before:pointer-events-none before:absolute before:inset-y-1.5 before:z-0 before:w-0.5 before:bg-line before:content-[''] max-sm:before:hidden sm:before:left-[110px]">
           {runs.map((r) => {
             const operator = operatorById.get(r.operator_id)
-            const b = statusToBadge(r.status)
+            const b = statusToView(r.status)
             const [bg, fg] = avatarPalette(r.operator_id)
             return (
               <button

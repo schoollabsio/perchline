@@ -1,5 +1,6 @@
-import { StatusDot, statusToDot } from './StatusDot'
+import { StatusDot } from './StatusDot'
 import type { OperatorView } from '../lib/api'
+import { statusToView } from '../lib/runStatus'
 import { scheduleLabel } from '../lib/operators'
 import { shortId, timeOf } from '../lib/format'
 import { Grid, GridCard, type GridStat } from './CardGrid'
@@ -25,7 +26,7 @@ export function OperatorsGrid({
     <Grid className={operatorsGridCls}>
       {operators.map((a) => {
         const running = (a.running ?? 0) > 0
-        const dot = running ? 'run' : statusToDot(a.last_run?.status ?? null)
+        const dot = running ? 'run' : statusToView(a.last_run?.status ?? null).kind
         const stats: GridStat[] = [
           { label: 'Schedule', value: scheduleLabel(a) },
           { label: 'Model', value: a.model ?? '—' },
