@@ -393,6 +393,51 @@ func providerViewFor(name string, p CustomProvider, operators []*Operator) provi
 	}
 }
 
+// providerViews is the single owner of "list all operators, then build the
+// provider views": it reads the provider registry and the operator registry
+// once, and returns the complete view list sorted by provider name, each entry
+// annotated with the ids of the operators that reference it.
+//
+// Error policy: a store failure from either ListProviders or ListOperators is
+// returned as-is. Callers map it to the API error envelope (the HTTP
+// handlers) or to a tool failure result (the chat paths) — no caller renders
+// a store failure as an empty provider view or a zero operator count.
+func (s *Server) providerViews(ctx context.Context) ([]providerView, error) {
+	providers, err := s.store.ListProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	operators, err := s.store.ListOperators(ctx, ListOpts{})
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(providers))
+	for name := range providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]providerView, 0, len(names))
+	for _, name := range names {
+		out = append(out, providerViewFor(name, providers[name], operators))
+	}
+	return out, nil
+}
+
+// providerViewNamed picks one entry out of a list built by providerViews, for
+// the endpoints and proposals that serve a single provider. ok is false when
+// the name is absent from the registry; callers treat that as a failure (the
+// typed provider-not-found sentinel on the HTTP paths) rather than rendering
+// an empty view, so a response shape never depends on which read saw the
+// registry first.
+func providerViewNamed(views []providerView, name string) (providerView, bool) {
+	for _, v := range views {
+		if v.Name == name {
+			return v, true
+		}
+	}
+	return providerView{}, false
+}
+
 // validProviderName enforces the name contract: a slug-like name (lowercase
 // letters, digits, dot, underscore, dash) that is not a built-in provider.
 // It becomes the key in models.json and the string operators reference.
@@ -427,29 +472,14 @@ type providerIn struct {
 }
 
 func (s *Server) handleListProviders(w http.ResponseWriter, req *http.Request) {
-	ctx := req.Context()
-	providers, err := s.store.ListProviders(ctx)
+	views, err := s.providerViews(req.Context())
 	if err != nil {
 		s.writeAPIError(w, err, "")
 		return
-	}
-	operators, err := s.store.ListOperators(ctx, ListOpts{})
-	if err != nil {
-		s.writeAPIError(w, err, "")
-		return
-	}
-	names := make([]string, 0, len(providers))
-	for name := range providers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	out := make([]providerView, 0, len(names))
-	for _, name := range names {
-		out = append(out, providerViewFor(name, providers[name], operators))
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Providers []providerView `json:"providers"`
-	}{Providers: out})
+	}{Providers: views})
 }
 
 func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) {
@@ -469,28 +499,42 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, in.Name)
 		return
 	}
-	operators, err := s.store.ListOperators(req.Context(), ListOpts{})
+	s.configSync.SyncSnapshot(req.Context())
+	views, err := s.providerViews(req.Context())
 	if err != nil {
 		s.writeAPIError(w, err, in.Name)
 		return
 	}
-	s.configSync.SyncSnapshot(req.Context())
-	writeJSON(w, http.StatusCreated, providerViewFor(in.Name, p, operators))
+	view, ok := providerViewNamed(views, in.Name)
+	if !ok {
+		// A just-created provider is always in the registry; a miss here would
+		// be a store fault, reported with the same envelope as a missing
+		// provider rather than an empty view.
+		s.writeAPIError(w, ErrProviderNotFound, in.Name)
+		return
+	}
+	writeJSON(w, http.StatusCreated, view)
 }
 func (s *Server) handleGetProvider(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(req, "name"))
 	ctx := req.Context()
-	p, err := s.store.GetProvider(ctx, name)
+	if _, err := s.store.GetProvider(ctx, name); err != nil {
+		s.writeAPIError(w, err, name)
+		return
+	}
+	views, err := s.providerViews(ctx)
 	if err != nil {
 		s.writeAPIError(w, err, name)
 		return
 	}
-	operators, err := s.store.ListOperators(ctx, ListOpts{})
-	if err != nil {
-		s.writeAPIError(w, err, name)
+	view, ok := providerViewNamed(views, name)
+	if !ok {
+		// GetProvider just returned this entry; a miss here would be a store
+		// fault, reported with the same envelope as a missing provider.
+		s.writeAPIError(w, ErrProviderNotFound, name)
 		return
 	}
-	writeJSON(w, http.StatusOK, providerViewFor(name, *p, operators))
+	writeJSON(w, http.StatusOK, view)
 }
 
 // providerUpdate is the request body for PUT /v2/providers/{name}: every field
@@ -511,8 +555,7 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, req *http.Request) 
 		writeErr(w, http.StatusBadRequest, err, name)
 		return
 	}
-	merged, err := s.updateProvider(ctx, name, in)
-	if err != nil {
+	if _, err := s.updateProvider(ctx, name, in); err != nil {
 		var ve *ValidationError
 		if errors.As(err, &ve) {
 			writeErr(w, http.StatusBadRequest, err, name)
@@ -521,13 +564,20 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, req *http.Request) 
 		s.writeAPIError(w, err, name)
 		return
 	}
-	operators, err := s.store.ListOperators(ctx, ListOpts{})
+	s.configSync.SyncSnapshot(ctx)
+	views, err := s.providerViews(ctx)
 	if err != nil {
 		s.writeAPIError(w, err, name)
 		return
 	}
-	s.configSync.SyncSnapshot(ctx)
-	writeJSON(w, http.StatusOK, providerViewFor(name, *merged, operators))
+	view, ok := providerViewNamed(views, name)
+	if !ok {
+		// The entry was just written; a miss here would be a store fault,
+		// reported with the same envelope as a missing provider.
+		s.writeAPIError(w, ErrProviderNotFound, name)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(chi.URLParam(req, "name"))

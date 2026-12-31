@@ -149,7 +149,10 @@ func (s *Server) executeChatTool(ctx context.Context, name string, args json.Raw
 		}
 		return fmt.Sprintf("got run %s", r.ID), r
 	case "get_health":
-		operators, _ := s.store.ListOperators(ctx, ListOpts{})
+		operators, err := s.store.ListOperators(ctx, ListOpts{})
+		if err != nil {
+			return "failed to get health: " + err.Error(), map[string]any{"error": err.Error()}
+		}
 		return "got health", map[string]any{"operators": len(operators), "api_version": APIVersion, "status": "ok"}
 	case "propose_operator_create":
 		return s.stageProposal(ctx, history, emit, ProposalOperatorCreate, args)
