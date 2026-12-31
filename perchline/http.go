@@ -571,6 +571,13 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) 
 func (s *Server) handleDeleteOperator(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	if err := s.deleteOperator(req.Context(), id); err != nil {
+		// The id rule is a validation failure like the others: an id this
+		// route cannot address back is a bad request, not a server error.
+		var ve *ValidationError
+		if errors.As(err, &ve) {
+			writeErr(w, http.StatusBadRequest, err, id)
+			return
+		}
 		s.writeAPIError(w, err, id)
 		return
 	}

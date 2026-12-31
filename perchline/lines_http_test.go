@@ -341,3 +341,67 @@ func TestAPIRejectsDotSegmentIDs(t *testing.T) {
 		})
 	}
 }
+
+// TestAPIDotSegmentIDsCannotBeAddressedOnDetailRoutes is the get/detail
+// counterpart of TestAPIRejectsDotSegmentIDs. A browser cannot send a raw "."
+// segment: URL parsing normalizes /lines/. to /lines/ and /lines/.. to /
+// before the request is ever sent, so a stored id of "." or ".." could never
+// be reopened through the detail route. A raw client can send the literal
+// segment on the wire, and the routes must treat those ids consistently with
+// the shared rule: GET reports a missing record — no create path can ever
+// store a row under a dot-segment id — and the mutation routes reject the id
+// rule before any store read. Both resources and both store implementations
+// must behave identically.
+func TestAPIDotSegmentIDsCannotBeAddressedOnDetailRoutes(t *testing.T) {
+	for _, res := range []struct {
+		name       string
+		collection string
+	}{
+		{name: "lines", collection: "/v2/lines"},
+		{name: "operators", collection: "/v2/operators"},
+	} {
+		for _, seg := range []string{".", ".."} {
+			t.Run(res.name+" "+seg, func(t *testing.T) {
+				for _, impl := range configStoreImpls {
+					t.Run(impl.name, func(t *testing.T) {
+						dir := t.TempDir()
+						st := impl.open(t, dir)
+						srv, err := perchline.New(perchline.Options{DataDir: dir, MaxConc: 2, Store: st})
+						if err != nil {
+							t.Fatal(err)
+						}
+						ts := httptest.NewServer(srv.Handler())
+						defer ts.Close()
+
+						// The get route looks the id up as-is: a dot-segment id is a
+						// missing record, and no create path can store one.
+						status, body := doJSON(t, ts, http.MethodGet, res.collection+"/"+seg, nil)
+						if status != http.StatusNotFound {
+							t.Fatalf("get status = %d, want 404 (%s)", status, body)
+						}
+
+						// The mutation routes reject the id rule before any store read,
+						// so neither a patch nor a delete can touch a row under the id.
+						status, body = doJSON(t, ts, http.MethodPut, res.collection+"/"+seg, map[string]any{"name": "Renamed"})
+						if status != http.StatusBadRequest {
+							t.Fatalf("put status = %d, want 400 (%s)", status, body)
+						}
+						if !strings.Contains(string(body), "must not be") {
+							t.Fatalf("error body = %s, want the id rule", body)
+						}
+						status, body = doJSON(t, ts, http.MethodDelete, res.collection+"/"+seg, nil)
+						if status != http.StatusBadRequest {
+							t.Fatalf("delete status = %d, want 400 (%s)", status, body)
+						}
+						if !strings.Contains(string(body), "must not be") {
+							t.Fatalf("error body = %s, want the id rule", body)
+						}
+
+						// No route stored a row under either dot-segment id.
+						assertNoStoredRows(t, st, []string{".", ".."})
+					})
+				}
+			})
+		}
+	}
+}
