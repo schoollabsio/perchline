@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { Run, RunEvent } from '../lib/api'
 import { buildSessionRows, type SessionRow } from '../lib/session'
 import { renderMarkdown } from '../lib/markdown'
+import { isRunActive } from '../lib/runStatus'
 import { durationOf, shortId, timeOf } from '../lib/format'
 import { Card } from './library/Card'
 
@@ -50,10 +51,6 @@ const footActionsCls = 'ml-auto flex shrink-0 flex-wrap items-center justify-end
 
 const miniBtnCls =
   'shrink-0 cursor-pointer rounded-md border border-line-2 bg-transparent px-3 py-[5px] font-mono text-[10.5px] font-bold uppercase tracking-[0.1em] text-text transition-colors duration-150 hover:border-[rgba(232,192,122,0.45)] hover:bg-[rgba(232,192,122,0.06)] hover:text-warm'
-
-function isActive(run: Run): boolean {
-  return run.status === 'pending' || run.status === 'running'
-}
 
 function ToolMarker({ state }: { state: 'pending' | 'error' | 'ok' }) {
   // The spinner is the only non-utility visual on a marker: it needs a keyframes
@@ -118,7 +115,7 @@ export function SessionCard({ run, events }: { run: Run; events: RunEvent[] | nu
   const textCount = rows.filter((r) => r.kind === 'text').length
   const toolCount = rows.filter((r) => r.kind === 'tool').length
 
-  const active = isActive(run)
+  const active = isRunActive(run.status)
   const finalText = (run.output ?? '').trim()
   const hasError = !!run.error && run.error.trim().length > 0
   const hasFinal = finalText.length > 0 || hasError

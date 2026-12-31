@@ -6,7 +6,7 @@ import { avatarLetter, avatarPalette } from '../lib/avatar'
 import { Avatar } from '../components/library/Avatar'
 import { scheduleLabel } from '../lib/operators'
 import { navigate } from '../lib/router'
-import { statusToDot } from '../components/StatusDot'
+import { statusToView } from '../lib/runStatus'
 import { StatusDot } from '../components/StatusDot'
 import { OperatorForm } from '../components/OperatorForm'
 import { Switch } from '../components/library/Switch'
@@ -115,7 +115,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
   const name = operator?.name ?? operator?.id ?? 'Operator'
   const [discBg, discFg] = avatarPalette(operator?.id ?? operatorId)
   const running = (operator?.running ?? 0) > 0
-  const dot = running ? 'run' : statusToDot(operator?.last_run?.status ?? null)
+  const dot = running ? 'run' : statusToView(operator?.last_run?.status ?? null).kind
 
   const targetById = new Map(operators.map((a) => [a.id, a]))
 
