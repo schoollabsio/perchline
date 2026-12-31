@@ -58,17 +58,20 @@ func validateConfig(cfg *perchline.Config, dataDir string) []string {
 	}
 	for i := range cfg.Operators {
 		d := cfg.Operators[i]
+		id := strings.TrimSpace(d.ID)
 		prefix := "operator"
-		if d.ID != "" {
-			prefix = "operator " + d.ID
+		if id != "" {
+			prefix = "operator " + id
 		}
-		if d.ID == "" {
-			problems = append(problems, prefix+": missing id")
+		// The one id rule, checked before the definition checks, so an id that is
+		// both invalid and paired with a bad definition is reported as an id problem.
+		if err := perchline.ValidateOperatorID(id); err != nil {
+			problems = append(problems, prefix+": "+err.Error())
 		}
-		if seen[d.ID] {
+		if seen[id] {
 			problems = append(problems, prefix+": duplicate id")
 		}
-		seen[d.ID] = true
+		seen[id] = true
 		if d.Name == "" {
 			problems = append(problems, prefix+": missing name")
 		}

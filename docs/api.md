@@ -4,7 +4,7 @@
 
 - **Base URL:** `http://<host>:<port>` — default `:8080` (`--port`, env `PERCHLINE_PORT`).
 - **Content type:** all bodies are JSON (`Content-Type: application/json`).
-- **IDs:** run ids are UUIDs; operator ids are free-form strings you choose.
+- **IDs:** run ids are UUIDs; operator ids must be non-empty after trimming surrounding whitespace, contain no `/` or `\`, be neither `.` nor `..`, and be at most 64 characters (an id that fails the rule is refused with **400**; ids are never normalized).
 - **Timezone:** timestamps are RFC 3339 in UTC.
 - **Errors:** every failure uses the error envelope below.
 
@@ -24,7 +24,7 @@
 
 | HTTP | type               | when |
 |------|--------------------|------|
-| 400  | *(raw error string)* | bad/invalid JSON body |
+| 400  | *(raw error string)* | bad/invalid JSON body, or an id that fails the [operator-id rule](#operator) (contains `/` or `\`, is `.` or `..`, or is longer than 64 characters) |
 | 401  | `invalid_signature`  | webhook: missing secret, or absent/failed HMAC |
 | 404  | `operator_not_found`    | operator id does not exist |
 | 404  | `run_not_found`      | run id does not exist |
@@ -438,7 +438,7 @@ The full operator definition. `provider` is optional (inferred from `model` when
 
 | field | type | notes |
 |-------|------|-------|
-| `id` | string | **(required)** unique operator id |
+| `id` | string | **(required)** unique operator id: non-empty, no `/` or `\`, not `.` or `..`, at most 64 characters (surrounding whitespace is trimmed, then checked; an id that fails the rule is refused with **400**) |
 | `name` | string | human name |
 | `description` | string | |
 | `prompt` | string | operator instruction (becomes pi's system prompt) |
