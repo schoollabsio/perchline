@@ -3,6 +3,8 @@ package perchline_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/schoollabsio/perchline/perchline"
@@ -261,5 +263,81 @@ func TestAPICreateLineClearsDeletedMarker(t *testing.T) {
 	status, body = doJSON(t, ts, http.MethodGet, "/v2/lines/fresh", nil)
 	if status != http.StatusOK {
 		t.Fatalf("get fresh status = %d, want 200 (%s)", status, body)
+	}
+}
+
+// TestAPIRejectsDotSegmentIDs is the dot-segment counterpart of the
+// non-routable id tests: "." and ".." are URL path segments that URL parsing
+// resolves before a request is ever sent (/lines/. becomes /lines/, /lines/..
+// becomes /), so a row stored under one of those ids could never be reopened
+// through its own detail route. The shared id rule rejects both values on both
+// resources, on every store, before a single row is written.
+func TestAPIRejectsDotSegmentIDs(t *testing.T) {
+	for _, id := range []string{".", ".."} {
+		t.Run("line id "+id, func(t *testing.T) {
+			for _, impl := range configStoreImpls {
+				t.Run(impl.name, func(t *testing.T) {
+					dir := t.TempDir()
+					st := impl.open(t, dir)
+					srv, err := perchline.New(perchline.Options{DataDir: dir, MaxConc: 2, Store: st})
+					if err != nil {
+						t.Fatal(err)
+					}
+					ts := httptest.NewServer(srv.Handler())
+					defer ts.Close()
+
+					status, body := doJSON(t, ts, http.MethodPost, "/v2/lines", map[string]any{"id": id, "name": "Dot"})
+					if status != http.StatusBadRequest {
+						t.Fatalf("create status = %d, want 400 (%s)", status, body)
+					}
+					if !strings.Contains(string(body), "line id must not be") {
+						t.Fatalf("error body = %s, want the id rule", body)
+					}
+					// The rejected create stores nothing, so neither the listing nor the
+					// detail route can ever return a row under the id.
+					assertNoStoredRows(t, st, []string{id})
+					status, body = doJSON(t, ts, http.MethodGet, "/v2/lines", nil)
+					if status != http.StatusOK {
+						t.Fatalf("list status = %d (%s)", status, body)
+					}
+					var lines []testLineView
+					if err := json.Unmarshal(body, &lines); err != nil {
+						t.Fatal(err)
+					}
+					if len(lines) != 0 {
+						t.Fatalf("rejected create stored a line: %+v", lines)
+					}
+				})
+			}
+		})
+		t.Run("operator id "+id, func(t *testing.T) {
+			for _, impl := range configStoreImpls {
+				t.Run(impl.name, func(t *testing.T) {
+					dir := t.TempDir()
+					st := impl.open(t, dir)
+					srv, err := perchline.New(perchline.Options{DataDir: dir, MaxConc: 2, Store: st})
+					if err != nil {
+						t.Fatal(err)
+					}
+					ts := httptest.NewServer(srv.Handler())
+					defer ts.Close()
+
+					status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
+						"id":          id,
+						"name":        "Dot",
+						"prompt":      "do work",
+						"model":       "anthropic/claude-sonnet-4-6",
+						"permissions": map[string]any{},
+					})
+					if status != http.StatusBadRequest {
+						t.Fatalf("create status = %d, want 400 (%s)", status, body)
+					}
+					if !strings.Contains(string(body), "operator id must not be") {
+						t.Fatalf("error body = %s, want the id rule", body)
+					}
+					assertNoStoredRows(t, st, []string{id})
+				})
+			}
+		})
 	}
 }

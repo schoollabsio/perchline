@@ -5,18 +5,20 @@ import (
 	"strings"
 )
 
-// validateConfigLineGraph checks the YAML graph before InitFromConfig writes
-// anything. API mutations validate against the live store; boot-time YAML can
-// contain forward references, so it needs a separate whole-document check.
+// ValidateConfigGraph checks the YAML graph before InitFromConfig writes
+// anything, and is exported so `perchline validate` runs the same preflight as
+// a Lines-only config. API mutations validate against the live store; boot-time
+// YAML can contain forward references, so it needs a separate whole-document
+// check.
 //
 // The id rules are the same ones the mutation paths enforce, applied here before
-// a single store write: an id must be routable (non-empty, no "/"), because a
-// slash would store a record that its own item route (/v2/lines/{id},
-// /v2/operators/{id}) can never address. An id declared more than once — Line or
-// operator — is rejected outright, so a config can never silently apply one entry
-// over another. Rejecting bad ids in the preflight keeps a rejected config from
-// leaving a row behind.
-func validateConfigLineGraph(cfg *Config) error {
+// a single store write: an id must be routable (non-empty, no "/", not a URL
+// dot segment), because a slash or a dot-segment id would store a record that
+// its own item route (/v2/lines/{id}, /v2/operators/{id}) can never address.
+// An id declared more than once — Line or operator — is rejected outright, so a
+// config can never silently apply one entry over another. Rejecting bad ids in
+// the preflight keeps a rejected config from leaving a row behind.
+func ValidateConfigGraph(cfg *Config) error {
 	lines := make(map[string]*Line, len(cfg.Lines))
 	for i := range cfg.Lines {
 		line := cfg.Lines[i]

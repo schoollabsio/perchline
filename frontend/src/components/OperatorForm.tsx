@@ -145,6 +145,7 @@ export function OperatorForm({
     const name = form.name.trim()
     if (isCreate && !formId) return fail('ID is required')
     if (isCreate && formId.includes('/')) return fail('ID must not contain a slash')
+    if (isCreate && (formId === '.' || formId === '..')) return fail('ID must not be "." or ".."')
     if (!name) return fail('Name is required')
     const model = form.model.trim()
     if (!model) return fail('Model is required')

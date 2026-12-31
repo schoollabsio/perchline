@@ -56,6 +56,7 @@ export function LineForm({
     const id = form.id.trim()
     if (isCreate && !id) return fail('ID is required')
     if (isCreate && id.includes('/')) return fail('ID must not contain a slash')
+    if (isCreate && (id === '.' || id === '..')) return fail('ID must not be "." or ".."')
 
     const body = {
       name: form.name.trim(),

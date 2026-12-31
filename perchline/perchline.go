@@ -358,7 +358,7 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 		return &InitResult{Skipped: true}, nil
 	}
 	res := &InitResult{}
-	if err := validateConfigLineGraph(cfg); err != nil {
+	if err := ValidateConfigGraph(cfg); err != nil {
 		return nil, err
 	}
 	for _, name := range sortedKeys(cfg.Providers) {

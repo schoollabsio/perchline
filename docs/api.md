@@ -41,12 +41,17 @@ is used instead for Line errors. Error `type` values are stable (see the status 
 ## Identifiers
 
 Operators and Lines are the two resources addressed by id, and they are held to one
-rule: an id must be non-empty and must not contain a path separator (`/`).
+rule: an id must be non-empty, must not contain a path separator (`/`), and must not
+be a URL dot segment (`.` or `..`).
 
 Every id is routed back on its own item route (`/v2/operators/{id}`,
-`/v2/lines/{id}`). A write that breaks the rule returns **400**, and the YAML config
-path enforces the same rule before it writes a single row, so an id the API accepts
-is always an id the item routes can address.
+`/v2/lines/{id}`). A slash id cannot be addressed because the server decodes `%2F`
+before matching the route; a dot-segment id is normalized away by URL parsing
+before the request is sent (`/lines/.` becomes `/lines/`, `/lines/..` becomes `/`),
+so neither id could ever be reopened on its own item route. A write that breaks the
+rule returns **400**, and the YAML config path enforces the same rule before it
+writes a single row, so an id the API accepts is always an id the item routes can
+address.
 
 `deleted_at` is a server-managed marker: only the delete path sets it. A request body
 that carries it is ignored, so a created row is always active and visible on the next

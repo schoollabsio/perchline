@@ -323,7 +323,9 @@ The file carries a top-level `providers:` section holding the shared custom-prov
 registry; operators reference entries by name. A top-level `lines:` array may define
 Lines, including forward parent references and operator `line_id` memberships. The
 whole Line graph is validated before seeding, so unknown references, duplicate ids,
-and cycles do not leave a partial graph. On a non-empty store the file is not
+and cycles do not leave a partial graph. `perchline validate` runs the same
+whole-document preflight, so an invalid graph fails the command before it reaches
+a store. On a non-empty store the file is not
 applied. After every successful operator mutation
 (POST/PUT/DELETE `/v2/operators`) or `POST /v2/reload`, Perchline rewrites
 `<data-dir>/agents.yaml` from the store and re-arms the scheduler in one
