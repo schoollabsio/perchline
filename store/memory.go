@@ -52,6 +52,9 @@ func (m *Memory) CreateOperator(ctx context.Context, a *perchline.Operator) erro
 		return perchline.ErrOperatorConflict
 	}
 	clone := *a
+	// The one timestamp rule, one owner: both backends stamp through the same
+	// helper, so a create never stores a zero created_at/updated_at.
+	stampOperatorTimestamps(&clone, false)
 	m.operators[a.ID] = &clone
 	return nil
 }
@@ -70,11 +73,16 @@ func (m *Memory) GetOperator(ctx context.Context, id string) (*perchline.Operato
 func (m *Memory) UpdateOperator(ctx context.Context, a *perchline.Operator) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.operators[a.ID]; !ok {
+	existing, ok := m.operators[a.ID]
+	if !ok {
 		return perchline.ErrOperatorNotFound
 	}
 	clone := *a
-	clone.UpdatedAt = time.Now().UTC()
+	// An update never rewrites created_at: the value already on file wins, and
+	// an incoming zero CreatedAt is never normalized to now. Both backends
+	// stamp updated_at through the same helper.
+	clone.CreatedAt = existing.CreatedAt
+	stampOperatorTimestamps(&clone, true)
 	m.operators[a.ID] = &clone
 	return nil
 }

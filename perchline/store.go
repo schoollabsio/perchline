@@ -74,6 +74,12 @@ type RunQuery struct {
 // is not in the registry is the typed ErrOperatorNotFound sentinel, on every
 // implementation — a rejected write leaves the stored record untouched.
 //
+// Timestamps follow one rule on every implementation: created_at is the
+// incoming CreatedAt when it is non-zero, otherwise now, and updated_at is
+// always now. An update never rewrites created_at: the value already on file
+// keeps its place while updated_at moves to now, and an incoming zero
+// CreatedAt is never normalized to now.
+//
 // DeleteOperator is a soft delete. A deleted operator stays in the registry, so
 // the by-id lookups still return it and its runs, while the listing methods
 // hide it: ListOperators drops deleted operators and ListRuns drops the runs of
@@ -88,8 +94,9 @@ type OperatorStore interface {
 	GetOperator(ctx context.Context, id string) (*Operator, error)
 	// UpdateOperator is an update, never an upsert: a missing id is
 	// ErrOperatorNotFound and no row is created. The incoming record replaces
-	// the stored one in full, the delete marker included — an update carrying a
-	// nil DeletedAt clears it.
+	// the stored one in full — the delete marker included, an update carrying a
+	// nil DeletedAt clears it — with one exception: created_at keeps the value
+	// already on file, because an update never rewrites it.
 	UpdateOperator(ctx context.Context, a *Operator) error
 	// DeleteOperator soft-deletes the operator: the record and its runs stay in
 	// the store, hidden from the listing methods. A second delete on the same id

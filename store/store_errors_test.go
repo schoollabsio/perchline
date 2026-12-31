@@ -15,6 +15,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/schoollabsio/perchline/perchline"
 	"github.com/schoollabsio/perchline/store"
@@ -815,6 +816,104 @@ func TestStoreConformanceDeletedOperatorVisibility(t *testing.T) {
 				t.Fatalf("list operators: %v", err)
 			} else if len(ops) != 2 {
 				t.Fatalf("ListOperators returned %d operators after the update, want 2", len(ops))
+			}
+		})
+	}
+}
+
+// TestStoreConformanceOperatorTimestamps pins the operator timestamp rule on
+// every implementation, so the two backends can never drift apart on what a
+// stored timestamp means:
+//
+//   - create with no timestamps set stamps non-zero, ordered CreatedAt and
+//     UpdatedAt;
+//   - an update never rewrites created_at (the value on file wins, and a zero
+//     incoming CreatedAt is never normalized to now) and moves updated_at
+//     forward;
+//   - an explicit non-zero CreatedAt survives the round trip on both stores.
+//
+// The scenario fails against the pre-fix stores: the memory store stamped
+// nothing on create (so a zero CreatedAt came back as 0001-01-01), and the
+// SQLite store rewrote created_at on update (a zero incoming CreatedAt became
+// "now", moving the creation time).
+func TestStoreConformanceOperatorTimestamps(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			// (a) A create with no timestamps set stamps non-zero, ordered
+			// CreatedAt/UpdatedAt on every backend.
+			if err := st.CreateOperator(ctx, newTestOperator("ts-zero")); err != nil {
+				t.Fatalf("create operator: %v", err)
+			}
+			got, err := st.GetOperator(ctx, "ts-zero")
+			if err != nil {
+				t.Fatalf("get operator: %v", err)
+			}
+			if got.CreatedAt.IsZero() || got.UpdatedAt.IsZero() {
+				t.Fatalf("create stored zero timestamps: created_at=%v updated_at=%v", got.CreatedAt, got.UpdatedAt)
+			}
+			if got.UpdatedAt.Before(got.CreatedAt) {
+				t.Fatalf("updated_at %v is before created_at %v", got.UpdatedAt, got.CreatedAt)
+			}
+			created, updated := got.CreatedAt, got.UpdatedAt
+
+			// (b) An update never rewrites created_at, even when the incoming
+			// record carries a zero CreatedAt: the value already on file keeps
+			// its place, and updated_at moves forward.
+			time.Sleep(time.Millisecond) // guarantee the clock has moved on
+			up := newTestOperator("ts-zero")
+			up.Name = "Op renamed"
+			if err := st.UpdateOperator(ctx, up); err != nil {
+				t.Fatalf("update operator: %v", err)
+			}
+			got, err = st.GetOperator(ctx, "ts-zero")
+			if err != nil {
+				t.Fatalf("get operator: %v", err)
+			}
+			if !got.CreatedAt.Equal(created) {
+				t.Fatalf("update rewrote created_at: got %v, want %v", got.CreatedAt, created)
+			}
+			if !got.UpdatedAt.After(updated) {
+				t.Fatalf("update did not move updated_at forward: got %v, want after %v", got.UpdatedAt, updated)
+			}
+
+			// An update carrying an explicit, different CreatedAt does not
+			// rewrite it either: the value on file wins on every backend.
+			past := time.Date(2001, 1, 2, 3, 4, 5, 0, time.UTC)
+			up.CreatedAt = past
+			if err := st.UpdateOperator(ctx, up); err != nil {
+				t.Fatalf("update operator with an explicit created_at: %v", err)
+			}
+			got, err = st.GetOperator(ctx, "ts-zero")
+			if err != nil {
+				t.Fatalf("get operator: %v", err)
+			}
+			if !got.CreatedAt.Equal(created) {
+				t.Fatalf("update rewrote created_at to %v, want %v", got.CreatedAt, created)
+			}
+
+			// (c) An explicit non-zero CreatedAt on create survives the round
+			// trip on both backends (the import path).
+			imported := newTestOperator("ts-import")
+			imported.CreatedAt = past
+			if err := st.CreateOperator(ctx, imported); err != nil {
+				t.Fatalf("create operator: %v", err)
+			}
+			got, err = st.GetOperator(ctx, "ts-import")
+			if err != nil {
+				t.Fatalf("get operator: %v", err)
+			}
+			if !got.CreatedAt.Equal(past) {
+				t.Fatalf("explicit created_at did not survive the round trip: got %v, want %v", got.CreatedAt, past)
+			}
+			if got.UpdatedAt.IsZero() {
+				t.Fatal("create stored a zero updated_at")
+			}
+			if got.UpdatedAt.Before(got.CreatedAt) {
+				t.Fatalf("updated_at %v is before the explicit created_at %v", got.UpdatedAt, got.CreatedAt)
 			}
 		})
 	}
