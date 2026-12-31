@@ -16,8 +16,9 @@ import (
 //
 // The assistant may stage a mutation via propose_* tools. Nothing is applied
 // until the user clicks Apply in the drawer. Proposals are stored in chat.json
-// as pending; approving executes them through the same helper functions the
-// /v2 routes use, so validation and side effects are identical.
+// as pending; approving executes them through the same mutation helpers the
+// /v2 routes use, and staging validates them through the same rule chain those
+// helpers run before they write, so validation and side effects are identical.
 
 // Proposal kinds.
 const (
@@ -77,6 +78,9 @@ func newProposalID() string {
 }
 
 // validateProposal checks a freshly-staged proposal without writing anything.
+// It is a thin dispatcher over the mutation helpers' prepare steps, which are
+// the single owner of the rules: each kind runs the same chain the helper runs
+// before it writes, so staging and execution cannot disagree about what is valid.
 // Returns an error whose message is safe to show the user (no secrets).
 func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 	switch p.Kind {
@@ -85,57 +89,16 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
-		a := in.Operator
-		a.ID = strings.TrimSpace(a.ID)
-		if a.ID == "" {
-			return errors.New("operator id is required")
-		}
-		if a.Schedule != nil {
-			if err := ValidateSchedule(a.Schedule); err != nil {
-				return err
-			}
-		}
-		if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
-			return err
-		}
-		if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
-			return err
-		}
-		// An existing, non-deleted operator is allowed (create-or-update), but a
-		// soft-deleted operator must not be resurrected.
-		if existing, err := s.store.GetOperator(ctx, a.ID); err == nil && existing.Deleted() {
-			return fmt.Errorf("operator %q has been deleted", a.ID)
-		}
-		return nil
+		_, err := s.prepareOperatorCreate(ctx, &in.Operator)
+		return err
 
 	case ProposalOperatorUpdate:
-		a, err := s.store.GetOperator(ctx, p.Target)
-		if err != nil {
-			return err
-		}
-		if a.Deleted() {
-			return ErrOperatorNotFound
-		}
 		var in operatorUpdate
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
-		// The merge is owned by mergeOperatorUpdate (including the schedule
-		// absent/null probe and its validation) so staging and execution see
-		// byte-identical logic.
-		merged, err := mergeOperatorUpdate(a, in, p.Body)
-		if err != nil {
-			return err
-		}
-		if err := s.checkOperatorProviderModel(ctx, merged.Provider, merged.Model); err != nil {
-			return err
-		}
-		if in.DelegateTargets != nil {
-			if err := s.validateDelegateTargets(ctx, p.Target, *in.DelegateTargets); err != nil {
-				return err
-			}
-		}
-		return nil
+		_, err := s.prepareOperatorUpdate(ctx, p.Target, in, p.Body)
+		return err
 
 	case ProposalOperatorDelete:
 		a, err := s.store.GetOperator(ctx, p.Target)
@@ -152,29 +115,16 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
-		in.Name = strings.TrimSpace(in.Name)
-		if err := validProviderName(in.Name); err != nil {
-			return err
-		}
-		if err := providerValidationError(in.Name, newCustomProvider(in)); err != nil {
-			return err
-		}
-		return nil
+		_, err := s.prepareProviderCreate(in.Name, newCustomProvider(in))
+		return err
 
 	case ProposalProviderUpdate:
-		existing, err := s.store.GetProvider(ctx, p.Target)
-		if err != nil {
-			return err
-		}
 		var in providerUpdate
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return fmt.Errorf("invalid proposal body: %w", err)
 		}
-		merged := mergeProviderUpdate(existing, in)
-		if err := providerValidationError(p.Target, merged); err != nil {
-			return err
-		}
-		return nil
+		_, err := s.prepareProviderUpdate(ctx, p.Target, in)
+		return err
 
 	case ProposalProviderDelete:
 		if _, err := s.store.GetProvider(ctx, p.Target); err != nil {
