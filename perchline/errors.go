@@ -48,31 +48,31 @@ type APIError struct {
 func (e *APIError) Error() string { return e.Message }
 
 // NewAPIError builds an APIError, wrapping a typed error when possible.
-func NewAPIError(err error, status int, operatorID string) *APIError {
+func NewAPIError(err error, status int, resourceID string) *APIError {
 	msg := err.Error()
 	typ := err.Error()
 	switch {
 	case errors.Is(err, ErrLineNotFound):
 		typ = "line_not_found"
-		msg = "line '" + operatorID + "' does not exist"
+		msg = "line '" + resourceID + "' does not exist"
 	case errors.Is(err, ErrLineConflict):
 		typ = "line_conflict"
-		msg = "line '" + operatorID + "' already exists"
+		msg = "line '" + resourceID + "' already exists"
 	case errors.Is(err, ErrOperatorNotFound):
 		typ = "operator_not_found"
-		msg = "operator '" + operatorID + "' does not exist"
+		msg = "operator '" + resourceID + "' does not exist"
 	case errors.Is(err, ErrOperatorDisabled):
 		typ = "operator_disabled"
-		msg = "operator '" + operatorID + "' is disabled"
+		msg = "operator '" + resourceID + "' is disabled"
 	case errors.Is(err, ErrOperatorConflict):
 		typ = "operator_conflict"
-		msg = "operator '" + operatorID + "' already exists"
+		msg = "operator '" + resourceID + "' already exists"
 	case errors.Is(err, ErrProviderNotFound):
 		typ = "provider_not_found"
-		msg = "provider '" + operatorID + "' does not exist"
+		msg = "provider '" + resourceID + "' does not exist"
 	case errors.Is(err, ErrProviderConflict):
 		typ = "provider_conflict"
-		msg = "provider '" + operatorID + "' already exists"
+		msg = "provider '" + resourceID + "' already exists"
 	case errors.Is(err, ErrProviderInUse):
 		typ = "provider_in_use"
 		// The concrete error lists the referencing operator ids; a bare
@@ -81,25 +81,25 @@ func NewAPIError(err error, status int, operatorID string) *APIError {
 		if errors.As(err, &inUse) {
 			msg = inUse.Error()
 		} else {
-			msg = "provider '" + operatorID + "' is referenced by one or more operators"
+			msg = "provider '" + resourceID + "' is referenced by one or more operators"
 		}
 	case errors.Is(err, ErrQueueFull):
 		typ = "queue_full"
 		msg = "all workers busy"
 	case errors.Is(err, ErrRunNotFound):
 		typ = "run_not_found"
-		msg = "run '" + operatorID + "' does not exist"
+		msg = "run '" + resourceID + "' does not exist"
 	case errors.Is(err, ErrRunConflict):
 		typ = "run_conflict"
-		msg = "run '" + operatorID + "' already exists"
+		msg = "run '" + resourceID + "' already exists"
 	case errors.Is(err, ErrRunTerminal):
 		typ = "run_terminal"
-		msg = "run '" + operatorID + "' is already terminal"
+		msg = "run '" + resourceID + "' is already terminal"
 	}
 	apiErr := &APIError{Type: typ, Message: msg}
 	switch {
 	case errors.Is(err, ErrOperatorNotFound), errors.Is(err, ErrOperatorDisabled), errors.Is(err, ErrOperatorConflict):
-		apiErr.OperatorID = operatorID
+		apiErr.OperatorID = resourceID
 	}
 	return apiErr
 }

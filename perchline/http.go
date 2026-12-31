@@ -112,8 +112,8 @@ type apiErrorBody struct {
 }
 
 // writeErr writes the spec error envelope for a typed error.
-func writeErr(w http.ResponseWriter, status int, err error, operatorID string) {
-	writeJSON(w, status, apiErrorBody{Error: NewAPIError(err, status, operatorID)})
+func writeErr(w http.ResponseWriter, status int, err error, resourceID string) {
+	writeJSON(w, status, apiErrorBody{Error: NewAPIError(err, status, resourceID)})
 }
 
 func writeLineErr(w http.ResponseWriter, status int, err error, lineID string) {
@@ -147,7 +147,7 @@ func buildRunQuery(q url.Values) RunQuery {
 
 // writeAPIError maps a typed error to an HTTP status and writes the error
 // envelope.
-func (s *Server) writeAPIError(w http.ResponseWriter, err error, operatorID string) {
+func (s *Server) writeAPIError(w http.ResponseWriter, err error, resourceID string) {
 	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, ErrLineNotFound):
@@ -171,7 +171,7 @@ func (s *Server) writeAPIError(w http.ResponseWriter, err error, operatorID stri
 	case errors.Is(err, ErrRunTerminal):
 		status = http.StatusConflict
 	}
-	writeErr(w, status, err, operatorID)
+	writeErr(w, status, err, resourceID)
 }
 
 func (s *Server) writeLineAPIError(w http.ResponseWriter, err error, lineID string) {
@@ -887,10 +887,10 @@ func writeSSEEvent(ev *RunEvent) string {
 // streaming endpoints) and ok is false. The 200 status is deliberately left
 // to the caller: it is committed only once the response is fully authorized
 // (run lookup and parameter parsing have succeeded).
-func writeSSEHeaders(w http.ResponseWriter, operatorID string) (http.Flusher, bool) {
+func writeSSEHeaders(w http.ResponseWriter, resourceID string) (http.Flusher, bool) {
 	f, ok := w.(http.Flusher)
 	if !ok {
-		writeErr(w, http.StatusInternalServerError, errors.New("streaming unsupported"), operatorID)
+		writeErr(w, http.StatusInternalServerError, errors.New("streaming unsupported"), resourceID)
 		return nil, false
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
