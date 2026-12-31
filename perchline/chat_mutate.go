@@ -230,21 +230,34 @@ func (s *Server) executeProposal(ctx context.Context, p Proposal) (any, error) {
 			return nil, err
 		}
 		s.configSync.SyncSnapshot(ctx)
-		operators, _ := s.store.ListOperators(ctx, ListOpts{})
-		return map[string]any{"provider": providerViewFor(in.Name, pv, operators)}, nil
+		views, err := s.providerViews(ctx)
+		if err != nil {
+			return nil, err
+		}
+		view, ok := providerViewNamed(views, in.Name)
+		if !ok {
+			return nil, fmt.Errorf("provider %q was created but is not in the registry", in.Name)
+		}
+		return map[string]any{"provider": view}, nil
 
 	case ProposalProviderUpdate:
 		var in providerUpdate
 		if err := json.Unmarshal(p.Body, &in); err != nil {
 			return nil, err
 		}
-		merged, err := s.updateProvider(ctx, p.Target, in)
-		if err != nil {
+		if _, err := s.updateProvider(ctx, p.Target, in); err != nil {
 			return nil, err
 		}
 		s.configSync.SyncSnapshot(ctx)
-		operators, _ := s.store.ListOperators(ctx, ListOpts{})
-		return map[string]any{"provider": providerViewFor(p.Target, *merged, operators)}, nil
+		views, err := s.providerViews(ctx)
+		if err != nil {
+			return nil, err
+		}
+		view, ok := providerViewNamed(views, p.Target)
+		if !ok {
+			return nil, fmt.Errorf("provider %q was updated but is not in the registry", p.Target)
+		}
+		return map[string]any{"provider": view}, nil
 
 	case ProposalProviderDelete:
 		if err := s.deleteProvider(ctx, p.Target); err != nil {
