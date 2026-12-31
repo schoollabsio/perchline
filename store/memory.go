@@ -18,6 +18,7 @@ import (
 type Memory struct {
 	mu        sync.RWMutex
 	operators map[string]*perchline.Operator
+	lines     map[string]*perchline.Line
 	providers map[string]perchline.CustomProvider
 	runs      map[string]*perchline.Run
 	events    map[string][]*perchline.RunEvent
@@ -37,6 +38,7 @@ type memorySecret struct {
 func NewMemory() *Memory {
 	return &Memory{
 		operators: make(map[string]*perchline.Operator),
+		lines:     make(map[string]*perchline.Line),
 		providers: make(map[string]perchline.CustomProvider),
 		runs:      make(map[string]*perchline.Run),
 		events:    make(map[string][]*perchline.RunEvent),
@@ -93,6 +95,7 @@ func (m *Memory) DeleteOperator(ctx context.Context, id string) error {
 	now := time.Now().UTC()
 	a.DeletedAt = &now
 	a.UpdatedAt = now
+	m.clearLineLeadLocked(id, now)
 	return nil
 }
 

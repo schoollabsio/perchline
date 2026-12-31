@@ -20,8 +20,25 @@ CREATE TABLE IF NOT EXISTS agents (
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL,
     deleted_at      TEXT,
-    delegate_targets TEXT NOT NULL DEFAULT '[]'
+    delegate_targets TEXT NOT NULL DEFAULT '[]',
+    line_id         TEXT
 );
+
+-- Organizational Lines. parent_line_id is self-referencing; line membership
+-- lives on agents.line_id so each operator belongs to at most one Line.
+CREATE TABLE IF NOT EXISTS lines (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL DEFAULT '',
+    description     TEXT NOT NULL DEFAULT '',
+    output          TEXT NOT NULL DEFAULT '',
+    lead_operator_id TEXT NOT NULL DEFAULT '',
+    parent_line_id  TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    deleted_at      TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_lines_parent ON lines(parent_line_id);
 
 -- Shared custom providers, keyed by name (the same string agents reference
 -- via their provider field). Agents no longer carry providers inline.

@@ -13,7 +13,8 @@ export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?:
 
   const tabs = [
     { to: '/', label: 'Inspector', active: path === '/' },
-    { to: '/operators', label: 'Operators', active: path === '/operators' },
+    { to: '/operators', label: 'Operators', active: path === '/operators' || path.startsWith('/operators/') },
+    { to: '/lines', label: 'Lines', active: path === '/lines' || path.startsWith('/lines/') },
     { to: '/providers', label: 'Providers', active: path === '/providers' },
     { to: '/secrets', label: 'Secrets', active: path === '/secrets' },
   ]

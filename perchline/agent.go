@@ -55,8 +55,12 @@ type Operator struct {
 	// DelegateTargets lists the operators this one may hand tasks to (operator →
 	// operator invoke). Empty means delegation is disabled: no delegate extension
 	// is injected and the delegate route is inert for this operator.
-	DelegateTargets []string   `json:"delegate_targets,omitempty"`
-	DeletedAt       *time.Time `json:"deleted_at,omitempty"`
+	DelegateTargets []string `json:"delegate_targets,omitempty"`
+	// LineID is the single organizational Line this operator belongs to.
+	// Empty means unassigned. Line membership is metadata only; it does not
+	// change invocation, scheduling, or execution behavior.
+	LineID    string     `json:"line_id"`
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 }
 
 // Deleted reports whether the operator is soft-deleted.

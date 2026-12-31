@@ -45,7 +45,11 @@ func (c *ConfigSync) OperatorsFile(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	cfg, err := ConfigFromOperators(operators, providers)
+	lines, err := c.store.ListLines(ctx)
+	if err != nil {
+		return 0, err
+	}
+	cfg, err := ConfigFromOperatorsAndLines(operators, lines, providers)
 	if err != nil {
 		return 0, err
 	}

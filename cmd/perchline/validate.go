@@ -29,7 +29,7 @@ func cmdValidate(args []string) error {
 	}
 	problems := validateConfig(cfg, *cf.dataDir)
 	if len(problems) == 0 {
-		fmt.Printf("OK: %d operator(s) in %s\n", len(cfg.Operators), cfgPath)
+		fmt.Printf("OK: %d operator(s), %d line(s) in %s\n", len(cfg.Operators), len(cfg.Lines), cfgPath)
 		return nil
 	}
 	fmt.Fprintf(os.Stderr, "INVALID: %d problem(s) in %s\n", len(problems), cfgPath)
@@ -43,6 +43,13 @@ func cmdValidate(args []string) error {
 // swaps the basic cron check for robfig/cron parsing.
 func validateConfig(cfg *perchline.Config, dataDir string) []string {
 	var problems []string
+	// The whole-document graph preflight runs on every validate, not only on
+	// boot: a Lines-only config with a bad id, a duplicate id, or a parent
+	// cycle must fail `perchline validate` with the same rule the store
+	// preflight enforces, or the CLI would pass a config InitFromConfig rejects.
+	if err := perchline.ValidateConfigGraph(cfg); err != nil {
+		problems = append(problems, err.Error())
+	}
 	seen := map[string]bool{}
 	// shared provider registry entries.
 	names := make([]string, 0, len(cfg.Providers))

@@ -287,7 +287,8 @@ Notes:
 
 ## 6. Data model
 
-Three persisted entities: `agents`, `runs`, `run_events`, `custom_providers`. Runs carry a monotonic
+Core persisted entities are `agents`, `lines`, `runs`, `run_events`, and
+`custom_providers`. Runs carry a monotonic
 `seq` per event so the SSE stream can catch up without duplicating or losing events.
 
 > The domain vocabulary for these entities — and why the configured entity is called
@@ -297,6 +298,14 @@ Custom providers live in the registry (`custom_providers`): keyed by name, share
 operators, seeded at boot from the YAML's top-level `providers:` section (on an empty store),
 migrated from legacy inline `providers:` blocks at store open, and re-synced into the YAML
 snapshot on every API mutation.
+
+Lines are the organizational, metadata-only MVP. A `lines` row may contain operators
+and/or child Lines; each operator has at most one `agents.line_id`. `output` is a
+descriptive string and `lead_operator_id` is optional. Lines do not spawn runs or
+agents and do not alter invocation, scheduling, or execution. Empty Lines are valid.
+Deleting a Line is a soft delete: direct operators become unassigned and direct
+children move to the deleted Line's parent, so no active reference remains hidden.
+Deleting an operator also clears any Line lead reference to it.
 
 Operators support a **soft delete**: `deleted_at` is set (never cleared) when the operator is
 deleted via the API. The record and its runs survive in the store, but the operator and its
@@ -308,20 +317,26 @@ restore path.
 ### YAML lifecycle
 
 The YAML file is the **init source**, never a live reconcile source. At boot, if the
-store holds no operators, Perchline seeds the store from the file — `--config`/`PERCHLINE_CONFIG`
+store holds no operators or Lines, Perchline seeds the store from the file — `--config`/`PERCHLINE_CONFIG`
 wins, otherwise the data dir's canonical `agents.yaml` is used when one is present.
 The file carries a top-level `providers:` section holding the shared custom-provider
-registry; operators reference entries by name. On a non-empty store the file is not
-applied. After every successful mutation
-(POST/PUT/DELETE `/v2/operators`, and `POST /v2/reload`) Perchline rewrites
+registry; operators reference entries by name. A top-level `lines:` array may define
+Lines, including forward parent references and operator `line_id` memberships. The
+whole Line graph is validated before seeding, so unknown references, duplicate ids,
+and cycles do not leave a partial graph. `perchline validate` runs the same
+whole-document preflight, so an invalid graph fails the command before it reaches
+a store. On a non-empty store the file is not
+applied. After every successful operator mutation
+(POST/PUT/DELETE `/v2/operators`) or `POST /v2/reload`, Perchline rewrites
 `<data-dir>/agents.yaml` from the store and re-arms the scheduler in one
 choreography, owned by the `ConfigSync` collaborator (`perchline/config_sync.go`,
-`AfterMutation`). Provider mutations (`/v2/providers`) rewrite the same file
-without re-arming — a provider entry cannot change which operators exist or how
-they are scheduled, so the scheduler is left alone (`ConfigSync.SyncSnapshot`).
+`AfterMutation`). Line mutations (`/v2/lines`) and provider mutations
+(`/v2/providers`) rewrite the same file without re-arming: neither membership nor
+provider metadata changes which operators exist or how they are scheduled, so the
+scheduler is left alone (`ConfigSync.SyncSnapshot`).
 The file is written atomically (`.tmp` + rename, `0600`),
 with fully-resolved values (no `defaults`/`libraries` sections needed) — including
-the registry. The file
+the registry and active Lines. The file
 carries webhook secrets in plaintext and is intentionally not committed. Operators
 carrying resolved `imports` cannot be faithfully written back and abort the
 snapshot write (a warning is logged; the mutation still succeeds). The passed
@@ -329,6 +344,8 @@ YAML itself is never modified.
 
 ```mermaid
 erDiagram
+    LINE ||--o{ AGENT : "members"
+    LINE ||--o{ LINE : "parent / children"
     AGENT ||--o{ RUN : "many runs"
     RUN ||--o{ EVENT : "event stream"
     AGENT {
@@ -340,7 +357,16 @@ erDiagram
         string source "yaml | api"
         bool enabled
         string schedule "cron | interval"
+        string line_id FK "nullable organizational Line membership"
         string deleted_at "soft delete marker (null when live)"
+    }
+    LINE {
+        string id PK
+        string name
+        string output "optional descriptive contract"
+        string lead_operator_id FK "optional active operator"
+        string parent_line_id FK "nullable parent Line"
+        string deleted_at "soft delete marker"
     }
     RUN {
         string id PK
@@ -388,7 +414,8 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | Scheduler                  | `perchline/scheduler.go`                                  |
 | YAML snapshot + re-arm     | `perchline/config_sync.go` (`ConfigSync`)                |
 | SSE hub                    | `perchline/hub.go`                                        |
-| YAML config model          | `perchline/config.go`, `perchline/agent.go`                     |
+| YAML config model          | `perchline/config.go`, `perchline/agent.go`, `perchline/line.go`      |
+| Organizational Lines       | `perchline/line*.go`, `store/lines.go`, `store/memory_lines.go`       |
 | Custom providers (registry)| `perchline/custom_provider.go`, `perchline/snapshot.go`        |
 | AI chat (HTTP, session, tools, provider client, history) | `perchline/chat*.go` |
 | Secrets                    | `perchline/secrets.go`, `perchline/secrets_manager.go`, `perchline/secrets_http.go`, `store/secrets.go` |
@@ -446,5 +473,9 @@ Perchline ships a global AI chat drawer (`frontend/src/components/ChatDrawer.tsx
 - **compaction**: when the estimated prompt exceeds 80% of the model's context window, the older turns are summarized into `history.summary` and only the verbatim tail (~30% of the window) is kept; the summary is re-emitted as a system message on the next turn (`event: compacted`)
 
 The mutation path (`perchline/mutations.go`) is shared between the HTTP routes and the chat proposal executor — both call the same `createOperator` / `updateOperator` / `deleteOperator` / `createProvider` / `updateProvider` / `deleteProvider` helpers, so a proposal is validated and applied identically to a direct `PUT`/`POST`.
+
+Line create/update/delete currently use the direct `/v2/lines` routes; Line-specific
+chat proposal kinds are intentionally not part of this MVP. Operator chat mutations
+accept and validate the optional `line_id` membership.
 
 Known limits: the chat loop only wires OpenAI-compatible providers today (Anthropic/Google are not wired yet); compaction estimates tokens (~4 chars/token) — the actual provider count may vary.

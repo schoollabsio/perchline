@@ -20,20 +20,42 @@
 }
 ```
 
-`operator_id` is omitted when the error is not tied to an operator. Error `type` values are stable (see the status table). A malformed JSON body always yields `400` with a generic message.
+`operator_id` is omitted when the error is not tied to an operator; `line_id`
+is used instead for Line errors. Error `type` values are stable (see the status table). A malformed JSON body always yields `400` with a generic message.
 
 | HTTP | type               | when |
 |------|--------------------|------|
 | 400  | *(raw error string)* | bad/invalid JSON body |
 | 401  | `invalid_signature`  | webhook: missing secret, or absent/failed HMAC |
 | 404  | `operator_not_found`    | operator id does not exist |
+| 404  | `line_not_found`       | Line id does not exist or is soft-deleted |
 | 404  | `run_not_found`      | run id does not exist |
 | 409  | `operator_conflict`     | create an operator whose id already exists |
+| 409  | `line_conflict`        | create a Line whose id already exists |
 | 409  | `operator_disabled`     | invoke a disabled operator |
 | 409  | `run_conflict`       | insert a run whose id is already in use (run ids are server-generated UUIDs, so this never happens through the API) |
 | 409  | `run_terminal`       | stop a run that is already terminal |
 | 429  | `queue_full`         | all workers busy (see concurrency) |
 | 500  | *(raw error string)* | internal/store error |
+
+## Identifiers
+
+Operators and Lines are the two resources addressed by id, and they are held to one
+rule: an id must be non-empty, must not contain a path separator (`/`), and must not
+be a URL dot segment (`.` or `..`).
+
+Every id is routed back on its own item route (`/v2/operators/{id}`,
+`/v2/lines/{id}`). A slash id cannot be addressed because the server decodes `%2F`
+before matching the route; a dot-segment id is normalized away by URL parsing
+before the request is sent (`/lines/.` becomes `/lines/`, `/lines/..` becomes `/`),
+so neither id could ever be reopened on its own item route. A write that breaks the
+rule returns **400**, and the YAML config path enforces the same rule before it
+writes a single row, so an id the API accepts is always an id the item routes can
+address.
+
+`deleted_at` is a server-managed marker: only the delete path sets it. A request body
+that carries it is ignored, so a created row is always active and visible on the next
+`GET` and on the listing.
 
 ## Concurrency & backpressure
 
@@ -100,7 +122,9 @@ Create-or-update (upsert by `id`). Mirrors the YAML reconcile.
 - **201 Created** when the id is new.
 - **200 OK** when the id already exists.
 
-Request body = an [`Operator`](#operator) object. `id` is required.
+Request body = an [`Operator`](#operator) object. `id` is required (see
+[Identifiers](#identifiers)). A body that carries `deleted_at` is ignored: the
+stored row is always active.
 
 `schedule` is validated up front when present: an invalid cron expression, an invalid or
 zero/negative interval, or both set returns **400** and the operator is not created or
@@ -159,6 +183,9 @@ The body is a **partial** patch: any field present in the JSON body overwrites t
 stored value (`enabled`, `prompt`, `model`, `name`, `description`, `provider`,
 `max_runtime`, `max_rounds`, `model_opts`, `permissions`, `imports`, `schedule`,
 `webhook_secret`); any field absent from the body is preserved unchanged.
+`line_id` selects the operator's single optional organizational Line; an absent
+`line_id` preserves membership, while explicit `null` or `""` clears it. A
+Line id must reference an active Line.
 `id`, `source`, `created_at` and `updated_at` are server-owned (`source` is always
 `"api"` after a PUT, `updated_at` is re-stamped, `created_at` is preserved,
 `id` comes from the URL). `webhook_secret` is accepted but never echoed in responses.
@@ -194,7 +221,57 @@ Soft-deletes an operator: the record (and its run history) survives in the store
 operator is **no longer visible via the API** — it is excluded from `GET /v2/operators` and
 `GET /v2/runs`, and `GET`/`invoke`/`runs` for its id return **404** (runs of the deleted
 operator are hidden too). The YAML snapshot excludes it as well, and reload never resurrects
-it. Re-deleting returns **404**. **204 No Content** on success.
+it. Re-deleting returns **404**. **204 No Content** on success. Deleting an
+operator also clears any Line that names it as `lead_operator_id`.
+
+### `GET /v2/lines` — list organizational Lines
+
+Returns active Lines as [`LineView`](#lineview) objects, sorted by id. Soft-deleted
+Lines are omitted. The response is an empty array when none exist. Each view
+includes the sorted `operator_ids` of direct members and `child_line_ids` of direct
+children. Lines are metadata-only: this endpoint does not invoke, schedule, or
+execute anything.
+
+### `POST /v2/lines` — create a Line
+
+Body is a [`Line`](#line) object; `id` is required (see
+[Identifiers](#identifiers)). A body that carries `deleted_at` is ignored: the
+stored row is always active. `output`, `lead_operator_id`,
+and `parent_line_id` are optional. Direct members and children are derived from
+operator `line_id` and Line parent references, so no members are required and an
+empty Line is valid.
+The parent and lead operator must reference active records. Parent cycles return
+**400**. A duplicate id returns **409 `line_conflict`**. Success returns **201**
+with the enriched Line view.
+
+```bash
+curl -X POST http://localhost:8080/v2/lines \
+  -H 'content-type: application/json' \
+  -d '{"id":"assembly","name":"Assembly","output":"assembled part"}'
+# -> 201 { "id": "assembly", "operator_ids": [], "child_line_ids": [], ... }
+```
+
+### `GET /v2/lines/{id}` — get one Line
+
+Returns the enriched [`LineView`](#lineview). Missing and soft-deleted ids return
+**404 `line_not_found`**.
+
+### `PUT /v2/lines/{id}` — hot-patch a Line
+
+Updates `name`, `description`, `output`, `lead_operator_id`, and/or
+`parent_line_id`; omitted fields are preserved. Explicit `null` clears `output`
+or either optional reference; empty strings clear `output`, `lead_operator_id`,
+and `parent_line_id`. `id`, timestamps, and membership are server-owned. Validation
+failures return **400**, missing or deleted ids return **404**, and success returns
+**200** with the enriched view. Re-parenting cannot create a cycle.
+
+### `DELETE /v2/lines/{id}` — soft-delete a Line
+
+Returns **204 No Content**. The row remains stored with `deleted_at`, but is hidden
+from list/get and excluded from YAML snapshots. Direct operators become
+unassigned, and direct child Lines are promoted to the deleted Line's parent.
+Deleting an already deleted or unknown Line returns **404**. This changes only
+organizational metadata; runs, schedules, and execution behavior are unchanged.
 
 ### `GET /v2/providers` — list the registry
 
@@ -448,6 +525,7 @@ The full operator definition. `provider` is optional (inferred from `model` when
 | `permissions` | object | `net`/`read`/`write`/`env` path lists (see below) |
 | `imports` | map\<string,string> | resolved imports `{"mail": "file:///..."}` |
 | `delegate_targets` | string[] | ids of operators this operator may call via the `delegate` tool (empty or absent = no delegation) |
+| `line_id` | string | single optional organizational Line membership; `""` means unassigned. Membership does not affect invocation, scheduling, or execution |
 | `schedule` | object\|null | `cron` \| `interval` (+ optional scheduled `input`) |
 | `webhook_secret` | string | secret for `POST /v2/webhooks/{id}` HMAC — **never returned** (redacted from all operator responses) |
 | `max_runtime` | string | duration (`30s`); container lifetime / kill timeout |
@@ -533,6 +611,38 @@ One managed secret, WITHOUT the value. Values are never returned by any route �
 - `has_env` — Perchline's environment carried a value for this name at boot; it is the default for operators.
 - `has_manual` — a manually-entered value is set (overrides the environment).
 - `updated_at` — last time the row was touched. Absent values are shown as the zero time.
+
+### Line
+
+An organizational grouping of operators and/or child Lines. This MVP is metadata-only:
+Lines do not own invocation, schedules, runs, agents, quality gates, buffers, Andon,
+or metrics. `output` is a human-readable description/contract, not a structured artifact
+schema. Empty Lines are valid; `output` and `lead_operator_id` are optional.
+
+| field | type | notes |
+|-------|------|-------|
+| `id` | string | **(required)** unique Line id |
+| `name` | string | human name |
+| `description` | string | organizational description |
+| `output` | string | optional descriptive output contract |
+| `lead_operator_id` | string | optional active operator id; no orchestration is performed |
+| `parent_line_id` | string\|null | optional active parent Line; cycles are rejected |
+| `created_at` | string | RFC 3339 UTC |
+| `updated_at` | string | RFC 3339 UTC |
+| `deleted_at` | string\|null | soft-deletion marker; omitted while active |
+
+### LineView
+
+Returned by Line list/get/create/update. It contains all [`Line`](#line) fields plus:
+
+| field | type | notes |
+|-------|------|-------|
+| `operator_ids` | string[] | sorted ids of direct operator members (empty array when none) |
+| `child_line_ids` | string[] | sorted ids of direct child Lines (empty array when none) |
+
+Deleting a Line soft-deletes its row, detaches its direct operators, and promotes
+its direct children to the deleted Line's parent. Line membership is not a runtime
+dependency: existing runs and schedules continue normally.
 
 ### OperatorView
 
@@ -641,17 +751,20 @@ pending ──▶ running* ──▶ ok
 - **Provider keys** are read from Perchline's **own process environment** (`os.Getenv`), never from the config file. Source them first: `set -a && . ./.env && set +a`. At boot, named env values are seeded into the shared secret store (`SeedSecrets` — [`Secrets`](#secretmeta), one-way); a manual override set through the Secrets tab wins over the seeded value.
 - The DB lives at `<data-dir>/perchline.db` (modernc SQLite, WAL).
 - **YAML lifecycle.** The YAML file is the **init source**, never a live reconcile source:
-  - At boot, if the store holds no operators, Perchline seeds the store from the file
+  - At boot, if the store holds no operators or Lines, Perchline seeds the store from the file
     (`--config`/`PERCHLINE_CONFIG` wins; otherwise the data dir's canonical `agents.yaml`
     when one exists). On a non-empty store the file is ignored entirely. The file
-    carries a top-level `providers:` section holding the shared custom-provider
-    registry (name → entry); operators reference registry entries by name. Inline
-    `providers:` blocks on operators are rejected on load (migrate them to the
+    may contain a top-level `lines:` array and a top-level `providers:` section holding
+    the shared custom-provider registry. Operators reference registry entries by name;
+    their optional `line_id` and each Line's optional `parent_line_id`/`lead_operator_id`
+    form the organizational graph. Unknown references, duplicate Line ids, and parent
+    cycles are rejected before seeding; forward references within the YAML are allowed.
+    Inline `providers:` blocks on operators are rejected on load (migrate them to the
     top-level section).
-  - After every create/update/delete through the API, Perchline rewrites
+  - After every create/update/delete through the API, including Line mutations, Perchline rewrites
     `<data-dir>/agents.yaml` from the store (atomically, `0600` — the file carries
     webhook secrets). It is a snapshot of the store, never the other way around,
-    and it includes the registry.
+    and it includes the registry and active Lines (with operators' `line_id`).
   - The file is a fully-resolved document: every field is explicit, so no
     `defaults`/`libraries` section is needed. Operators carrying resolved `imports`
     cannot be faithfully written back and abort the snapshot write (a warning is

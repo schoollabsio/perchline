@@ -85,6 +85,14 @@ func (s *probeStore) ListOperators(ctx context.Context, opts ListOpts) ([]*Opera
 	return out, nil
 }
 
+func (s *probeStore) CreateLine(ctx context.Context, l *Line) error { return nil }
+func (s *probeStore) GetLine(ctx context.Context, id string) (*Line, error) {
+	return nil, ErrLineNotFound
+}
+func (s *probeStore) UpdateLine(ctx context.Context, l *Line) error   { return ErrLineNotFound }
+func (s *probeStore) DeleteLine(ctx context.Context, id string) error { return ErrLineNotFound }
+func (s *probeStore) ListLines(ctx context.Context) ([]*Line, error)  { return nil, nil }
+
 func (s *probeStore) ListProviders(ctx context.Context) (map[string]CustomProvider, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

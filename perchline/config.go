@@ -9,12 +9,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Config is the top-level YAML document (the source of truth for operators).
+// Config is the top-level YAML document (the init source for operators and
+// organizational Lines). The store is authoritative after initialization.
 type Config struct {
 	Strict    bool                      `yaml:"strict,omitempty" json:"strict"`
 	Defaults  OperatorDefaults          `yaml:"defaults,omitempty" json:"defaults"`
 	Libraries map[string]string         `yaml:"libraries,omitempty" json:"libraries"`
 	Providers map[string]CustomProvider `yaml:"providers,omitempty" json:"providers,omitempty"`
+	Lines     []Line                    `yaml:"lines,omitempty" json:"lines,omitempty"`
 	Operators []OperatorDef             `yaml:"agents" json:"agents"`
 }
 
@@ -42,6 +44,7 @@ type OperatorDef struct {
 	MaxRounds       int       `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"`
 	Enabled         *bool     `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	DelegateTargets []string  `yaml:"delegate_targets,omitempty" json:"delegate_targets,omitempty"`
+	LineID          string    `yaml:"line_id,omitempty" json:"line_id,omitempty"`
 }
 
 // LoadConfig reads and parses a YAML config file.
@@ -98,6 +101,7 @@ func (d OperatorDef) Resolve(defaults OperatorDefaults, libraries map[string]str
 		Prompt:          d.Prompt,
 		Model:           firstNonEmpty(d.Model, defaults.Model),
 		DelegateTargets: d.DelegateTargets,
+		LineID:          strings.TrimSpace(d.LineID),
 		Provider:        d.Provider,
 		ModelOpts:       d.ModelOpts,
 		Permissions:     d.Permissions,

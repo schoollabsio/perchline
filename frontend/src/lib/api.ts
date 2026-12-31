@@ -20,12 +20,27 @@ export interface OperatorView {
   model_opts?: { temperature?: number; max_tokens?: number; system?: string }
   imports?: Record<string, string>
   delegate_targets?: string[]
+  line_id?: string
   source?: string
   created_at?: string
   updated_at?: string
   running?: number
   last_run?: { id: string; status: string; started_at?: string } | null
   // webhook_secret deliberately absent — server redaction, never read nor written here.
+}
+
+export interface LineView {
+  id: string
+  name?: string
+  description?: string
+  /** Human-readable output contract; intentionally not a structured artifact schema. */
+  output?: string
+  lead_operator_id?: string
+  parent_line_id?: string | null
+  created_at?: string
+  updated_at?: string
+  operator_ids?: string[]
+  child_line_ids?: string[]
 }
 
 export interface Run {
@@ -192,6 +207,20 @@ export const api = {
   // Soft-delete an operator (DELETE /v2/operators/{id}): the record and its runs
   // survive in the store, but the operator is hidden from the UI and the API. 204.
   delete: (id: string) => del(`/v2/operators/${encodeURIComponent(id)}`),
+  // Organizational Lines: metadata only, no invocation or scheduling behavior.
+  lines: () => request<LineView[]>('/v2/lines', {}, jsonBody),
+  line: (id: string) => request<LineView>(`/v2/lines/${encodeURIComponent(id)}`, {}, jsonBody),
+  createLine: (body: {
+    id: string
+    name?: string
+    description?: string
+    output?: string
+    lead_operator_id?: string | null
+    parent_line_id?: string | null
+  }) => request<LineView>('/v2/lines', { method: 'POST', body }, jsonBody),
+  updateLine: (id: string, body: unknown) =>
+    request<LineView>(`/v2/lines/${encodeURIComponent(id)}`, { method: 'PUT', body }, jsonBody),
+  deleteLine: (id: string) => del(`/v2/lines/${encodeURIComponent(id)}`),
   // Shared custom-provider registry (/v2/providers). The list endpoint wraps the array.
   providers: () => request<{ providers: Provider[] }>('/v2/providers', {}, jsonBody).then((r) => r.providers),
   provider: (name: string) => request<Provider>(`/v2/providers/${encodeURIComponent(name)}`, {}, jsonBody),

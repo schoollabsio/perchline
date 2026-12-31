@@ -94,8 +94,9 @@ func sortedKeys[V any](m map[string]V) []string {
 // InitResult reports what a boot-time config seed did (or did not do).
 type InitResult struct {
 	Seeded  int  // operators created from the file
+	SeededL int  // Lines created from the file
 	SeededP int  // registry entries created from the file
-	Skipped bool // the store already held operators — the file was not applied
+	Skipped bool // the store already held operators or Lines — the file was not applied
 }
 
 // ReloadResult reports what a manual reload did. Operator content is never
@@ -333,7 +334,7 @@ func (s *Server) Invoke(ctx context.Context, operatorID, input, trigger string) 
 // InitFromConfig seeds the store from the passed YAML config file. It is the
 // ONLY time the file is applied: the passed YAML is an init source, never
 // re-applied after boot — the store is authoritative afterward. If the store
-// already holds operators, the file is not applied.
+// already holds operators or Lines, the file is not applied.
 func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 	if s.configPath == "" {
 		return &InitResult{}, nil
@@ -349,10 +350,17 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(existing) > 0 {
+	existingLines, err := s.store.ListLines(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(existing) > 0 || len(existingLines) > 0 {
 		return &InitResult{Skipped: true}, nil
 	}
 	res := &InitResult{}
+	if err := ValidateConfigGraph(cfg); err != nil {
+		return nil, err
+	}
 	for _, name := range sortedKeys(cfg.Providers) {
 		p := cfg.Providers[name]
 		if err := s.store.CreateProvider(ctx, name, p); err != nil {
@@ -363,15 +371,98 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 		}
 		res.SeededP++
 	}
+	for i := range cfg.Lines {
+		line := cfg.Lines[i]
+		normalizeLine(&line)
+		now := time.Now().UTC()
+		line.CreatedAt = now
+		line.UpdatedAt = now
+		line.DeletedAt = nil
+		if err := s.store.CreateLine(ctx, &line); err != nil {
+			if !errors.Is(err, ErrLineConflict) {
+				return nil, err
+			}
+			// The id is taken by a stored row that ListLines hides: a
+			// soft-deleted record from before the restart. Restore that row
+			// from the config definition instead of failing startup. A
+			// conflict on an ACTIVE row is a real conflict, not a stale
+			// soft delete: refuse rather than silently overwrite the stored
+			// record.
+			stored, gerr := s.store.GetLine(ctx, line.ID)
+			if gerr != nil {
+				return nil, gerr
+			}
+			if !stored.Deleted() {
+				return nil, err
+			}
+			stored.Name = line.Name
+			stored.Description = line.Description
+			stored.Output = line.Output
+			stored.LeadOperatorID = line.LeadOperatorID
+			stored.ParentLineID = line.ParentLineID
+			stored.DeletedAt = nil
+			if uerr := s.store.UpdateLine(ctx, stored); uerr != nil {
+				return nil, uerr
+			}
+			res.SeededL++
+			continue
+		}
+		res.SeededL++
+	}
 	for i := range cfg.Operators {
 		def := cfg.Operators[i]
 		a := def.Resolve(cfg.Defaults, cfg.Libraries, s.opts.DataDir)
 		a.CreatedAt = time.Now().UTC()
 		a.UpdatedAt = a.CreatedAt
-		if err := s.store.CreateOperator(ctx, a); err != nil {
+		err := s.store.CreateOperator(ctx, a)
+		if errors.Is(err, ErrOperatorConflict) {
+			// The id is taken by a stored row that ListOperators hides: a
+			// soft-deleted record from before the restart. Restore that row from
+			// the config definition, keeping its original created_at, instead of
+			// failing startup — the same rule the Line seeding loop follows. A
+			// refused create would otherwise leave the store holding only part of
+			// the config, and the next boot would then skip the file entirely. A
+			// conflict on an ACTIVE row, though, is a real conflict and not a
+			// stale soft delete: refuse rather than silently overwrite the stored
+			// record.
+			stored, gerr := s.store.GetOperator(ctx, a.ID)
+			if gerr != nil {
+				return nil, gerr
+			}
+			if !stored.Deleted() {
+				return nil, err
+			}
+			a.CreatedAt = stored.CreatedAt
+			// The resolved definition carries no delete marker, so the restore
+			// clears it: an operator seeded from YAML is always active.
+			err = s.store.UpdateOperator(ctx, a)
+		}
+		if err != nil {
 			return nil, err
 		}
 		res.Seeded++
+	}
+	// Re-check the persisted graph after loading so forward references work and
+	// the store remains the final authority (the preflight above prevents invalid
+	// YAML graphs from being partially written).
+	for i := range cfg.Lines {
+		lineID := strings.TrimSpace(cfg.Lines[i].ID)
+		line, err := s.store.GetLine(ctx, lineID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.validateLine(ctx, line); err != nil {
+			return nil, err
+		}
+	}
+	for i := range cfg.Operators {
+		operator, err := s.store.GetOperator(ctx, cfg.Operators[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.validateOperatorLine(ctx, operator.LineID); err != nil {
+			return nil, err
+		}
 	}
 	s.configSync.rearm(ctx)
 	return res, nil

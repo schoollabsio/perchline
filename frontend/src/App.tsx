@@ -4,6 +4,7 @@ import { ChatDrawer } from './components/ChatDrawer'
 import { SendMessageDialog } from './components/SendMessageDialog'
 import { Operators } from './pages/Operators'
 import { OperatorDetail } from './pages/OperatorDetail'
+import { Lines } from './pages/Lines'
 import { Providers } from './pages/Providers'
 import { ProviderDetail } from './pages/ProviderDetail'
 import { Secrets } from './pages/Secrets'
@@ -19,6 +20,8 @@ import { usePathname, navigate } from './lib/router'
  *   /runs/{id}    — run detail (banner + facts + full session trace)
  *   /operators    — operator grid (click an operator for its detail page)
  *   /operators/{id} — operator detail (banner + facts + prompt/delegates/permissions)
+ *   /lines    — organizational Lines workspace (roster cards + detail)
+ *   /lines/{id} — selected Line in the responsive Lines workspace
  *   /providers  — shared custom-provider registry (grid of providers)
  *   /providers/{name} — provider detail (banner + facts + models/in-use)
  *   /secrets    — secret registry (values never exposed)
@@ -33,6 +36,7 @@ export default function App() {
 
   const runMatch = path.match(/^\/runs\/([^/]+)/)
   const operatorMatch = path.match(/^\/operators\/([^/]+)/)
+  const lineMatch = path.match(/^\/lines\/([^/]+)/)
   const providerMatch = path.match(/^\/providers\/([^/]+)/)
   const secretMatch = path.match(/^\/secrets\/([^/]+)/)
   const route =
@@ -40,7 +44,9 @@ export default function App() {
       ? 'library'
       : operatorMatch
         ? 'operatordetail'
-        : providerMatch
+        : lineMatch
+          ? 'linedetail'
+          : providerMatch
           ? 'providerdetail'
           : secretMatch
             ? 'secretdetail'
@@ -48,6 +54,8 @@ export default function App() {
             ? 'rundetail'
             : path === '/operators'
               ? 'operators'
+            : path === '/lines'
+              ? 'lines'
             : path === '/providers'
               ? 'providers'
             : path === '/secrets'
@@ -79,7 +87,9 @@ export default function App() {
       {route === 'inspector' && <Inspector />}
       {route === 'rundetail' && runMatch && <RunDetail runId={decodeURIComponent(runMatch[1])} />}
       {route === 'operatordetail' && operatorMatch && <OperatorDetail operatorId={decodeURIComponent(operatorMatch[1])} />}
+      {route === 'linedetail' && lineMatch && <Lines lineId={decodeURIComponent(lineMatch[1])} />}
       {route === 'operators' && <Operators />}
+      {route === 'lines' && <Lines />}
       {route === 'providers' && <Providers />}
       {route === 'providerdetail' && providerMatch && <ProviderDetail providerName={decodeURIComponent(providerMatch[1])} />}
       {route === 'secrets' && <Secrets />}

@@ -51,6 +51,12 @@ func (s *Server) Handler() http.Handler {
 	r.Post(APIPrefix+"/operators/{id}/delegate", s.handleDelegateOperator)
 	r.Post(APIPrefix+"/webhooks/{id}", s.handleWebhook)
 
+	r.Post(APIPrefix+"/lines", s.handleCreateLine)
+	r.Get(APIPrefix+"/lines", s.handleListLines)
+	r.Get(APIPrefix+"/lines/{id}", s.handleGetLine)
+	r.Put(APIPrefix+"/lines/{id}", s.handleUpdateLine)
+	r.Delete(APIPrefix+"/lines/{id}", s.handleDeleteLine)
+
 	r.Get(APIPrefix+"/providers", s.handleListProviders)
 	r.Post(APIPrefix+"/providers", s.handleCreateProvider)
 	r.Get(APIPrefix+"/providers/{name}", s.handleGetProvider)
@@ -100,14 +106,18 @@ func operatorResponse(a *Operator) *Operator {
 	return &cp
 }
 
-// apiErrorBody is the spec §5 error envelope: {"error": {type,message,operator_id}}.
+// apiErrorBody is the spec error envelope: {"error": {type,message,operator_id|line_id}}.
 type apiErrorBody struct {
 	Error *APIError `json:"error"`
 }
 
 // writeErr writes the spec error envelope for a typed error.
-func writeErr(w http.ResponseWriter, status int, err error, operatorID string) {
-	writeJSON(w, status, apiErrorBody{Error: NewAPIError(err, status, operatorID)})
+func writeErr(w http.ResponseWriter, status int, err error, resourceID string) {
+	writeJSON(w, status, apiErrorBody{Error: NewAPIError(err, status, resourceID)})
+}
+
+func writeLineErr(w http.ResponseWriter, status int, err error, lineID string) {
+	writeJSON(w, status, apiErrorBody{Error: NewLineAPIError(err, status, lineID)})
 }
 
 // queryInt reads the integer value of query parameter key and returns it; when
@@ -137,9 +147,13 @@ func buildRunQuery(q url.Values) RunQuery {
 
 // writeAPIError maps a typed error to an HTTP status and writes the error
 // envelope.
-func (s *Server) writeAPIError(w http.ResponseWriter, err error, operatorID string) {
+func (s *Server) writeAPIError(w http.ResponseWriter, err error, resourceID string) {
 	status := http.StatusInternalServerError
 	switch {
+	case errors.Is(err, ErrLineNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, ErrLineConflict):
+		status = http.StatusConflict
 	case errors.Is(err, ErrOperatorNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, ErrOperatorConflict), errors.Is(err, ErrOperatorDisabled):
@@ -157,7 +171,18 @@ func (s *Server) writeAPIError(w http.ResponseWriter, err error, operatorID stri
 	case errors.Is(err, ErrRunTerminal):
 		status = http.StatusConflict
 	}
-	writeErr(w, status, err, operatorID)
+	writeErr(w, status, err, resourceID)
+}
+
+func (s *Server) writeLineAPIError(w http.ResponseWriter, err error, lineID string) {
+	status := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, ErrLineNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, ErrLineConflict):
+		status = http.StatusConflict
+	}
+	writeLineErr(w, status, err, lineID)
 }
 
 // --- health / stats ---
@@ -238,6 +263,7 @@ type operatorUpdate struct {
 	Schedule        *Schedule          `json:"schedule"`
 	WebhookSecret   *string            `json:"webhook_secret"`
 	DelegateTargets *[]string          `json:"delegate_targets"`
+	LineID          *string            `json:"line_id"`
 }
 
 // registryFor loads the shared provider registry for validation paths.
@@ -545,6 +571,13 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, req *http.Request) 
 func (s *Server) handleDeleteOperator(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	if err := s.deleteOperator(req.Context(), id); err != nil {
+		// The id rule is a validation failure like the others: an id this
+		// route cannot address back is a bad request, not a server error.
+		var ve *ValidationError
+		if errors.As(err, &ve) {
+			writeErr(w, http.StatusBadRequest, err, id)
+			return
+		}
 		s.writeAPIError(w, err, id)
 		return
 	}
@@ -854,10 +887,10 @@ func writeSSEEvent(ev *RunEvent) string {
 // streaming endpoints) and ok is false. The 200 status is deliberately left
 // to the caller: it is committed only once the response is fully authorized
 // (run lookup and parameter parsing have succeeded).
-func writeSSEHeaders(w http.ResponseWriter, operatorID string) (http.Flusher, bool) {
+func writeSSEHeaders(w http.ResponseWriter, resourceID string) (http.Flusher, bool) {
 	f, ok := w.(http.Flusher)
 	if !ok {
-		writeErr(w, http.StatusInternalServerError, errors.New("streaming unsupported"), operatorID)
+		writeErr(w, http.StatusInternalServerError, errors.New("streaming unsupported"), resourceID)
 		return nil, false
 	}
 	w.Header().Set("Content-Type", "text/event-stream")

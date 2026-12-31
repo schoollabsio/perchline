@@ -67,6 +67,13 @@ func (s *lifecycleStoreStub) DeleteOperator(ctx context.Context, id string) erro
 func (s *lifecycleStoreStub) ListOperators(ctx context.Context, opts ListOpts) ([]*Operator, error) {
 	return nil, nil
 }
+func (s *lifecycleStoreStub) CreateLine(ctx context.Context, l *Line) error { return nil }
+func (s *lifecycleStoreStub) GetLine(ctx context.Context, id string) (*Line, error) {
+	return nil, ErrLineNotFound
+}
+func (s *lifecycleStoreStub) UpdateLine(ctx context.Context, l *Line) error   { return ErrLineNotFound }
+func (s *lifecycleStoreStub) DeleteLine(ctx context.Context, id string) error { return ErrLineNotFound }
+func (s *lifecycleStoreStub) ListLines(ctx context.Context) ([]*Line, error)  { return nil, nil }
 func (s *lifecycleStoreStub) ListProviders(ctx context.Context) (map[string]CustomProvider, error) {
 	return map[string]CustomProvider{}, nil
 }

@@ -88,9 +88,17 @@ func providerValidationError(name string, p CustomProvider) error {
 // operator is new.
 func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool, err error) {
 	a.ID = strings.TrimSpace(a.ID)
-	if a.ID == "" {
-		return false, &ValidationError{Msg: "operator id is required"}
+	a.LineID = strings.TrimSpace(a.LineID)
+	// The id rule is the one rule both routed resources share, applied here and
+	// on every other operator path: an id a client can store must be an id the
+	// item routes can address back.
+	if err := operatorIDProblem(a.ID); err != nil {
+		return false, err
 	}
+	// deleted_at is a server-managed field, not request input: the create path
+	// never carries the delete marker, so a body cannot create a row that is
+	// already hidden from every listing. The same rule createLine enforces.
+	a.DeletedAt = nil
 	if a.Schedule != nil {
 		if err := ValidateSchedule(a.Schedule); err != nil {
 			return false, validationErrAt(err)
@@ -114,6 +122,9 @@ func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool,
 	a.Source = SourceAPI
 	if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
 		return false, validationErrAt(err)
+	}
+	if err := s.validateOperatorLine(ctx, a.LineID); err != nil {
+		return false, err
 	}
 	now := time.Now().UTC()
 
@@ -170,6 +181,12 @@ func mergeOperatorUpdate(existing *Operator, in operatorUpdate, rawBody []byte) 
 	if v, ok := probe["schedule"]; ok {
 		schedulePresent = true
 		scheduleIsNull = v == nil
+	}
+	lineIDPresent := false
+	lineIDIsNull := false
+	if v, ok := probe["line_id"]; ok {
+		lineIDPresent = true
+		lineIDIsNull = v == nil
 	}
 
 	if in.Name != nil {
@@ -228,12 +245,24 @@ func mergeOperatorUpdate(existing *Operator, in operatorUpdate, rawBody []byte) 
 	if in.WebhookSecret != nil {
 		a.WebhookSecret = *in.WebhookSecret
 	}
+	if lineIDPresent {
+		if lineIDIsNull {
+			a.LineID = ""
+		} else if in.LineID != nil {
+			a.LineID = *in.LineID
+		}
+	}
 	return &a, nil
 }
 
 // updateOperator applies a hot-patch to an existing operator. rawBody is the exact
 // request body (needed to distinguish "schedule absent" from "schedule null").
 func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdate, rawBody []byte) (*Operator, error) {
+	// The id rule is checked before the read, the same way the Line paths do it:
+	// an id this route cannot address back is a bad request, not a missing record.
+	if err := operatorIDProblem(id); err != nil {
+		return nil, err
+	}
 	existing, err := s.store.GetOperator(ctx, id)
 	if err != nil {
 		return nil, err
@@ -243,6 +272,10 @@ func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdat
 	}
 	a, err := mergeOperatorUpdate(existing, in, rawBody)
 	if err != nil {
+		return nil, err
+	}
+	a.LineID = strings.TrimSpace(a.LineID)
+	if err := s.validateOperatorLine(ctx, a.LineID); err != nil {
 		return nil, err
 	}
 	if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {
@@ -269,8 +302,12 @@ func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdat
 	return a, nil
 }
 
-// deleteOperator soft-deletes one operator.
+// deleteOperator soft-deletes one operator. The id rule is the same one the
+// create and update paths enforce, checked before the delete is applied.
 func (s *Server) deleteOperator(ctx context.Context, id string) error {
+	if err := operatorIDProblem(id); err != nil {
+		return err
+	}
 	return s.store.DeleteOperator(ctx, id)
 }
 
