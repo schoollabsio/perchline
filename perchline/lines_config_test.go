@@ -129,6 +129,20 @@ func TestInitFromConfigRejectsInvalidLineGraphBeforeSeeding(t *testing.T) {
 			name: "slash in operator line_id",
 			yaml: "lines:\n  - id: root\n    name: Root\nagents:\n  - id: worker\n    prompt: p\n    model: anthropic/claude-sonnet-4-6\n    line_id: a/b\n",
 		},
+		{
+			// Two entries declaring the same operator id must not silently
+			// overwrite: the second would otherwise clobber the first and report
+			// success. The preflight rejects the duplicate before any store write,
+			// so nothing is seeded.
+			name: "duplicate operator id",
+			yaml: "agents:\n  - id: same\n    name: First\n    prompt: do work\n    model: anthropic/claude-sonnet-4-6\n    permissions: {}\n  - id: same\n    name: Second\n    prompt: more work\n    model: anthropic/claude-sonnet-4-6\n    permissions: {}\n",
+		},
+		{
+			// The same rule applies to Line ids: a duplicate declaration is a
+			// rejection, not a silent overwrite.
+			name: "duplicate line id",
+			yaml: "lines:\n  - id: root\n    name: First\n  - id: root\n    name: Second\nagents: []\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

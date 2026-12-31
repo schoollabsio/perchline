@@ -12,8 +12,9 @@ import (
 // The id rules are the same ones the mutation paths enforce, applied here before
 // a single store write: an id must be routable (non-empty, no "/"), because a
 // slash would store a Line that GET /v2/lines lists but /v2/lines/{id} can never
-// address. Rejecting bad ids in the preflight keeps a rejected config from
-// leaving an unroutable row behind.
+// address. An id declared more than once — Line or operator — is rejected
+// outright, so a config can never silently apply one entry over another. Rejecting
+// bad ids in the preflight keeps a rejected config from leaving a row behind.
 func validateConfigLineGraph(cfg *Config) error {
 	lines := make(map[string]*Line, len(cfg.Lines))
 	for i := range cfg.Lines {
@@ -30,6 +31,9 @@ func validateConfigLineGraph(cfg *Config) error {
 
 	operatorIDs := make(map[string]bool, len(cfg.Operators))
 	for _, def := range cfg.Operators {
+		if operatorIDs[def.ID] {
+			return &ValidationError{Msg: fmt.Sprintf("operator %q is declared more than once", def.ID)}
+		}
 		operatorIDs[def.ID] = true
 	}
 	for _, id := range sortedKeys(lines) {

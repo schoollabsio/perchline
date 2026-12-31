@@ -384,10 +384,16 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 			}
 			// The id is taken by a stored row that ListLines hides: a
 			// soft-deleted record from before the restart. Restore that row
-			// from the config definition instead of failing startup.
+			// from the config definition instead of failing startup. A
+			// conflict on an ACTIVE row is a real conflict, not a stale
+			// soft delete: refuse rather than silently overwrite the stored
+			// record.
 			stored, gerr := s.store.GetLine(ctx, line.ID)
 			if gerr != nil {
 				return nil, gerr
+			}
+			if !stored.Deleted() {
+				return nil, err
 			}
 			stored.Name = line.Name
 			stored.Description = line.Description
@@ -415,10 +421,16 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 			// the config definition, keeping its original created_at, instead of
 			// failing startup — the same rule the Line seeding loop follows. A
 			// refused create would otherwise leave the store holding only part of
-			// the config, and the next boot would then skip the file entirely.
+			// the config, and the next boot would then skip the file entirely. A
+			// conflict on an ACTIVE row, though, is a real conflict and not a
+			// stale soft delete: refuse rather than silently overwrite the stored
+			// record.
 			stored, gerr := s.store.GetOperator(ctx, a.ID)
 			if gerr != nil {
 				return nil, gerr
+			}
+			if !stored.Deleted() {
+				return nil, err
 			}
 			a.CreatedAt = stored.CreatedAt
 			// The resolved definition carries no delete marker, so the restore
