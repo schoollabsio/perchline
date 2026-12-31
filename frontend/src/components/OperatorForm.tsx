@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, type OperatorView, type Provider } from '../lib/api'
 import { envVarNameError } from '../lib/envVarName'
+import { operatorIdError } from '../lib/operatorId'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { BUILTIN_PROVIDERS } from '../lib/providers'
 import { FormFooter } from './FormFooter'
@@ -139,7 +140,7 @@ export function OperatorForm({
     const formId = form.id.trim()
     const name = form.name.trim()
     if (isCreate && !formId) return fail('ID is required')
-    if (isCreate && formId.includes('/')) return fail('ID must not contain a slash')
+    if (isCreate && operatorIdError(formId)) return fail(operatorIdError(formId))
     if (!name) return fail('Name is required')
     const model = form.model.trim()
     if (!model) return fail('Model is required')

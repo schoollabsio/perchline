@@ -91,6 +91,11 @@ func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool,
 	if a.ID == "" {
 		return false, &ValidationError{Msg: "operator id is required"}
 	}
+	// An id becomes a directory name under the agents/ tree, so it is checked
+	// against the one id rule before anything else runs.
+	if !validOperatorID(a.ID) {
+		return false, &ValidationError{Msg: operatorIDError(a.ID)}
+	}
 	if a.Schedule != nil {
 		if err := ValidateSchedule(a.Schedule); err != nil {
 			return false, validationErrAt(err)
@@ -234,6 +239,15 @@ func mergeOperatorUpdate(existing *Operator, in operatorUpdate, rawBody []byte) 
 // updateOperator applies a hot-patch to an existing operator. rawBody is the exact
 // request body (needed to distinguish "schedule absent" from "schedule null").
 func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdate, rawBody []byte) (*Operator, error) {
+	// The id from the URL path is checked against the one id rule, the same way
+	// the request body is on the create path.
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, &ValidationError{Msg: "operator id is required"}
+	}
+	if !validOperatorID(id) {
+		return nil, &ValidationError{Msg: operatorIDError(id)}
+	}
 	existing, err := s.store.GetOperator(ctx, id)
 	if err != nil {
 		return nil, err

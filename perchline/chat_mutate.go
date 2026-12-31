@@ -90,6 +90,11 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		if a.ID == "" {
 			return errors.New("operator id is required")
 		}
+		// The one id rule, applied before the definition checks, so an id that is
+		// both invalid and paired with a bad definition is reported as an id problem.
+		if !validOperatorID(a.ID) {
+			return errors.New(operatorIDError(a.ID))
+		}
 		if a.Schedule != nil {
 			if err := ValidateSchedule(a.Schedule); err != nil {
 				return err
@@ -109,6 +114,11 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		return nil
 
 	case ProposalOperatorUpdate:
+		// The id the proposal targets is checked against the one id rule before
+		// anything touches the store.
+		if err := ValidateOperatorID(p.Target); err != nil {
+			return err
+		}
 		a, err := s.store.GetOperator(ctx, p.Target)
 		if err != nil {
 			return err
@@ -278,16 +288,27 @@ func (s *Server) stageProposal(ctx context.Context, history *ChatHistory, emit f
 		if err := json.Unmarshal(operatorBytes, &operator); err != nil {
 			return "invalid operator payload: " + err.Error(), map[string]any{"error": err.Error()}
 		}
-		if strings.TrimSpace(operator.ID) == "" {
+		operator.ID = strings.TrimSpace(operator.ID)
+		if operator.ID == "" {
 			return "operator create requires an operator id", map[string]any{"error": "missing operator id"}
+		}
+		// The one id rule: an id that the REST routes would reject is rejected
+		// here too, before it becomes a proposal target.
+		if err := ValidateOperatorID(operator.ID); err != nil {
+			return err.Error(), map[string]any{"error": err.Error()}
 		}
 		p.Target = operator.ID
 		p.Body = operatorBytes
 
 	case ProposalOperatorUpdate:
 		id, _ := a["id"].(string)
-		if strings.TrimSpace(id) == "" {
+		id = strings.TrimSpace(id)
+		if id == "" {
 			return "operator update requires an \"id\"", map[string]any{"error": "missing id"}
+		}
+		// The one id rule, applied to the id the proposal targets.
+		if err := ValidateOperatorID(id); err != nil {
+			return err.Error(), map[string]any{"error": err.Error()}
 		}
 		p.Target = id
 		fields, ok := a["fields"]
