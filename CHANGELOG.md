@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Updated `marked` to 18.4.5 and rebuilt the committed frontend assets.
+
 ## 0.2.0
 
 ### Added
