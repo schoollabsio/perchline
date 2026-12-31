@@ -101,6 +101,19 @@ type OperatorStore interface {
 	ListOperators(ctx context.Context, opts ListOpts) ([]*Operator, error)
 }
 
+// LineStore persists organizational Lines. Creates and updates are not
+// upserts: duplicate IDs return ErrLineConflict and missing IDs return
+// ErrLineNotFound. GetLine includes soft-deleted records; ListLines hides them.
+// DeleteLine soft-deletes the Line, detaches its direct operators, and promotes
+// its direct children to the deleted Line's parent.
+type LineStore interface {
+	CreateLine(ctx context.Context, l *Line) error
+	GetLine(ctx context.Context, id string) (*Line, error)
+	UpdateLine(ctx context.Context, l *Line) error
+	DeleteLine(ctx context.Context, id string) error
+	ListLines(ctx context.Context) ([]*Line, error)
+}
+
 // ProviderStore persists the shared custom-provider registry, keyed by name.
 //
 // The provider domain has the same shape as the operator domain: a create on a
@@ -243,6 +256,7 @@ type SecretStore interface {
 // implementation.
 type Store interface {
 	OperatorStore
+	LineStore
 	ProviderStore
 	RunStore
 	SecretStore

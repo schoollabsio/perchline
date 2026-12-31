@@ -88,6 +88,7 @@ func providerValidationError(name string, p CustomProvider) error {
 // operator is new.
 func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool, err error) {
 	a.ID = strings.TrimSpace(a.ID)
+	a.LineID = strings.TrimSpace(a.LineID)
 	if a.ID == "" {
 		return false, &ValidationError{Msg: "operator id is required"}
 	}
@@ -114,6 +115,9 @@ func (s *Server) createOperator(ctx context.Context, a *Operator) (created bool,
 	a.Source = SourceAPI
 	if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
 		return false, validationErrAt(err)
+	}
+	if err := s.validateOperatorLine(ctx, a.LineID); err != nil {
+		return false, err
 	}
 	now := time.Now().UTC()
 
@@ -170,6 +174,12 @@ func mergeOperatorUpdate(existing *Operator, in operatorUpdate, rawBody []byte) 
 	if v, ok := probe["schedule"]; ok {
 		schedulePresent = true
 		scheduleIsNull = v == nil
+	}
+	lineIDPresent := false
+	lineIDIsNull := false
+	if v, ok := probe["line_id"]; ok {
+		lineIDPresent = true
+		lineIDIsNull = v == nil
 	}
 
 	if in.Name != nil {
@@ -228,6 +238,13 @@ func mergeOperatorUpdate(existing *Operator, in operatorUpdate, rawBody []byte) 
 	if in.WebhookSecret != nil {
 		a.WebhookSecret = *in.WebhookSecret
 	}
+	if lineIDPresent {
+		if lineIDIsNull {
+			a.LineID = ""
+		} else if in.LineID != nil {
+			a.LineID = *in.LineID
+		}
+	}
 	return &a, nil
 }
 
@@ -243,6 +260,10 @@ func (s *Server) updateOperator(ctx context.Context, id string, in operatorUpdat
 	}
 	a, err := mergeOperatorUpdate(existing, in, rawBody)
 	if err != nil {
+		return nil, err
+	}
+	a.LineID = strings.TrimSpace(a.LineID)
+	if err := s.validateOperatorLine(ctx, a.LineID); err != nil {
 		return nil, err
 	}
 	if err := s.checkOperatorProviderModel(ctx, a.Provider, a.Model); err != nil {

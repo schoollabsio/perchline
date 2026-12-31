@@ -3,6 +3,7 @@ package perchline
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -30,14 +31,35 @@ func OperatorDefFrom(a *Operator) (OperatorDef, error) {
 		MaxRuntime:      a.MaxRuntime,
 		MaxRounds:       a.MaxRounds,
 		DelegateTargets: a.DelegateTargets,
+		LineID:          a.LineID,
 		Enabled:         boolP(a.Enabled),
 	}, nil
 }
 
-// ConfigFromOperators converts a slice of stored operators and the shared provider
-// registry into a Config document. The returned document carries fully-resolved
-// values: nothing is defaulted at load time because every field is explicit.
-// Operators with imports abort the conversion (see OperatorDefFrom).
+// ConfigFromOperatorsAndLines converts stored operators, Lines, and the shared
+// provider registry into a complete YAML-shaped Config document.
+func ConfigFromOperatorsAndLines(operators []*Operator, lines []*Line, providers map[string]CustomProvider) (*Config, error) {
+	cfg, err := ConfigFromOperators(operators, providers)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Lines = make([]Line, 0, len(lines))
+	for _, line := range lines {
+		if line == nil || line.Deleted() {
+			continue
+		}
+		cp := *line
+		// Runtime timestamps and deletion metadata are not configuration.
+		cp.CreatedAt = time.Time{}
+		cp.UpdatedAt = time.Time{}
+		cp.DeletedAt = nil
+		cfg.Lines = append(cfg.Lines, cp)
+	}
+	return cfg, nil
+}
+
+// ConfigFromOperators retains the original helper for callers that only need
+// operators and providers. Config synchronization uses the combined helper.
 func ConfigFromOperators(operators []*Operator, providers map[string]CustomProvider) (*Config, error) {
 	cfg := &Config{Operators: make([]OperatorDef, 0, len(operators)), Providers: providers}
 	if len(cfg.Providers) == 0 {

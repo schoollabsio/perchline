@@ -1,0 +1,221 @@
+package perchline_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/schoollabsio/perchline/perchline"
+	"github.com/schoollabsio/perchline/store"
+)
+
+type testLineView struct {
+	perchline.Line
+	OperatorIDs  []string `json:"operator_ids"`
+	ChildLineIDs []string `json:"child_line_ids"`
+}
+
+func decodeTestLine(t *testing.T, body []byte) testLineView {
+	t.Helper()
+	var view testLineView
+	if err := json.Unmarshal(body, &view); err != nil {
+		t.Fatalf("decode line response %s: %v", body, err)
+	}
+	return view
+}
+
+func TestAPILinesOrganizationalLifecycle(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/lines", map[string]any{
+		"id": "root", "name": "Root", "output": "root output",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create root status = %d, want 201 (%s)", status, body)
+	}
+	root := decodeTestLine(t, body)
+	if root.ID != "root" || root.Output != "root output" || root.LeadOperatorID != "" {
+		t.Fatalf("created root = %+v", root)
+	}
+	if root.OperatorIDs == nil || root.ChildLineIDs == nil {
+		t.Fatalf("create response missing derived Line arrays: %+v", root)
+	}
+
+	status, body = doJSON(t, ts, http.MethodPost, "/v2/lines", map[string]any{
+		"id": "child", "parent_line_id": "root",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create child status = %d, want 201 (%s)", status, body)
+	}
+
+	status, body = doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
+		"id": "member", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "enabled": true, "line_id": "root",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create member status = %d, want 201 (%s)", status, body)
+	}
+
+	// An omitted line_id preserves membership; an explicit null unassigns it.
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/operators/member", map[string]any{"name": "Member"})
+	if status != http.StatusOK {
+		t.Fatalf("patch member status = %d, want 200 (%s)", status, body)
+	}
+	var operator perchline.Operator
+	if err := json.Unmarshal(body, &operator); err != nil {
+		t.Fatal(err)
+	}
+	if operator.LineID != "root" {
+		t.Fatalf("omitted line_id changed membership to %q", operator.LineID)
+	}
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/operators/member", map[string]any{"line_id": nil})
+	if status != http.StatusOK {
+		t.Fatalf("unassign member status = %d, want 200 (%s)", status, body)
+	}
+	if err := json.Unmarshal(body, &operator); err != nil {
+		t.Fatal(err)
+	}
+	if operator.LineID != "" {
+		t.Fatalf("explicit null left membership %q", operator.LineID)
+	}
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/operators/member", map[string]any{"line_id": "root"})
+	if status != http.StatusOK {
+		t.Fatalf("reassign member status = %d, want 200 (%s)", status, body)
+	}
+
+	// Hot-patch preserves fields that were not present in the request.
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/lines/root", map[string]any{"name": "Renamed"})
+	if status != http.StatusOK {
+		t.Fatalf("patch line status = %d, want 200 (%s)", status, body)
+	}
+	root = decodeTestLine(t, body)
+	if root.Name != "Renamed" || root.Output != "root output" {
+		t.Fatalf("hot patch did not preserve output: %+v", root)
+	}
+
+	status, body = doJSON(t, ts, http.MethodPost, "/v2/lines", map[string]any{"id": "root"})
+	if status != http.StatusConflict {
+		t.Fatalf("duplicate line status = %d, want 409 (%s)", status, body)
+	}
+	var envelope struct {
+		Error perchline.APIError `json:"error"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Error.Type != "line_conflict" || envelope.Error.LineID != "root" {
+		t.Fatalf("duplicate error = %+v", envelope.Error)
+	}
+
+	status, body = doJSON(t, ts, http.MethodPost, "/v2/lines", map[string]any{"id": "bad", "parent_line_id": "bad"})
+	if status != http.StatusBadRequest {
+		t.Fatalf("self-parent status = %d, want 400 (%s)", status, body)
+	}
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/lines/root", map[string]any{"parent_line_id": "child"})
+	if status != http.StatusBadRequest {
+		t.Fatalf("cycle status = %d, want 400 (%s)", status, body)
+	}
+
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/lines/root", nil)
+	if status != http.StatusOK {
+		t.Fatalf("get root status = %d, want 200 (%s)", status, body)
+	}
+	root = decodeTestLine(t, body)
+	if len(root.OperatorIDs) != 1 || root.OperatorIDs[0] != "member" || len(root.ChildLineIDs) != 1 || root.ChildLineIDs[0] != "child" {
+		t.Fatalf("root view membership = %+v", root)
+	}
+
+	status, _ = doJSON(t, ts, http.MethodDelete, "/v2/lines/root", nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("delete root status = %d, want 204", status)
+	}
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/lines/root", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("deleted line get status = %d, want 404 (%s)", status, body)
+	}
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/operators/member", nil)
+	if status != http.StatusOK {
+		t.Fatalf("get member after delete status = %d (%s)", status, body)
+	}
+	if err := json.Unmarshal(body, &operator); err != nil {
+		t.Fatal(err)
+	}
+	if operator.LineID != "" {
+		t.Fatalf("member remained in deleted line: %q", operator.LineID)
+	}
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/lines/child", nil)
+	if status != http.StatusOK {
+		t.Fatalf("get promoted child status = %d (%s)", status, body)
+	}
+	child := decodeTestLine(t, body)
+	if child.ParentLineID != nil {
+		t.Fatalf("child was not promoted to root's parent: %v", *child.ParentLineID)
+	}
+
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/lines", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list lines status = %d (%s)", status, body)
+	}
+	var lines []testLineView
+	if err := json.Unmarshal(body, &lines); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 1 || lines[0].ID != "child" {
+		t.Fatalf("active lines after delete = %+v", lines)
+	}
+}
+
+func TestAPIListLinesEmptyArray(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	status, body := doJSON(t, ts, http.MethodGet, "/v2/lines", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", status, body)
+	}
+	var lines []testLineView
+	if err := json.Unmarshal(body, &lines); err != nil {
+		t.Fatal(err)
+	}
+	if lines == nil || len(lines) != 0 {
+		t.Fatalf("empty lines response = %#v, want non-nil empty array", lines)
+	}
+}
+
+func TestAPILineNullablePatch(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
+		"id": "lead", "prompt": "p", "model": "anthropic/claude-sonnet-4-6", "enabled": true,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create lead status = %d (%s)", status, body)
+	}
+	for _, line := range []map[string]any{
+		{"id": "parent"},
+		{"id": "child", "parent_line_id": "parent", "lead_operator_id": "lead", "output": "before", "name": "Child"},
+	} {
+		status, body = doJSON(t, ts, http.MethodPost, "/v2/lines", line)
+		if status != http.StatusCreated {
+			t.Fatalf("create line status = %d (%s)", status, body)
+		}
+	}
+
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/lines/child", map[string]any{
+		"output": nil, "lead_operator_id": nil, "parent_line_id": nil,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("clear nullable fields status = %d (%s)", status, body)
+	}
+	child := decodeTestLine(t, body)
+	if child.Output != "" || child.LeadOperatorID != "" || child.ParentLineID != nil || child.Name != "Child" {
+		t.Fatalf("nullable patch = %+v", child)
+	}
+
+	status, body = doJSON(t, ts, http.MethodPut, "/v2/lines/child", map[string]any{
+		"output": "after", "lead_operator_id": "lead", "parent_line_id": "parent",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("restore nullable fields status = %d (%s)", status, body)
+	}
+	child = decodeTestLine(t, body)
+	if child.Output != "after" || child.LeadOperatorID != "lead" || child.ParentLineID == nil || *child.ParentLineID != "parent" {
+		t.Fatalf("restored nullable fields = %+v", child)
+	}
+}

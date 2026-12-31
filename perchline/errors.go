@@ -5,6 +5,11 @@ import "errors"
 // Typed errors returned by the perchline package. Callers map these to HTTP
 // status codes (404 / 409 / 429 / 500).
 var (
+	// ErrLineNotFound is returned when a Line id does not exist or is hidden by
+	// soft deletion at the API boundary.
+	ErrLineNotFound = errors.New("line_not_found")
+	// ErrLineConflict is returned when creating a Line with an existing id.
+	ErrLineConflict = errors.New("line_conflict")
 	// ErrOperatorNotFound is returned when an operator id does not exist.
 	ErrOperatorNotFound = errors.New("operator_not_found")
 	// ErrOperatorDisabled is returned when an operator exists but is disabled.
@@ -37,6 +42,7 @@ type APIError struct {
 	Type       string `json:"type"`
 	Message    string `json:"message"`
 	OperatorID string `json:"operator_id,omitempty"`
+	LineID     string `json:"line_id,omitempty"`
 }
 
 func (e *APIError) Error() string { return e.Message }
@@ -46,6 +52,12 @@ func NewAPIError(err error, status int, operatorID string) *APIError {
 	msg := err.Error()
 	typ := err.Error()
 	switch {
+	case errors.Is(err, ErrLineNotFound):
+		typ = "line_not_found"
+		msg = "line '" + operatorID + "' does not exist"
+	case errors.Is(err, ErrLineConflict):
+		typ = "line_conflict"
+		msg = "line '" + operatorID + "' already exists"
 	case errors.Is(err, ErrOperatorNotFound):
 		typ = "operator_not_found"
 		msg = "operator '" + operatorID + "' does not exist"
@@ -89,5 +101,13 @@ func NewAPIError(err error, status int, operatorID string) *APIError {
 	case errors.Is(err, ErrOperatorNotFound), errors.Is(err, ErrOperatorDisabled), errors.Is(err, ErrOperatorConflict):
 		apiErr.OperatorID = operatorID
 	}
+	return apiErr
+}
+
+// NewLineAPIError builds an error envelope for a Line resource. Existing
+// callers of NewAPIError keep their original response shape.
+func NewLineAPIError(err error, status int, lineID string) *APIError {
+	apiErr := NewAPIError(err, status, lineID)
+	apiErr.LineID = lineID
 	return apiErr
 }

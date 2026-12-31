@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type OperatorView, type Provider } from '../lib/api'
+import { api, type LineView, type OperatorView, type Provider } from '../lib/api'
 import { errMessage } from '../lib/errors'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { avatarLetter, avatarPalette } from '../lib/avatar'
@@ -63,6 +63,7 @@ function renderPermissions(operator: OperatorView) {
 export function OperatorDetail({ operatorId }: { operatorId: string }) {
   const [operators, setOperators] = useState<OperatorView[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
+  const [lines, setLines] = useState<LineView[]>([])
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
@@ -86,6 +87,10 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
       .operators()
       .then((a) => setOperators(a))
       .catch(() => setOperators([]))
+    api
+      .lines()
+      .then(setLines)
+      .catch(() => setLines([]))
   }, [operatorId])
 
   const toggleEnable = async () => {
@@ -126,6 +131,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
     ['Runtime', operator?.max_runtime ?? '—', true],
     ['Rounds', operator?.max_rounds != null ? String(operator.max_rounds) : '—', true],
     ['Schedule', operator ? scheduleLabel(operator) : '—', true],
+    ['Line', operator?.line_id || '—', true],
     ['Next', '—', true],
   ]
 
@@ -193,6 +199,7 @@ export function OperatorDetail({ operatorId }: { operatorId: string }) {
               <OperatorForm
                 operator={operator}
                 providers={providers}
+                lines={lines}
                 onSaved={() => {
                   setEditing(false)
                   reload()

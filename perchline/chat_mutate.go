@@ -87,6 +87,7 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		}
 		a := in.Operator
 		a.ID = strings.TrimSpace(a.ID)
+		a.LineID = strings.TrimSpace(a.LineID)
 		if a.ID == "" {
 			return errors.New("operator id is required")
 		}
@@ -99,6 +100,9 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 			return err
 		}
 		if err := s.validateDelegateTargets(ctx, a.ID, a.DelegateTargets); err != nil {
+			return err
+		}
+		if err := s.validateOperatorLine(ctx, a.LineID); err != nil {
 			return err
 		}
 		// An existing, non-deleted operator is allowed (create-or-update), but a
@@ -125,6 +129,10 @@ func (s *Server) validateProposal(ctx context.Context, p *Proposal) error {
 		// byte-identical logic.
 		merged, err := mergeOperatorUpdate(a, in, p.Body)
 		if err != nil {
+			return err
+		}
+		merged.LineID = strings.TrimSpace(merged.LineID)
+		if err := s.validateOperatorLine(ctx, merged.LineID); err != nil {
 			return err
 		}
 		if err := s.checkOperatorProviderModel(ctx, merged.Provider, merged.Model); err != nil {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type Provider } from '../lib/api'
+import { api, type LineView, type Provider } from '../lib/api'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { OperatorsGrid } from '../components/OperatorsGrid'
 import { OperatorForm } from '../components/OperatorForm'
@@ -8,6 +8,7 @@ import { navigate } from '../lib/router'
 /** Operators — every operator on one page, editable in place. */
 export function Operators() {
   const [providers, setProviders] = useState<Provider[]>([])
+  const [lines, setLines] = useState<LineView[]>([])
   const [creating, setCreating] = useState(false)
   const { data: operators, error, reload: loadOperators } = usePollingResource(
     () => api.operators(),
@@ -19,6 +20,10 @@ export function Operators() {
       .providers()
       .then(setProviders)
       .catch(() => setProviders([]))
+    api
+      .lines()
+      .then(setLines)
+      .catch(() => setLines([]))
   }, [])
 
   return (
@@ -51,6 +56,7 @@ export function Operators() {
         <section className="flex flex-col rounded-[10px] border border-line bg-panel p-[18px]">
           <OperatorForm
             providers={providers}
+            lines={lines}
             onSaved={() => {
               setCreating(false)
               loadOperators()

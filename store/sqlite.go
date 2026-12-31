@@ -69,6 +69,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "agents", "line_id", "TEXT"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := ensureColumn(db, "runs", "container_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		db.Close()
 		return nil, err
@@ -96,7 +100,7 @@ func (s *SQLite) Close() error { return s.db.Close() }
 // operatorCols is the canonical agents column list, in scanOperator's expected order.
 // An explicit list (not SELECT *) keeps scanOperator correct whether the provider
 // column was created in place (fresh schema) or appended by the migration.
-const operatorCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets"
+const operatorCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets,line_id"
 
 func (s *SQLite) CreateOperator(ctx context.Context, a *perchline.Operator) error {
 	created := a.CreatedAt
@@ -105,11 +109,11 @@ func (s *SQLite) CreateOperator(ctx context.Context, a *perchline.Operator) erro
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := s.db.ExecContext(ctx,
-		"INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		"INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets,line_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		a.ID, a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
 		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
 		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
-		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets))
+		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets), nullableString(a.LineID))
 	if err != nil {
 		// A duplicate id is the typed conflict sentinel, not a raw driver
 		// error: the API layer maps ErrOperatorConflict to 409 with the
@@ -152,15 +156,16 @@ func scanOperator(r rowScanner) (*perchline.Operator, error) {
 		created, updated                    string
 		deletedAt                           sql.NullString
 		delegateTargets                     string
+		lineID                              sql.NullString
 	)
-	err := r.Scan(&n, &name, &desc, &prompt, &model, &provider, &mo, &perms, &imports, &schedule, &secret, &maxRuntime, &maxRounds, &enabled, &source, &created, &updated, &deletedAt, &delegateTargets)
+	err := r.Scan(&n, &name, &desc, &prompt, &model, &provider, &mo, &perms, &imports, &schedule, &secret, &maxRuntime, &maxRounds, &enabled, &source, &created, &updated, &deletedAt, &delegateTargets, &lineID)
 	if err != nil {
 		return nil, err
 	}
 	a := &perchline.Operator{
 		ID: n, Name: name, Description: desc, Prompt: prompt, Model: model, Provider: provider,
 		MaxRuntime: maxRuntime, MaxRounds: maxRounds, Enabled: enabled != 0,
-		Source: source, WebhookSecret: secret.String,
+		Source: source, WebhookSecret: secret.String, LineID: lineID.String,
 	}
 	if err := jsonUnmarshalStrict(mo, &a.ModelOpts); err != nil {
 		return nil, err
@@ -199,11 +204,11 @@ func (s *SQLite) UpdateOperator(ctx context.Context, a *perchline.Operator) erro
 		created = time.Now().UTC()
 	}
 	res, err := s.db.ExecContext(ctx,
-		"UPDATE agents SET name=?,description=?,prompt=?,model=?,provider=?,model_opts=?,permissions=?,imports=?,schedule=?,webhook_secret=?,max_runtime=?,max_rounds=?,enabled=?,source=?,created_at=?,updated_at=?,deleted_at=?,delegate_targets=? WHERE id=?",
+		"UPDATE agents SET name=?,description=?,prompt=?,model=?,provider=?,model_opts=?,permissions=?,imports=?,schedule=?,webhook_secret=?,max_runtime=?,max_rounds=?,enabled=?,source=?,created_at=?,updated_at=?,deleted_at=?,delegate_targets=?,line_id=? WHERE id=?",
 		a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
 		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
 		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
-		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets), a.ID)
+		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets), nullableString(a.LineID), a.ID)
 	if err != nil {
 		return err
 	}
@@ -215,9 +220,15 @@ func (s *SQLite) UpdateOperator(ctx context.Context, a *perchline.Operator) erro
 
 func (s *SQLite) DeleteOperator(ctx context.Context, id string) error {
 	// Soft delete: the operator record stays (runs included) but is marked deleted
-	// and hidden from the UI and the API.
+	// and hidden from the UI and the API. Clear any Line Lead references in the
+	// same transaction so no active Line points at a hidden operator.
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	res, err := s.db.ExecContext(ctx, "UPDATE agents SET deleted_at=?, updated_at=? WHERE id=? AND deleted_at IS NULL", now, now, id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, "UPDATE agents SET deleted_at=?, updated_at=? WHERE id=? AND deleted_at IS NULL", now, now, id)
 	if err != nil {
 		return err
 	}
@@ -225,7 +236,10 @@ func (s *SQLite) DeleteOperator(ctx context.Context, id string) error {
 	if n == 0 {
 		return perchline.ErrOperatorNotFound
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, "UPDATE lines SET lead_operator_id='',updated_at=? WHERE lead_operator_id=?", now, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *SQLite) ListOperators(ctx context.Context, opts perchline.ListOpts) ([]*perchline.Operator, error) {

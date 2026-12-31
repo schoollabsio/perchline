@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, type OperatorView, type Provider } from '../lib/api'
+import { api, type LineView, type OperatorView, type Provider } from '../lib/api'
 import { envVarNameError } from '../lib/envVarName'
 import { useFormSubmit } from '../lib/useFormSubmit'
 import { BUILTIN_PROVIDERS } from '../lib/providers'
@@ -21,6 +21,7 @@ interface FormState {
   scheduleInput: string
   env: string
   delegateTargets: string
+  lineId: string
 }
 
 function defaultForm(): FormState {
@@ -40,6 +41,7 @@ function defaultForm(): FormState {
     scheduleInput: '',
     env: '',
     delegateTargets: '',
+    lineId: '',
   }
 }
 
@@ -62,6 +64,7 @@ function formFrom(operator: OperatorView): FormState {
     scheduleInput: s?.input ?? '',
     env: (operator.permissions?.env ?? []).join(', '),
     delegateTargets: (operator.delegate_targets ?? []).join(', '),
+    lineId: operator.line_id ?? '',
   }
 }
 
@@ -120,12 +123,14 @@ const modeBtnBase =
 export function OperatorForm({
   operator,
   providers,
+  lines = [],
   onSaved,
   onCancel,
 }: {
   /** Pass an operator for edit mode; omit for the create card. */
   operator?: OperatorView
   providers: Provider[]
+  lines?: LineView[]
   onSaved: () => void
   onCancel?: () => void
 }) {
@@ -187,6 +192,7 @@ export function OperatorForm({
           enabled: form.enabled,
           permissions: { env },
           delegate_targets: parsedTargets,
+          line_id: form.lineId,
         })
       } else {
         // Hot-patch PUT — the server owns id/source, re-stamps updated_at and
@@ -206,6 +212,7 @@ export function OperatorForm({
           permissions: { ...(operator!.permissions ?? {}), env },
           imports: operator!.imports,
           delegate_targets: parsedTargets,
+          line_id: form.lineId || null,
           schedule,
           max_runtime: maxRuntime,
           max_rounds: maxRounds,
@@ -385,6 +392,25 @@ export function OperatorForm({
         />
         <span className="font-sans text-[11.5px] normal-case leading-[1.55] tracking-[0.02em] text-dim">
           Comma-separated operator ids this operator may call via the delegate tool (runs recorded as "delegate"). Each target must exist and not be deleted; an operator cannot delegate to itself.
+        </span>
+      </label>
+      <label className={labelCls}>
+        Line
+        <select
+          value={form.lineId}
+          onChange={(e) => set('lineId', e.target.value)}
+          className={`${controlBase} cursor-pointer font-sans`}
+        >
+          <option value="">Unassigned</option>
+          {lines.map((line) => (
+            <option key={line.id} value={line.id}>{line.name ? `${line.name} (${line.id})` : line.id}</option>
+          ))}
+          {form.lineId && !lines.some((line) => line.id === form.lineId) && (
+            <option value={form.lineId}>{form.lineId} (unknown)</option>
+          )}
+        </select>
+        <span className="font-sans text-[11.5px] normal-case leading-[1.55] tracking-[0.02em] text-dim">
+          Optional organizational membership. Lines do not change invocation or scheduling.
         </span>
       </label>
       {error && <div className="font-mono text-[10.5px] tracking-[0.03em] text-err">{error}</div>}
