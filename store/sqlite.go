@@ -99,17 +99,17 @@ func (s *SQLite) Close() error { return s.db.Close() }
 const operatorCols = "id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets"
 
 func (s *SQLite) CreateOperator(ctx context.Context, a *perchline.Operator) error {
-	created := a.CreatedAt
-	if created.IsZero() {
-		created = time.Now().UTC()
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	// The one timestamp rule, one owner: both backends stamp through the same
+	// helper, so a create always writes non-zero, ordered timestamps. An
+	// explicit non-zero incoming CreatedAt (the import path) is preserved as-is.
+	rec := *a
+	stampOperatorTimestamps(&rec, false)
 	_, err := s.db.ExecContext(ctx,
 		"INSERT INTO agents (id,name,description,prompt,model,provider,model_opts,permissions,imports,schedule,webhook_secret,max_runtime,max_rounds,enabled,source,created_at,updated_at,deleted_at,delegate_targets) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-		a.ID, a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
-		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
-		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
-		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets))
+		rec.ID, rec.Name, rec.Description, rec.Prompt, rec.Model, rec.Provider, mustJSON(rec.ModelOpts),
+		mustJSON(rec.Permissions), mustJSON(rec.Imports), scheduleJSON(rec.Schedule),
+		rec.WebhookSecret, rec.MaxRuntime, rec.MaxRounds, boolToInt(rec.Enabled),
+		rec.Source, rec.CreatedAt.Format(time.RFC3339Nano), rec.UpdatedAt.Format(time.RFC3339Nano), ptrTime(rec.DeletedAt), mustJSON(rec.DelegateTargets))
 	if err != nil {
 		// A duplicate id is the typed conflict sentinel, not a raw driver
 		// error: the API layer maps ErrOperatorConflict to 409 with the
@@ -191,19 +191,18 @@ func scanOperator(r rowScanner) (*perchline.Operator, error) {
 // UpdateOperator is an update, never an upsert: a missing id returns
 // ErrOperatorNotFound and creates no row. It is a plain UPDATE (not
 // INSERT OR REPLACE) so an update never silently clobbers or materializes
-// state, matching the memory store's contract.
+// state, matching the memory store's contract. An update never rewrites
+// created_at: the UPDATE below omits the column, so the stored creation time
+// stays on file and only updated_at moves to now.
 func (s *SQLite) UpdateOperator(ctx context.Context, a *perchline.Operator) error {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	created := a.CreatedAt
-	if created.IsZero() {
-		created = time.Now().UTC()
-	}
+	rec := *a
+	stampOperatorTimestamps(&rec, true)
 	res, err := s.db.ExecContext(ctx,
-		"UPDATE agents SET name=?,description=?,prompt=?,model=?,provider=?,model_opts=?,permissions=?,imports=?,schedule=?,webhook_secret=?,max_runtime=?,max_rounds=?,enabled=?,source=?,created_at=?,updated_at=?,deleted_at=?,delegate_targets=? WHERE id=?",
-		a.Name, a.Description, a.Prompt, a.Model, a.Provider, mustJSON(a.ModelOpts),
-		mustJSON(a.Permissions), mustJSON(a.Imports), scheduleJSON(a.Schedule),
-		a.WebhookSecret, a.MaxRuntime, a.MaxRounds, boolToInt(a.Enabled),
-		a.Source, created.Format(time.RFC3339Nano), now, ptrTime(a.DeletedAt), mustJSON(a.DelegateTargets), a.ID)
+		"UPDATE agents SET name=?,description=?,prompt=?,model=?,provider=?,model_opts=?,permissions=?,imports=?,schedule=?,webhook_secret=?,max_runtime=?,max_rounds=?,enabled=?,source=?,updated_at=?,deleted_at=?,delegate_targets=? WHERE id=?",
+		rec.Name, rec.Description, rec.Prompt, rec.Model, rec.Provider, mustJSON(rec.ModelOpts),
+		mustJSON(rec.Permissions), mustJSON(rec.Imports), scheduleJSON(rec.Schedule),
+		rec.WebhookSecret, rec.MaxRuntime, rec.MaxRounds, boolToInt(rec.Enabled),
+		rec.Source, rec.UpdatedAt.Format(time.RFC3339Nano), ptrTime(rec.DeletedAt), mustJSON(rec.DelegateTargets), rec.ID)
 	if err != nil {
 		return err
 	}
