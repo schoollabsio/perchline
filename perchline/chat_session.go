@@ -70,7 +70,9 @@ func (cs *chatSession) resolve(ctx context.Context, providerName, modelID string
 	if model == nil {
 		return chatTarget{}, fmt.Errorf("model %s is not in provider %s", modelID, providerName)
 	}
-	key, ok := cs.server.store.ResolveSecret(ctx, p.APIKeyEnv)
+	// All secret reads go through the single shared reader, so the
+	// environment fallback applies on every path.
+	key, ok := resolveSecretValue(ctx, cs.server.store, p.APIKeyEnv)
 	if !ok || key == "" {
 		return chatTarget{}, fmt.Errorf("provider %s has no API key (%s is unset)", providerName, p.APIKeyEnv)
 	}
