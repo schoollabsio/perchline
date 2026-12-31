@@ -215,6 +215,117 @@ func TestAPIOperatorSecretRedacted(t *testing.T) {
 	}
 }
 
+// TestAPIOperatorCreateClearsDeletedMarker is the operator-side counterpart of
+// TestAPICreateLineClearsDeletedMarker: deleted_at is a server-managed marker
+// that only the delete path sets, so a request body must not be able to create a
+// row that is already hidden from every listing.
+func TestAPIOperatorCreateClearsDeletedMarker(t *testing.T) {
+	st := store.NewMemory()
+	ts := newAPIServer(t, st, "")
+
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
+		"id": "fresh", "name": "Fresh", "prompt": "do work",
+		"model":       "anthropic/claude-sonnet-4-6",
+		"permissions": map[string]any{},
+		// The marker is not request input: the store must record an active row.
+		"deleted_at": "2020-01-02T03:04:05Z",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201 (%s)", status, body)
+	}
+	var created perchline.Operator
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatalf("decode operator response %s: %v", body, err)
+	}
+	if created.ID != "fresh" || created.Deleted() {
+		t.Fatalf("created operator = %+v, want an active row", created)
+	}
+
+	// The delete marker is gone from the stored record too, not just from the
+	// response: the listing and the by-id lookup both see the new row.
+	rec, err := st.GetOperator(context.Background(), "fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Deleted() {
+		t.Fatalf("stored operator carries a delete marker: %+v", rec)
+	}
+	if ops, err := st.ListOperators(context.Background(), perchline.ListOpts{}); err != nil {
+		t.Fatal(err)
+	} else if len(ops) != 1 || ops[0].ID != "fresh" {
+		t.Fatalf("list operators = %+v, want only fresh", ops)
+	}
+	if status, body = doJSON(t, ts, http.MethodGet, "/v2/operators/fresh", nil); status != http.StatusOK {
+		t.Fatalf("get fresh status = %d, want 200 (%s)", status, body)
+	} else if strings.Contains(string(body), `"deleted_at"`) {
+		t.Fatalf("get fresh response carried a delete marker: %s", body)
+	}
+
+	// The same rule holds on the create-or-update path: an existing operator is
+	// updated, never soft-deleted by a request body.
+	status, _ = doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
+		"id": "fresh", "name": "Renamed", "prompt": "do work",
+		"model":       "anthropic/claude-sonnet-4-6",
+		"permissions": map[string]any{},
+		"deleted_at":  "2020-01-02T03:04:05Z",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("update status = %d, want 200", status)
+	}
+	if ops, err := st.ListOperators(context.Background(), perchline.ListOpts{}); err != nil {
+		t.Fatal(err)
+	} else if len(ops) != 1 || ops[0].Name != "Renamed" {
+		t.Fatalf("operators after the update = %+v, want one renamed row", ops)
+	}
+}
+
+// TestAPIOperatorsRejectUnroutableIDs is the operator-side counterpart of
+// TestAPILinesRejectUnroutableIDs: both resources are routed on their id, so an
+// id carrying a "/" could be stored by the collection route and then never
+// addressed. The rule is one shared rule, applied on every operator path.
+func TestAPIOperatorsRejectUnroutableIDs(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		id   string
+	}{
+		{name: "slash in the id", id: "a/b"},
+		{name: "trailing slash", id: "child/"},
+		{name: "leading slash", id: "/child"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, impl := range configStoreImpls {
+				t.Run(impl.name, func(t *testing.T) {
+					dir := t.TempDir()
+					st := impl.open(t, dir)
+					srv, err := perchline.New(perchline.Options{DataDir: dir, MaxConc: 2, Store: st})
+					if err != nil {
+						t.Fatal(err)
+					}
+					ts := httptest.NewServer(srv.Handler())
+					defer ts.Close()
+
+					status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", map[string]any{
+						"id":          tt.id,
+						"name":        "Bad",
+						"prompt":      "do work",
+						"model":       "anthropic/claude-sonnet-4-6",
+						"permissions": map[string]any{},
+					})
+					if status != http.StatusBadRequest {
+						t.Fatalf("create status = %d, want 400 (%s)", status, body)
+					}
+					if !strings.Contains(string(body), "must not contain") {
+						t.Fatalf("error body = %s, want the id rule", body)
+					}
+					// The rejection leaves the store empty: nothing is stored under an
+					// id no route can address.
+					assertNoStoredRows(t, st, []string{tt.id})
+				})
+			}
+		})
+	}
+}
+
 func TestAPIRunsEmpty(t *testing.T) {
 	ts := newAPIServer(t, store.NewMemory(), "")
 

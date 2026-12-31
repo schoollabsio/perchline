@@ -11,10 +11,11 @@ import (
 //
 // The id rules are the same ones the mutation paths enforce, applied here before
 // a single store write: an id must be routable (non-empty, no "/"), because a
-// slash would store a Line that GET /v2/lines lists but /v2/lines/{id} can never
-// address. An id declared more than once — Line or operator — is rejected
-// outright, so a config can never silently apply one entry over another. Rejecting
-// bad ids in the preflight keeps a rejected config from leaving a row behind.
+// slash would store a record that its own item route (/v2/lines/{id},
+// /v2/operators/{id}) can never address. An id declared more than once — Line or
+// operator — is rejected outright, so a config can never silently apply one entry
+// over another. Rejecting bad ids in the preflight keeps a rejected config from
+// leaving a row behind.
 func validateConfigLineGraph(cfg *Config) error {
 	lines := make(map[string]*Line, len(cfg.Lines))
 	for i := range cfg.Lines {
@@ -31,6 +32,12 @@ func validateConfigLineGraph(cfg *Config) error {
 
 	operatorIDs := make(map[string]bool, len(cfg.Operators))
 	for _, def := range cfg.Operators {
+		// The rule is applied to the id that will be stored: Resolve copies the
+		// def's id straight onto the record, so the preflight and the write see the
+		// same value.
+		if err := operatorIDProblem(def.ID); err != nil {
+			return err
+		}
 		if operatorIDs[def.ID] {
 			return &ValidationError{Msg: fmt.Sprintf("operator %q is declared more than once", def.ID)}
 		}

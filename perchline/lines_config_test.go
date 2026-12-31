@@ -191,6 +191,27 @@ func TestInitFromConfigRejectsInvalidLineGraphBeforeSeeding(t *testing.T) {
 			yaml: "lines:\n  - id: root\n    name: Root\nagents:\n  - id: worker\n    prompt: p\n    model: anthropic/claude-sonnet-4-6\n    line_id: a/b\n",
 		},
 		{
+			// The same rule the API enforces applies to the YAML path, on both
+			// resources: an id with a slash is stored but can never be routed, so
+			// GET /v2/operators/a%2Fb would address nothing. Rejecting it in the
+			// preflight keeps the unroutable row out of the store entirely.
+			name: "slash in operator id",
+			ids:  []string{"a/b"},
+			yaml: "agents:\n  - id: a/b\n    name: Bad\n    prompt: p\n    model: anthropic/claude-sonnet-4-6\n    permissions: {}\n",
+		},
+		{
+			name: "trailing slash in operator id",
+			ids:  []string{"worker/"},
+			yaml: "agents:\n  - id: worker/\n    name: Bad\n    prompt: p\n    model: anthropic/claude-sonnet-4-6\n    permissions: {}\n",
+		},
+		{
+			// An operator id is routed like a Line id, so an empty one is rejected
+			// by the same rule, before any store write.
+			name: "empty operator id",
+			ids:  []string{""},
+			yaml: "agents:\n  - id: \"\"\n    name: Bad\n    prompt: p\n    model: anthropic/claude-sonnet-4-6\n    permissions: {}\n",
+		},
+		{
 			// Two entries declaring the same operator id must not silently
 			// overwrite: the second would otherwise clobber the first and report
 			// success. The preflight rejects the duplicate before any store write,

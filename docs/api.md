@@ -38,6 +38,20 @@ is used instead for Line errors. Error `type` values are stable (see the status 
 | 429  | `queue_full`         | all workers busy (see concurrency) |
 | 500  | *(raw error string)* | internal/store error |
 
+## Identifiers
+
+Operators and Lines are the two resources addressed by id, and they are held to one
+rule: an id must be non-empty and must not contain a path separator (`/`).
+
+Every id is routed back on its own item route (`/v2/operators/{id}`,
+`/v2/lines/{id}`). A write that breaks the rule returns **400**, and the YAML config
+path enforces the same rule before it writes a single row, so an id the API accepts
+is always an id the item routes can address.
+
+`deleted_at` is a server-managed marker: only the delete path sets it. A request body
+that carries it is ignored, so a created row is always active and visible on the next
+`GET` and on the listing.
+
 ## Concurrency & backpressure
 
 - The worker pool size is `max-conc` (default **4**, env `PERCHLINE_MAX_CONC`).
@@ -103,7 +117,9 @@ Create-or-update (upsert by `id`). Mirrors the YAML reconcile.
 - **201 Created** when the id is new.
 - **200 OK** when the id already exists.
 
-Request body = an [`Operator`](#operator) object. `id` is required.
+Request body = an [`Operator`](#operator) object. `id` is required (see
+[Identifiers](#identifiers)). A body that carries `deleted_at` is ignored: the
+stored row is always active.
 
 `schedule` is validated up front when present: an invalid cron expression, an invalid or
 zero/negative interval, or both set returns **400** and the operator is not created or
@@ -213,7 +229,9 @@ execute anything.
 
 ### `POST /v2/lines` — create a Line
 
-Body is a [`Line`](#line) object; `id` is required. `output`, `lead_operator_id`,
+Body is a [`Line`](#line) object; `id` is required (see
+[Identifiers](#identifiers)). A body that carries `deleted_at` is ignored: the
+stored row is always active. `output`, `lead_operator_id`,
 and `parent_line_id` are optional. Direct members and children are derived from
 operator `line_id` and Line parent references, so no members are required and an
 empty Line is valid.

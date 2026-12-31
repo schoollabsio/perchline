@@ -27,21 +27,6 @@ type lineUpdate struct {
 	ParentLineID   *string `json:"parent_line_id"`
 }
 
-// lineIDProblem reports the routing problem with an id, if any: the id must
-// be non-empty and may not contain a path separator, because every id is
-// routed back on /v2/lines/{id}. A slash makes the id unroutable, so the
-// create, update, and delete paths all reject it with the same rule the UI
-// enforces. A nil error means the id is valid.
-func lineIDProblem(id string) error {
-	switch {
-	case id == "":
-		return &ValidationError{Msg: "line id is required"}
-	case strings.Contains(id, "/"):
-		return &ValidationError{Msg: `line id must not contain "/"`}
-	}
-	return nil
-}
-
 func normalizeLine(l *Line) {
 	l.ID = strings.TrimSpace(l.ID)
 	l.LeadOperatorID = strings.TrimSpace(l.LeadOperatorID)
