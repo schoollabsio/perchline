@@ -27,6 +27,21 @@ type lineUpdate struct {
 	ParentLineID   *string `json:"parent_line_id"`
 }
 
+// lineIDProblem reports the routing problem with an id, if any: the id must
+// be non-empty and may not contain a path separator, because every id is
+// routed back on /v2/lines/{id}. A slash makes the id unroutable, so the
+// create, update, and delete paths all reject it with the same rule the UI
+// enforces. A nil error means the id is valid.
+func lineIDProblem(id string) error {
+	switch {
+	case id == "":
+		return &ValidationError{Msg: "line id is required"}
+	case strings.Contains(id, "/"):
+		return &ValidationError{Msg: `line id must not contain "/"`}
+	}
+	return nil
+}
+
 func normalizeLine(l *Line) {
 	l.ID = strings.TrimSpace(l.ID)
 	l.LeadOperatorID = strings.TrimSpace(l.LeadOperatorID)
@@ -81,8 +96,8 @@ func mergeLineUpdate(existing *Line, in lineUpdate, rawBody []byte) *Line {
 // are all optional.
 func (s *Server) validateLine(ctx context.Context, l *Line) error {
 	normalizeLine(l)
-	if l.ID == "" {
-		return &ValidationError{Msg: "line id is required"}
+	if err := lineIDProblem(l.ID); err != nil {
+		return err
 	}
 
 	if l.LeadOperatorID != "" {
@@ -159,10 +174,16 @@ func (s *Server) createLine(ctx context.Context, l *Line) error {
 	now := time.Now().UTC()
 	l.CreatedAt = now
 	l.UpdatedAt = now
+	// A created row is never born soft-deleted, even if the request body
+	// carried a deleted_at marker: clear it before the store sees the record.
+	l.DeletedAt = nil
 	return s.store.CreateLine(ctx, l)
 }
 
 func (s *Server) updateLine(ctx context.Context, id string, in lineUpdate, rawBody []byte) (*Line, error) {
+	if err := lineIDProblem(id); err != nil {
+		return nil, err
+	}
 	existing, err := s.store.GetLine(ctx, id)
 	if err != nil {
 		return nil, err
@@ -184,6 +205,9 @@ func (s *Server) updateLine(ctx context.Context, id string, in lineUpdate, rawBo
 }
 
 func (s *Server) deleteLine(ctx context.Context, id string) error {
+	if err := lineIDProblem(id); err != nil {
+		return err
+	}
 	return s.store.DeleteLine(ctx, id)
 }
 

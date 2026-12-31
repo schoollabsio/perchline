@@ -219,3 +219,47 @@ func TestAPILineNullablePatch(t *testing.T) {
 		t.Fatalf("restored nullable fields = %+v", child)
 	}
 }
+
+func TestAPILinesRejectUnroutableIDs(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+
+	// The UI enforces the no-slash rule; the API enforces the same rule, so a
+	// create can never store an id that cannot be routed back on /v2/lines/{id}.
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/lines", map[string]any{"id": "a/b"})
+	if status != http.StatusBadRequest {
+		t.Fatalf("create slash id status = %d, want 400 (%s)", status, body)
+	}
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/lines", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list status = %d (%s)", status, body)
+	}
+	var lines []testLineView
+	if err := json.Unmarshal(body, &lines); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 0 {
+		t.Fatalf("rejected create stored a line: %+v", lines)
+	}
+}
+
+func TestAPICreateLineClearsDeletedMarker(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+
+	// deleted_at is a server-managed marker: a request body must not be able to
+	// create a born-deleted row, and the created line must be visible on the
+	// next GET.
+	status, body := doJSON(t, ts, http.MethodPost, "/v2/lines", map[string]any{
+		"id": "fresh", "deleted_at": "2020-01-02T03:04:05Z",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201 (%s)", status, body)
+	}
+	created := decodeTestLine(t, body)
+	if created.ID != "fresh" || created.Deleted() {
+		t.Fatalf("created line = %+v", created)
+	}
+	status, body = doJSON(t, ts, http.MethodGet, "/v2/lines/fresh", nil)
+	if status != http.StatusOK {
+		t.Fatalf("get fresh status = %d, want 200 (%s)", status, body)
+	}
+}

@@ -377,8 +377,29 @@ func (s *Server) InitFromConfig(ctx context.Context) (*InitResult, error) {
 		now := time.Now().UTC()
 		line.CreatedAt = now
 		line.UpdatedAt = now
+		line.DeletedAt = nil
 		if err := s.store.CreateLine(ctx, &line); err != nil {
-			return nil, err
+			if !errors.Is(err, ErrLineConflict) {
+				return nil, err
+			}
+			// The id is taken by a stored row that ListLines hides: a
+			// soft-deleted record from before the restart. Restore that row
+			// from the config definition instead of failing startup.
+			stored, gerr := s.store.GetLine(ctx, line.ID)
+			if gerr != nil {
+				return nil, gerr
+			}
+			stored.Name = line.Name
+			stored.Description = line.Description
+			stored.Output = line.Output
+			stored.LeadOperatorID = line.LeadOperatorID
+			stored.ParentLineID = line.ParentLineID
+			stored.DeletedAt = nil
+			if uerr := s.store.UpdateLine(ctx, stored); uerr != nil {
+				return nil, uerr
+			}
+			res.SeededL++
+			continue
 		}
 		res.SeededL++
 	}

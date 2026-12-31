@@ -103,6 +103,11 @@ func (s *Server) handleUpdateLine(w http.ResponseWriter, req *http.Request) {
 func (s *Server) handleDeleteLine(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	if err := s.deleteLine(req.Context(), id); err != nil {
+		var validation *ValidationError
+		if errors.As(err, &validation) {
+			writeLineErr(w, http.StatusBadRequest, err, id)
+			return
+		}
 		s.writeLineAPIError(w, err, id)
 		return
 	}

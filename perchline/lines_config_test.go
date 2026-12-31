@@ -124,3 +124,54 @@ func TestInitFromConfigRejectsInvalidLineGraphBeforeSeeding(t *testing.T) {
 		})
 	}
 }
+
+func TestInitFromConfigRestoresSoftDeletedLine(t *testing.T) {
+	yaml := "lines:\n  - id: root\n    name: Root\n    output: finished work\nagents: []\n"
+	srv, st, _ := newLineConfigServer(t, yaml)
+	res, err := srv.InitFromConfig(context.Background())
+	if err != nil {
+		t.Fatalf("first init: %v", err)
+	}
+	if res.SeededL != 1 {
+		t.Fatalf("first init seeded = %+v, want 1 line", res)
+	}
+	// Soft-delete the only line. The row still holds the id, so a plain
+	// re-create on the next startup would conflict.
+	if err := st.DeleteLine(context.Background(), "root"); err != nil {
+		t.Fatalf("delete line: %v", err)
+	}
+	active, err := st.ListLines(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != 0 {
+		t.Fatalf("active lines after delete = %+v, want none", active)
+	}
+
+	// Re-applying the original config must succeed: the stale soft-deleted row
+	// is restored from the config definition instead of blocking startup.
+	res, err = srv.InitFromConfig(context.Background())
+	if err != nil {
+		t.Fatalf("second init: %v", err)
+	}
+	if res.SeededL != 1 {
+		t.Fatalf("second init seeded = %+v, want 1 line", res)
+	}
+	restored, err := st.GetLine(context.Background(), "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Deleted() {
+		t.Fatalf("restored line is still deleted: %+v", restored)
+	}
+	if restored.Name != "Root" || restored.Output != "finished work" {
+		t.Fatalf("restored line fields = %+v", restored)
+	}
+	active, err = st.ListLines(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != 1 || active[0].ID != "root" {
+		t.Fatalf("active lines after restore = %+v, want root", active)
+	}
+}
