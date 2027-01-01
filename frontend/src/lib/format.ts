@@ -75,6 +75,17 @@ export function stampOf(iso: string | null | undefined): string {
   return t.toLocaleString()
 }
 
+/**
+ * The one client-side pluralization rule: "3 operators", "1 operator", with an
+ * optional detail a screen appends after a middot ("3 secrets · 1 from env").
+ * Every count line that names an entity imports this, so no screen writes its own
+ * `${n} ${noun}${n === 1 ? '' : 's'}`.
+ */
+export function countLabel(count: number, noun: string, detail = ''): string {
+  const head = `${count} ${noun}${count === 1 ? '' : 's'}`
+  return detail ? `${head} · ${detail}` : head
+}
+
 /** Relative "time ago" label ("just now", "3m ago", "2h ago", "5d ago", then a date). */
 export function relTimeOf(iso: string | null | undefined): string {
   if (!hasTime(iso)) return 'never'
