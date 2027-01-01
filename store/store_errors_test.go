@@ -13,6 +13,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -815,6 +816,190 @@ func TestStoreConformanceDeletedOperatorVisibility(t *testing.T) {
 				t.Fatalf("list operators: %v", err)
 			} else if len(ops) != 2 {
 				t.Fatalf("ListOperators returned %d operators after the update, want 2", len(ops))
+			}
+		})
+	}
+}
+
+// snapshotFixture returns an operator record whose reference-carrying fields
+// (the four Perms slices, the Imports map, DelegateTargets, and the
+// ModelOpts pointer fields) plus the Schedule pointer are all populated, and
+// returns the caller-side record alongside the expected original values so
+// the mutability scenarios can mutate the caller-side copy and compare.
+func snapshotFixture() (*perchline.Operator, func(*perchline.Operator)) {
+	temp := 0.5
+	maxTok := 100
+	a := &perchline.Operator{
+		ID:      "snapshot",
+		Name:    "Op snapshot",
+		Prompt:  "p",
+		Model:   "anthropic/claude-sonnet-4-6",
+		Enabled: true,
+		Source:  perchline.SourceAPI,
+	}
+	a.Permissions = perchline.Perms{
+		Net:   []string{"NET=original"},
+		Read:  []string{"/original/read"},
+		Write: []string{"/original/write"},
+		Env:   []string{"NET=original"},
+	}
+	a.Imports = map[string]string{"mail": "file:///original"}
+	a.DelegateTargets = []string{"peer-original"}
+	a.ModelOpts = perchline.ModelOpts{Temperature: &temp, MaxTokens: &maxTok}
+	a.Schedule = &perchline.Schedule{Cron: "0 9 * * *"}
+	// mutateAll writes through every reference-carrying field of the record,
+	// including the pointees of Schedule and the ModelOpts pointer fields.
+	mutateAll := func(r *perchline.Operator) {
+		r.Permissions.Net[0] = "NET=MUTATED"
+		r.Permissions.Read[0] = "/MUTATED/read"
+		r.Permissions.Write[0] = "/MUTATED/write"
+		r.Permissions.Env[0] = "NET=MUTATED"
+		r.Imports["mail"] = "file:///MUTATED"
+		r.DelegateTargets[0] = "peer-MUTATED"
+		*r.ModelOpts.Temperature = 99
+		*r.ModelOpts.MaxTokens = 9999
+		r.Schedule.Cron = "MUTATED"
+	}
+	return a, mutateAll
+}
+
+// assertSnapshot asserts the record carries the original values written at
+// create time: a mutation made through a record the caller held — the one
+// handed to CreateOperator or one returned by a read — must never reach the
+// stored state, on either store.
+func assertSnapshot(t *testing.T, label string, got *perchline.Operator) {
+	t.Helper()
+	if got == nil {
+		t.Fatalf("%s: store returned a nil record", label)
+	}
+	fail := func(format string, args ...any) {
+		t.Errorf("%s: %s", label, fmt.Sprintf(format, args...))
+	}
+	checks := func(name string, s []string, wantVal string) {
+		if len(s) != 1 || s[0] != wantVal {
+			fail("%s = %v, want [%s]", name, s, wantVal)
+		}
+	}
+	checks("Permissions.Net", got.Permissions.Net, "NET=original")
+	checks("Permissions.Read", got.Permissions.Read, "/original/read")
+	checks("Permissions.Write", got.Permissions.Write, "/original/write")
+	checks("Permissions.Env", got.Permissions.Env, "NET=original")
+	if v, ok := got.Imports["mail"]; !ok || v != "file:///original" {
+		fail("Imports[mail] = %q (present=%t), want file:///original", v, ok)
+	}
+	checks("DelegateTargets", got.DelegateTargets, "peer-original")
+	if got.ModelOpts.Temperature == nil || *got.ModelOpts.Temperature != 0.5 {
+		fail("ModelOpts.Temperature = %v, want 0.5", got.ModelOpts.Temperature)
+	}
+	if got.ModelOpts.MaxTokens == nil || *got.ModelOpts.MaxTokens != 100 {
+		fail("ModelOpts.MaxTokens = %v, want 100", got.ModelOpts.MaxTokens)
+	}
+	if got.Schedule == nil || got.Schedule.Cron != "0 9 * * *" {
+		fail("Schedule = %+v, want Cron 0 9 * * *", got.Schedule)
+	}
+}
+
+// TestStoreConformanceOperatorRecordMutability: a Store implementation must
+// hand out detached snapshots, not records that alias the caller's slices,
+// maps, and pointers. Mutating the record handed to CreateOperator, or a
+// record returned from GetOperator or ListOperators — through the slices,
+// the map, or the Schedule and ModelOpts pointer fields — must leave the
+// stored state untouched, and a later read must return the original values
+// on both stores with the same assertions.
+func TestStoreConformanceOperatorRecordMutability(t *testing.T) {
+	for _, impl := range conformanceStores(t) {
+		t.Run(impl.name, func(t *testing.T) {
+			st, done := impl.open(t)
+			defer done()
+			ctx := context.Background()
+
+			// A record handed to CreateOperator is a snapshot, not an alias:
+			// mutating the caller's copy after the write must not change the
+			// stored record.
+			base, mutateAll := snapshotFixture()
+			if err := st.CreateOperator(ctx, base); err != nil {
+				t.Fatalf("create operator: %v", err)
+			}
+			mutateAll(base)
+			got, err := st.GetOperator(ctx, "snapshot")
+			if err != nil {
+				t.Fatalf("get operator: %v", err)
+			}
+			assertSnapshot(t, "create-then-mutate-input", got)
+
+			// A record returned from GetOperator is a snapshot, not an alias:
+			// mutating the returned record — through the slices, the map, and
+			// the pointer fields — must not change the stored record, and a
+			// later read must show the original values.
+			got.Permissions.Env[0] = "NET=MUTATED"
+			got.Imports["mail"] = "file:///MUTATED"
+			got.DelegateTargets[0] = "peer-MUTATED"
+			*got.ModelOpts.Temperature = 99
+			*got.ModelOpts.MaxTokens = 9999
+			got.Schedule.Cron = "MUTATED"
+			again, err := st.GetOperator(ctx, "snapshot")
+			if err != nil {
+				t.Fatalf("get operator after mutation: %v", err)
+			}
+			assertSnapshot(t, "mutate-returned-record", again)
+
+			// The same holds for ListOperators: mutating a listed record must
+			// not reach the stored record, and a later list must show the
+			// original values.
+			ops, err := st.ListOperators(ctx, perchline.ListOpts{})
+			if err != nil {
+				t.Fatalf("list operators: %v", err)
+			}
+			var listed *perchline.Operator
+			for _, o := range ops {
+				if o.ID == "snapshot" {
+					listed = o
+				}
+			}
+			if listed == nil {
+				t.Fatal("ListOperators did not return the snapshot operator")
+			}
+			mutateAll(listed)
+			ops, err = st.ListOperators(ctx, perchline.ListOpts{})
+			if err != nil {
+				t.Fatalf("list operators after mutation: %v", err)
+			}
+			for _, o := range ops {
+				if o.ID == "snapshot" {
+					listed = o
+				}
+			}
+			if listed == nil {
+				t.Fatal("ListOperators did not return the snapshot operator after mutation")
+			}
+			assertSnapshot(t, "mutate-listed-record", listed)
+
+			// ListOperators must not change ordering or filtering behaviour:
+			// the Enabled and Scheduled filters still match the record, and
+			// the Scheduled=false filter still excludes it.
+			enabled, scheduled := true, true
+			filtered, err := st.ListOperators(ctx, perchline.ListOpts{Enabled: &enabled, Scheduled: &scheduled})
+			if err != nil {
+				t.Fatalf("list operators with Enabled/Scheduled filters: %v", err)
+			}
+			found := false
+			for _, o := range filtered {
+				if o.ID == "snapshot" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("Enabled/Scheduled filter dropped the snapshot operator")
+			}
+			unscheduled := false
+			filtered, err = st.ListOperators(ctx, perchline.ListOpts{Enabled: &enabled, Scheduled: &unscheduled})
+			if err != nil {
+				t.Fatalf("list operators with Scheduled=false filter: %v", err)
+			}
+			for _, o := range filtered {
+				if o.ID == "snapshot" {
+					t.Fatal("Scheduled=false filter returned the scheduled snapshot operator")
+				}
 			}
 		})
 	}
