@@ -36,7 +36,7 @@ func seedChatProposal(t *testing.T, dataDir string, p perchline.Proposal) {
 func TestApproveProposalAppliesOperatorCreate(t *testing.T) {
 	dataDir := t.TempDir()
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: dataDir, MaxConc: 2, Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: dataDir, MaxConc: 2, Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestApproveProposalMigratesLegacyOperatorCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := perchline.New(perchline.Options{DataDir: dataDir, MaxConc: 2, Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: dataDir, MaxConc: 2, Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestApproveProposalMigratesLegacyOperatorCreate(t *testing.T) {
 func TestApproveProposalRejects(t *testing.T) {
 	dataDir := t.TempDir()
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: dataDir, MaxConc: 2, Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: dataDir, MaxConc: 2, Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestChatCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := perchline.New(perchline.Options{DataDir: dataDir, MaxConc: 2, Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: dataDir, MaxConc: 2, Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,13 @@ func TestChatCompaction(t *testing.T) {
 
 	payload := map[string]any{"provider": "fake", "model": "tiny", "content": "please continue"}
 	bodyIn, _ := json.Marshal(payload)
-	resp, err := http.Post(ts.URL+"/v2/chat/message", "application/json", strings.NewReader(string(bodyIn)))
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v2/chat/message", strings.NewReader(string(bodyIn)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	withToken(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

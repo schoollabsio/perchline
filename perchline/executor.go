@@ -27,6 +27,11 @@ type executor struct {
 	// "http://127.0.0.1:8080" in-process, "http://host.docker.internal:8080" in
 	// container mode). Empty means "not set" — the extension stays inert.
 	baseURL string
+	// apiToken is the shared API token the sidecar presents on the callback, sent as
+	// "Authorization: Bearer <token>". Without it the delegate route rejects the
+	// request the moment the API requires a credential, so operator-to-operator
+	// delegation stops working.
+	apiToken string
 }
 
 // extensionFile is the .pi/extensions/ file to load for this operator:
@@ -306,6 +311,9 @@ func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[strin
 	if len(a.DelegateTargets) > 0 && e.baseURL != "" {
 		env = append(env, "PERCHLINE_BASE_URL="+e.baseURL)
 		env = append(env, "PERCHLINE_DELEGATE_TARGETS="+strings.Join(a.DelegateTargets, ","))
+		// The callback carries the same shared token the SPA sends: without it the
+		// delegate route rejects the request with a 401.
+		env = append(env, "PERCHLINE_API_TOKEN="+e.apiToken)
 	}
 
 	// Resolve the provider explicitly so pi routes to the right backend.

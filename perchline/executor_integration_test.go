@@ -106,6 +106,7 @@ func TestExecuteFakepiEndToEnd(t *testing.T) {
 	}
 
 	srv, err := perchline.New(perchline.Options{
+		APIToken: testAPIToken,
 		DataDir:  dataDir,
 		MaxConc:  2,
 		PiBinary: fakepiBin,

@@ -184,7 +184,7 @@ func TestBootSeedingDoesNotOverwrite(t *testing.T) {
 	if err := st.SetSecret(ctx, "SEED_NAME_TEST", "manual-already-set"); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := perchline.New(perchline.Options{DataDir: t.TempDir(), Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: t.TempDir(), Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}

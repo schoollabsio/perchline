@@ -3,7 +3,10 @@
 // One request core (`request` below) owns the whole contract: the headers, the
 // JSON serialization, the "non-OK response → ApiError" translation and the
 // empty-body cases. Every endpoint declared here — and lib/chat.ts — goes
-// through it, so a change to error handling happens in one place.
+// through it, so a change to error handling happens in one place. The shared API
+// token is attached here too, for the same reason: one place owns the credential.
+
+import { getAPIToken } from './apitoken'
 
 export interface OperatorView {
   id: string
@@ -104,17 +107,35 @@ export interface RequestOptions {
 }
 
 /**
+ * The message a 401 carries when the response has none of its own. A rejected
+ * credential has to read differently from a bad request, so the operator can tell
+ * the two apart without opening the response body.
+ */
+const UNAUTHENTICATED =
+  'the API rejected the request: the API token is missing or incorrect. Set it with PERCHLINE_API_TOKEN, the --api-token flag, or the token file in the data dir.'
+
+/**
  * Translate a failed response into an ApiError: the server's own
  * `{ error: { message } }` envelope when the body carries one, the bare status
- * otherwise.
+ * otherwise. A 401 always carries the clear message above, whether or not the
+ * server said anything, so an authentication failure never reads as a bare
+ * "HTTP 401".
  */
 async function errorFrom(res: Response): Promise<ApiError> {
+  let serverMessage = ''
   try {
     const b = await res.json()
-    if (b?.error?.message) return new ApiError(res.status, b.error.message)
+    if (b?.error?.message) serverMessage = b.error.message
   } catch {
-    // unreadable body — keep the HTTP status as the message
+    // unreadable body — fall back to the status
   }
+  if (res.status === 401) {
+    // The server's own wording is kept when it has one, prefixed so the cause is
+    // unmistakable; otherwise the message explains what to do about it.
+    const detail = serverMessage || 'no valid API token configured'
+    return new ApiError(401, `${UNAUTHENTICATED} (${detail})`)
+  }
+  if (serverMessage) return new ApiError(res.status, serverMessage)
   return new ApiError(res.status, `HTTP ${res.status}`)
 }
 
@@ -130,6 +151,10 @@ export async function request<T>(
   decode: (res: Response) => Promise<T>,
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: opts.accept ?? 'application/json' }
+  // The one credential the API accepts. A request with no token configured on the
+  // client goes out unauthenticated and comes back a 401 with a clear message.
+  const token = getAPIToken()
+  if (token) headers['Authorization'] = `Bearer ${token}`
   const init: RequestInit = { method: opts.method ?? 'GET', headers, signal: opts.signal }
   if (opts.body !== undefined) {
     headers['Content-Type'] = 'application/json'

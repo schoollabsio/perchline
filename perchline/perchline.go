@@ -16,11 +16,25 @@ import (
 	"github.com/google/uuid"
 )
 
+// defaultListenHost is the interface the API binds to when no bind was asked
+// for. The API carries a shared token but no per-user isolation, so the safe
+// default is loopback only: an operator who needs a reachable API has to ask for
+// one explicitly with --bind.
+const defaultListenHost = "127.0.0.1"
+
+// defaultPort is the port the API listens on when no --port was asked for.
+const defaultPort = "8080"
+
 // Options configures a Server.
 type Options struct {
-	DataDir      string
-	ConfigPath   string
-	Listen       string
+	DataDir    string
+	ConfigPath string
+	Listen     string
+	// APIToken is the shared API token the /v2 routes accept, sent as
+	// "Authorization: Bearer <token>". Empty means "resolve it from the token file
+	// in the data dir" (see resolveAPIToken). The value is never read from the
+	// config file, never written to the store, and never returned by a route.
+	APIToken     string
 	MaxConc      int
 	PiBinary     string
 	DenoBinary   string
@@ -56,6 +70,7 @@ type Server struct {
 
 	secrets      *SecretsManager
 	configSync   *ConfigSync
+	apiToken     string
 	jobs         chan Job
 	maxConc      int
 	sched        *scheduler
@@ -117,16 +132,16 @@ func baseURLFor(opts Options) string {
 	return "http://" + host + ":" + portFromListen(opts.Listen)
 }
 
-// portFromListen extracts the port from a listen address (":8080",
-// "127.0.0.1:8080") — or "8080" when no port is present.
+// portFromListen extracts the port from a listen address ("127.0.0.1:8080")
+// — or defaultPort when no port is present.
 func portFromListen(listen string) string {
 	i := strings.LastIndex(listen, ":")
 	if i < 0 {
-		return "8080"
+		return defaultPort
 	}
 	p := listen[i+1:]
 	if p == "" {
-		return "8080"
+		return defaultPort
 	}
 	return p
 }
@@ -140,8 +155,12 @@ func New(opts Options) (*Server, error) {
 		}
 		opts.DataDir = filepath.Join(home, ".perchline")
 	}
+	// The safe default is loopback only: the API carries a shared token but no
+	// per-user isolation, so an operator who needs a reachable API has to ask for
+	// one explicitly with --bind. An empty Listen therefore means "loopback on the
+	// default port", never "every interface".
 	if opts.Listen == "" {
-		opts.Listen = ":8080"
+		opts.Listen = defaultListenHost + ":" + defaultPort
 	}
 	if opts.MaxConc <= 0 {
 		opts.MaxConc = 4
@@ -164,12 +183,21 @@ func New(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("store is required: construct a store (e.g. store.OpenSQLite) and pass it via Options.Store")
 	}
 
+	// Resolve the shared API token once, at boot: the configured value when one was
+	// given, otherwise the token file in the data dir (created 0600 on first start).
+	// Rotating it means replacing the configured value and restarting.
+	apiToken, err := resolveAPIToken(opts.APIToken, opts.DataDir)
+	if err != nil {
+		return nil, err
+	}
+
 	s := &Server{
 		opts:       opts,
 		store:      opts.Store,
 		piBinary:   opts.PiBinary,
 		denoBinary: opts.DenoBinary,
 		configPath: opts.ConfigPath,
+		apiToken:   apiToken,
 		jobs:       make(chan Job, 1024), // unbounded in-process queue
 		maxConc:    opts.MaxConc,
 		hub:        newEventHub(),
@@ -195,6 +223,7 @@ func New(opts Options) (*Server, error) {
 		hub:        s.hub,
 		pi:         piLauncher,
 		baseURL:    s.baseURL,
+		apiToken:   apiToken,
 	}
 
 	// Container execution is opt-in; the default is in-process (spawned pi).

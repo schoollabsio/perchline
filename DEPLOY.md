@@ -93,6 +93,34 @@ version passes the health check. If any step fails before that, the symlink swap
 is undone and the previous binary is left in place, so the rollback record is
 never destroyed by a failed deploy.
 
+## Exposing the API
+
+The API serves plain HTTP, with no TLS and no origin check. `perchline serve`
+binds to `127.0.0.1` by default, so only processes on the same machine can reach
+it. When you change `--bind`, you are taking responsibility for that exposure:
+
+- **Put the API behind a TLS-terminating reverse proxy.** The server itself does
+  not speak TLS. Terminate it in nginx, caddy, or your platform's load
+  balancer, and forward to the loopback port.
+- **Do not expose the port beyond a trusted host.** On a shared machine, or on a
+  container host with a routable bridge, every other process and tenant can reach
+  the port. A caller holding the API token gets full control of the instance: it
+  can create or replace operators and providers, overwrite stored secrets, and
+  start runs.
+- **Treat the API token as a secret.** It is a single static credential with no
+  identity and no audit trail, so it cannot be scoped or revoked per caller.
+  Rotate it by replacing the value and restarting.
+
+The token is read from `--api-token` / `PERCHLINE_API_TOKEN`, or from
+`<data-dir>/api.token`, which the server creates with mode `0600` on first start.
+It is never read from the config file. See [`docs/api.md`](docs/api.md)
+("Authentication") for the full contract, including the two routes that are
+exempt: `GET /v2/health` and the HMAC-signed `POST /v2/webhooks/{id}`.
+
+The bundled scripts are unaffected by all of this: they poll
+`http://127.0.0.1:8794/v2/health` with no credential, and that route stays open
+so a failing health check can trigger a rollback.
+
 ## Manual rollback
 
 The previous binary path is recorded in `~/apps/perchline/perchline.previous`.

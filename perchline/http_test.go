@@ -23,7 +23,7 @@ import (
 // executable.
 func newAPIServer(t *testing.T, st perchline.Store, piBinary string) *httptest.Server {
 	t.Helper()
-	srv, err := perchline.New(perchline.Options{DataDir: t.TempDir(), MaxConc: 2, PiBinary: piBinary, Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: t.TempDir(), MaxConc: 2, PiBinary: piBinary, Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,9 @@ func newAPIServer(t *testing.T, st perchline.Store, piBinary string) *httptest.S
 	return httptest.NewServer(srv.Handler())
 }
 
-// doJSON performs a request and returns the status code and raw body.
+// doJSON performs a request and returns the status code and raw body. Every
+// request carries the shared API token: the API requires a credential on every
+// route but the two documented exemptions.
 func doJSON(t *testing.T, ts *httptest.Server, method, path string, body any) (int, []byte) {
 	t.Helper()
 	var r io.Reader
@@ -49,6 +51,10 @@ func doJSON(t *testing.T, ts *httptest.Server, method, path string, body any) (i
 	if err != nil {
 		t.Fatal(err)
 	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	withToken(req)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -381,6 +387,7 @@ func TestAPIRunBadBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	withToken(req)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -775,7 +782,7 @@ func TestAPIProviderInUseErrorEnvelope(t *testing.T) {
 func TestAPIProviderYAMLSync(t *testing.T) {
 	dir := t.TempDir()
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: dir, MaxConc: 1, PiBinary: "", Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: dir, MaxConc: 1, PiBinary: "", Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -948,7 +955,7 @@ func TestInitFromConfigIsInitOnly(t *testing.T) {
 	}
 
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: filepath.Join(dir, "data"), MaxConc: 1, PiBinary: "", Store: st, ConfigPath: yamlPath})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: filepath.Join(dir, "data"), MaxConc: 1, PiBinary: "", Store: st, ConfigPath: yamlPath})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1009,7 +1016,7 @@ func TestInitFromConfigIsInitOnly(t *testing.T) {
 // for a soft-deleted operator (missed-run policy: no backfill).
 func TestFireForTestSoftDeletedOperatorSkipsRun(t *testing.T) {
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: t.TempDir(), MaxConc: 1, Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: t.TempDir(), MaxConc: 1, Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}

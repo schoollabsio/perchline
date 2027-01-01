@@ -37,7 +37,7 @@ func TestStructuredLogging(t *testing.T) {
 	dataDir := t.TempDir()
 	logDir := filepath.Join(dataDir, "logs")
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: dataDir, Store: st, LogDir: logDir})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: dataDir, Store: st, LogDir: logDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestStructuredLogging(t *testing.T) {
 
 func TestStreamRunTerminalCatchesUp(t *testing.T) {
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: t.TempDir(), Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: t.TempDir(), Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,12 @@ func TestStreamRunTerminalCatchesUp(t *testing.T) {
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/v2/runs/r1/stream")
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/v2/runs/r1/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withToken(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +133,7 @@ func TestStreamRunTerminalCatchesUp(t *testing.T) {
 
 func TestStreamRunTerminal404(t *testing.T) {
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: t.TempDir(), Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: t.TempDir(), Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +143,12 @@ func TestStreamRunTerminal404(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Stop() })
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/v2/runs/missing/stream")
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/v2/runs/missing/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withToken(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +160,7 @@ func TestStreamRunTerminal404(t *testing.T) {
 
 func TestStreamRunLiveReceivesEvent(t *testing.T) {
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: t.TempDir(), Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: t.TempDir(), Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +194,7 @@ func TestStreamRunLiveReceivesEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	withToken(req)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +214,7 @@ func TestStreamRunLiveReceivesEvent(t *testing.T) {
 // with its data embedded as parsed JSON.
 func TestSessionJSONLExport(t *testing.T) {
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: t.TempDir(), Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: t.TempDir(), Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +245,12 @@ func TestSessionJSONLExport(t *testing.T) {
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/v2/runs/r1/session.jsonl")
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/v2/runs/r1/session.jsonl", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withToken(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +316,7 @@ func TestSessionJSONLExport(t *testing.T) {
 // TestSessionJSONLExport404 verifies the endpoint 404s for unknown runs.
 func TestSessionJSONLExport404(t *testing.T) {
 	st := store.NewMemory()
-	srv, err := perchline.New(perchline.Options{DataDir: t.TempDir(), Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: t.TempDir(), Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +327,12 @@ func TestSessionJSONLExport404(t *testing.T) {
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + "/v2/runs/missing/session.jsonl")
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/v2/runs/missing/session.jsonl", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withToken(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

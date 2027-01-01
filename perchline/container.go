@@ -395,8 +395,10 @@ func leastPrivilegeEnv(ctx context.Context, store SecretStore, a *Operator, regi
 }
 
 // delegateEnv returns the ["KEY=value"] entries a delegating container needs:
-// the Perchline API base URL (host.docker.internal:<port>) and the operator's target
-// whitelist. Non-delegating operators get nothing.
+// the Perchline API base URL (host.docker.internal:<port>), the operator's target
+// whitelist, and the shared API token the sidecar presents on the callback. The
+// credential travels the same way PERCHLINE_BASE_URL does (a docker -e entry),
+// never through the RunSpec. Non-delegating operators get nothing.
 func (s *Server) delegateEnv(a *Operator) []string {
 	if len(a.DelegateTargets) == 0 {
 		return nil
@@ -404,6 +406,7 @@ func (s *Server) delegateEnv(a *Operator) []string {
 	return []string{
 		"PERCHLINE_BASE_URL=" + s.baseURL,
 		"PERCHLINE_DELEGATE_TARGETS=" + strings.Join(a.DelegateTargets, ","),
+		"PERCHLINE_API_TOKEN=" + s.apiToken,
 	}
 }
 
