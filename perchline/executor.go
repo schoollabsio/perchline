@@ -3,13 +3,14 @@ package perchline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/schoollabsio/perchline/piadapter"
+	"github.com/schoollabsio/perchline/piwire"
 )
 
 // executor runs a single operator against pi. It owns workspace prep, pi
@@ -21,7 +22,7 @@ type executor struct {
 	denoBinary string
 	hub        *eventHub
 	// pi starts the pi sidecar. It is never nil: the wiring layer resolves it to
-	// the production (piadapter-backed) launcher when none was injected.
+	// the default launcher the linked adapter installs when none was injected.
 	pi PiLauncher
 	// baseURL is the Perchline server URL the delegate extension must reach (e.g.
 	// "http://127.0.0.1:8080" in-process, "http://host.docker.internal:8080" in
@@ -122,7 +123,7 @@ func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map
 		}
 	}()
 
-	resp, err := session.SendPrompt(ctx, piadapter.Prompt{
+	resp, err := session.SendPrompt(ctx, piwire.Prompt{
 		Message: firstNonEmpty(strings.TrimSpace(r.Input), a.Prompt),
 	})
 	if err != nil {
@@ -156,7 +157,7 @@ func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map
 
 	for ev := range session.Events() {
 		switch ev.Type {
-		case piadapter.EventMessageUpdate:
+		case piwire.EventMessageUpdate:
 			var mu struct {
 				Usage struct {
 					Input  int `json:"input"`
@@ -191,20 +192,20 @@ func (e *executor) drive(ctx context.Context, a *Operator, r *Run, providers map
 					}
 				}
 			}
-		case piadapter.EventMessageEnd:
+		case piwire.EventMessageEnd:
 			if t := extractMessageText(ev.Raw); t != "" {
 				finalText = t
 			}
-		case piadapter.EventToolExecEnd:
+		case piwire.EventToolExecEnd:
 			emit(&RunEvent{RunID: r.ID, Type: EventToolResult, Data: string(ev.Raw)})
-		case piadapter.EventAutoRetryEnd:
+		case piwire.EventAutoRetryEnd:
 			var ar struct {
 				Success bool `json:"success"`
 			}
 			if _ = json.Unmarshal(ev.Raw, &ar); !ar.Success {
 				providerError = true
 			}
-		case piadapter.EventAgentSettled:
+		case piwire.EventAgentSettled:
 			settled = true
 			emit(&RunEvent{RunID: r.ID, Type: EventComplete, Data: string(ev.Raw)})
 		}
@@ -285,6 +286,11 @@ func (e *executor) prepareOperator(a *Operator, providers map[string]CustomProvi
 // spawnPi builds the launch env and starts pi. It returns the session that
 // drives the sidecar, so the caller never sees the process itself.
 func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[string]CustomProvider) (PiSession, error) {
+	if e.pi == nil {
+		// The wiring layer installs the launcher; without one there is no way to
+		// start the sidecar, and the run fails here rather than on a nil call.
+		return nil, errors.New("no pi launcher installed: link the sidecar adapter or set Options.PiLauncher")
+	}
 	dir := OperatorDir(e.dataDir, a.ID)
 	extPath := filepath.Join(dir, ".pi", "extensions", a.extensionFile())
 
@@ -311,7 +317,7 @@ func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[strin
 	// Resolve the provider explicitly so pi routes to the right backend.
 	provider := resolveProviderForOperator(a.Provider, a.Model)
 
-	return e.pi.Start(piadapter.LaunchConfig{
+	return e.pi.Start(piwire.LaunchConfig{
 		Binary:       e.piBinary,
 		Dir:          filepath.Join(dir, "workspace"),
 		Extension:    extPath,

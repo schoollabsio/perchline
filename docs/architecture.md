@@ -103,8 +103,9 @@ sequenceDiagram
     E->>DB: UpdateRun(status, cost_usd, tokens_in/out, duration_ms)
 ```
 
-**Event mapping.** `piadapter` passes pi's raw events through; `executor.drive`
-maps them onto Perchline's `RunEvent` taxonomy:
+**Event mapping.** The adapter passes pi's raw events through; `executor.drive`
+maps them onto Perchline's `RunEvent` taxonomy. The event vocabulary itself lives in
+`piwire`, which both the adapter and the domain import:
 
 | pi event (wire)          | RunEvent.type |
 |--------------------------|-------------------|
@@ -240,6 +241,7 @@ flowchart TB
     subgraph core["perchline — core domain"]
         C["Server, executor, scheduler, worker, container, http, hub, sandbox"]
     end
+    PIW["piwire — pi rpc wire vocabulary (records, event types, launch seam)"]
     PIAD["piadapter — pi sidecar lifecycle + JSONL rpc protocol"]
     TOOLS["tools — embedded extension (deno_run.ts | delegate.ts)"]
     subgraph uiPkg["frontend — React SPA (embedded)"]
@@ -252,11 +254,13 @@ flowchart TB
 
     Perchline --> C
     SANDBOX --> C
+    C --> PIW
     C --> PIAD
     C --> TOOLS
     C -."serves (at /)".-> UI
     C -."uses Store interface (injected)".-> storeP
     storeP --> C
+    PIAD --> PIW
     FAKEPI --> PIAD
 ```
 
@@ -266,11 +270,20 @@ Notes:
   `perchline`). Tests inject `store.NewMemory()` to avoid the cycle and a real DB.
 - `piadapter` deliberately knows nothing about Perchline's domain — it only manages the
   pi process and its raw event stream. The `executor` does the domain work.
+- `piwire` is the shared leaf: it holds the rpc records (`Prompt`, `Response`, `Event`),
+  the `LaunchConfig`, the event-type constants, and the `Session`/`Launcher` seam. It
+  imports only the standard library, so `piadapter` and `perchline` both depend on the
+  vocabulary and neither depends on the other.
 - Both execution modes are reached through an injectable seam, so neither the process nor
   the wire protocol leaks into the orchestration code: `PiLauncher`/`PiSession`
   (`perchline/pisession.go`) starts the in-process sidecar, and `ContainerLauncher`
   (`perchline/container.go`) starts the container. Tests inject a fake instead of
   spawning a process.
+- The domain never imports the adapter: `perchline` names only the `piwire` vocabulary,
+  and the adapter-backed launcher is wired in by the entry points, which are the only
+  place that knows `piadapter` exists. `cmd/perchline` passes
+  `piadapter.Launcher()` as `Options.PiLauncher`; `cmd/sandbox` installs the same
+  launcher as the default, because `RunStream` builds its executor directly.
 - The Deno extension (`deno_run.ts` or `delegate.ts`) is embedded via `tools` and copied into each
   operator's `.pi/extensions/` at execution time — no runtime filesystem dependency. An operator with
   `delegate_targets` gets `delegate.ts` instead of `deno_run.ts`; it enforces the whitelist
@@ -380,7 +393,8 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | HTTP API (chi, `/v2`)      | `perchline/http.go`                                       |
 | Execution: drive pi        | `perchline/executor.go`                                   |
 | Pi sidecar launch seam     | `perchline/pisession.go` (`PiLauncher`, `PiSession`)          |
-| pi sidecar wrapper + rpc   | `piadapter/{adapter,lifecycle,protocol}.go`         |
+| pi rpc wire vocabulary     | `piwire/{wire,seam}.go` (records, event types, `Session`/`Launcher`) |
+| pi sidecar wrapper + rpc   | `piadapter/{adapter,lifecycle,launcher}.go`        |
 | Container launch + contract| `perchline/container.go`, `perchline/sandbox.go`                |
 | Container ID tracking + reaper | `perchline/reaper.go`, `perchline/container.go`, `store/sqlite.go` |
 | Container entrypoint       | `cmd/sandbox/main.go` (`perchline.RunStream`)             |

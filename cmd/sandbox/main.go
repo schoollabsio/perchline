@@ -12,7 +12,13 @@ import (
 	"syscall"
 
 	"github.com/schoollabsio/perchline/perchline"
+	"github.com/schoollabsio/perchline/piadapter"
+	"github.com/schoollabsio/perchline/piwire"
 )
+
+// The runner drives the sidecar through the adapter, and RunStream builds its
+// executor from the installed default, so the wiring layer installs it here.
+func init() { piwire.SetDefaultLauncher(piadapter.Launcher()) }
 
 func main() {
 	if err := run(); err != nil {
