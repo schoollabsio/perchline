@@ -117,7 +117,13 @@ go test -race ./...
   fake (see `perchline/container_test.go`).
 - **`PiLauncher` interface** — `newPiLauncher` is the prod impl (over `piadapter`); tests
   inject a fake (see `perchline/pisession_test.go`).
-- **`FireForTest`** — deterministically exercise the scheduler's missed-run policy.
+- **`TimingEngine` interface** — `newCronEngine` is the prod impl (over `robfig/cron/v3`);
+  tests inject a fake, so the policy never names a library type.
+- **`JobQueue` / `OperatorReader` / `RunWriter` interfaces** — the scheduler is built from
+  these three, never from a `*Server`, so the missed-run policy can be exercised on its own
+  (see `perchline/scheduler_policy_internal_test.go`).
+- **`FireForTest`** — deterministically exercise the scheduler's missed-run policy through a
+  whole `Server`.
 
 ## Conventions
 
