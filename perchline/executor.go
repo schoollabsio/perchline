@@ -306,6 +306,7 @@ func (e *executor) spawnPi(ctx context.Context, a *Operator, providers map[strin
 	if len(a.DelegateTargets) > 0 && e.baseURL != "" {
 		env = append(env, "PERCHLINE_BASE_URL="+e.baseURL)
 		env = append(env, "PERCHLINE_DELEGATE_TARGETS="+strings.Join(a.DelegateTargets, ","))
+		env = append(env, "PERCHLINE_OPERATOR_ID="+a.ID)
 	}
 
 	// Resolve the provider explicitly so pi routes to the right backend.

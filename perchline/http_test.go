@@ -36,6 +36,12 @@ func newAPIServer(t *testing.T, st perchline.Store, piBinary string) *httptest.S
 
 // doJSON performs a request and returns the status code and raw body.
 func doJSON(t *testing.T, ts *httptest.Server, method, path string, body any) (int, []byte) {
+	return doJSONWithHeaders(t, ts, method, path, nil, body)
+}
+
+// doJSONWithHeaders performs a request with the given headers and returns the
+// status code and raw body.
+func doJSONWithHeaders(t *testing.T, ts *httptest.Server, method, path string, hdrs map[string]string, body any) (int, []byte) {
 	t.Helper()
 	var r io.Reader
 	if body != nil {
@@ -48,6 +54,9 @@ func doJSON(t *testing.T, ts *httptest.Server, method, path string, body any) (i
 	req, err := http.NewRequest(method, ts.URL+path, r)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for k, v := range hdrs {
+		req.Header.Set(k, v)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -1174,7 +1183,10 @@ func TestAPIDelegateRun(t *testing.T) {
 		t.Fatalf("create caller status = %d (%s)", status, body)
 	}
 
-	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators/delegate-target/delegate", map[string]any{"input": "hand me this work"})
+	// The delegate route identifies the caller by header; the server enforces the
+	// whitelist against the stored delegate_targets, so the request must carry it.
+	status, body := doJSONWithHeaders(t, ts, http.MethodPost, "/v2/operators/delegate-target/delegate",
+		map[string]string{"X-Perchline-Operator": "delegator"}, map[string]any{"input": "hand me this work"})
 	if status != http.StatusAccepted {
 		t.Fatalf("delegate status = %d, want 202 (%s)", status, body)
 	}
@@ -1213,6 +1225,89 @@ done:
 	}
 	if run.Status != perchline.StatusOK {
 		t.Fatalf("status = %q, want ok (err=%s)", run.Status, run.Error)
+	}
+}
+
+func TestAPIDelegateWhitelistEnforcement(t *testing.T) {
+	st := store.NewMemory()
+	ts := newAPIServer(t, st, "")
+	ctx := context.Background()
+
+	caller := &perchline.Operator{ID: "caller", Name: "C", Prompt: "p", Model: "anthropic/claude-sonnet-4-6", Enabled: true, Source: perchline.SourceAPI}
+	caller.DelegateTargets = []string{"allowed-target"}
+	if err := st.CreateOperator(ctx, caller); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"allowed-target", "forbidden-target"} {
+		if err := st.CreateOperator(ctx, &perchline.Operator{ID: id, Name: id, Prompt: "p", Model: "anthropic/claude-sonnet-4-6", Enabled: true, Source: perchline.SourceAPI}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Target not in the caller's delegate_targets -> 403, no run enqueued.
+	status, body := doJSONWithHeaders(t, ts, http.MethodPost, "/v2/operators/forbidden-target/delegate",
+		map[string]string{"X-Perchline-Operator": "caller"}, map[string]any{"input": "do this"})
+	if status != http.StatusForbidden {
+		t.Fatalf("non-whitelisted target status = %d, want 403 (%s)", status, body)
+	}
+	if !strings.Contains(string(body), "delegate_targets") {
+		t.Fatalf("error body = %s, want a delegate_targets mention", body)
+	}
+
+	// Missing caller identity header -> 403.
+	status, body = doJSON(t, ts, http.MethodPost, "/v2/operators/allowed-target/delegate", map[string]any{"input": "do this"})
+	if status != http.StatusForbidden {
+		t.Fatalf("missing caller header status = %d, want 403 (%s)", status, body)
+	}
+
+	// Unknown caller id -> 403.
+	status, body = doJSONWithHeaders(t, ts, http.MethodPost, "/v2/operators/allowed-target/delegate",
+		map[string]string{"X-Perchline-Operator": "ghost"}, map[string]any{"input": "do this"})
+	if status != http.StatusForbidden {
+		t.Fatalf("unknown caller status = %d, want 403 (%s)", status, body)
+	}
+
+	// Self-delegation -> 403 even though the id exists.
+	status, body = doJSONWithHeaders(t, ts, http.MethodPost, "/v2/operators/caller/delegate",
+		map[string]string{"X-Perchline-Operator": "caller"}, map[string]any{"input": "do this"})
+	if status != http.StatusForbidden {
+		t.Fatalf("self-delegation status = %d, want 403 (%s)", status, body)
+	}
+
+	// Caller with no delegate_targets at all cannot delegate anywhere -> 403.
+	if err := st.CreateOperator(ctx, &perchline.Operator{ID: "plain", Name: "P", Prompt: "p", Model: "anthropic/claude-sonnet-4-6", Enabled: true, Source: perchline.SourceAPI}); err != nil {
+		t.Fatal(err)
+	}
+	status, body = doJSONWithHeaders(t, ts, http.MethodPost, "/v2/operators/allowed-target/delegate",
+		map[string]string{"X-Perchline-Operator": "plain"}, map[string]any{"input": "do this"})
+	if status != http.StatusForbidden {
+		t.Fatalf("no-whitelist caller status = %d, want 403 (%s)", status, body)
+	}
+
+	// Whitelisted caller + whitelisted target -> accepted (202 with a run id).
+	status, body = doJSONWithHeaders(t, ts, http.MethodPost, "/v2/operators/allowed-target/delegate",
+		map[string]string{"X-Perchline-Operator": "caller"}, map[string]any{"input": "do this"})
+	if status != http.StatusAccepted {
+		t.Fatalf("whitelisted delegate status = %d, want 202 (%s)", status, body)
+	}
+	var inv struct {
+		RunID string `json:"run_id"`
+	}
+	if err := json.Unmarshal(body, &inv); err != nil {
+		t.Fatal(err)
+	}
+	if inv.RunID == "" {
+		t.Fatalf("delegate body = %s, want a run id", body)
+	}
+
+	// Soft-deleted caller -> 403, even when the target is whitelisted.
+	if err := st.DeleteOperator(ctx, "caller"); err != nil {
+		t.Fatal(err)
+	}
+	status, _ = doJSONWithHeaders(t, ts, http.MethodPost, "/v2/operators/allowed-target/delegate",
+		map[string]string{"X-Perchline-Operator": "caller"}, map[string]any{"input": "do this"})
+	if status != http.StatusForbidden {
+		t.Fatalf("deleted caller status = %d, want 403", status)
 	}
 }
 

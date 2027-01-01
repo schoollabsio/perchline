@@ -269,19 +269,22 @@ Follow up with `GET /v2/runs/{id}` (poll) or `GET /v2/runs/{id}/stream` (SSE).
 
 Enqueues a run of the target operator **by another operator**. A delegating operator's `delegate` tool calls this route; the run is recorded with trigger `"delegate"`.
 
+- **Caller identity:** header `X-Perchline-Operator: <caller operator id>` (the `delegate` tool sets it from `PERCHLINE_OPERATOR_ID`). The server enforces the whitelist against the caller's **stored** `delegate_targets` — the in-sandbox check in the extension is advisory only.
 - Request body: `{ "input": "<string>" }` (`input` optional).
 - **202 Accepted** → `{ "run_id": "<uuid>" }`.
-- **400** if the operator is self-targeting, the target id is unknown, or the target is soft-deleted (the tool whitelist is enforced here as the authoritative check).
+- **403** if the caller identity is missing, the caller id is unknown or soft-deleted, or the target is not in the caller's `delegate_targets` (including self-targeting).
+- **404** if the target id is unknown or the target is soft-deleted.
 - **409 `operator_disabled`** if the operator is disabled.
 - **429 `queue_full`** if the queue is saturated.
 
 ```bash
 curl -X POST http://localhost:8080/v2/operators/digest/delegate \
+  -H 'X-Perchline-Operator: triage' \
   -H 'content-type: application/json' -d '{"input":"summarize the inbox"}'
 # -> 202 { "run_id": "44d79d2f-..." }
 ```
 
-The target operator must be listed in the caller's `delegate_targets` — that whitelist is passed to the caller's sandbox as `PERCHLINE_DELEGATE_TARGETS` and is enforced by the `delegate` tool in-process.
+The target operator must be listed in the caller's `delegate_targets`. That whitelist is passed to the caller's sandbox as `PERCHLINE_DELEGATE_TARGETS` (the tool pre-filters with it), but the authoritative enforcement is server-side: the route rejects any target not in the caller's stored `delegate_targets`.
 
 ### `POST /v2/webhooks/{id}` — external trigger
 

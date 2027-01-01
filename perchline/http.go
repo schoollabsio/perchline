@@ -26,6 +26,11 @@ const (
 	APIVersion = "v2"
 	// APIPrefix is the sole public HTTP route prefix. Older prefixes are not aliases.
 	APIPrefix = "/" + APIVersion
+	// CallerHeader identifies the calling operator on the delegate route: the
+	// delegate extension sets it to its own operator id from PERCHLINE_OPERATOR_ID.
+	// The server never trusts the request to declare its own whitelist — it looks
+	// the caller up in the store and enforces the caller's stored delegate_targets.
+	CallerHeader = "X-Perchline-Operator"
 )
 
 // Handler returns the HTTP API router for the server under /v2.
@@ -586,15 +591,49 @@ func (s *Server) validateDelegateTargets(ctx context.Context, id string, targets
 	return nil
 }
 
+// checkDelegateWhitelist enforces the delegate_targets whitelist on the request
+// path: the caller must exist (and not be soft-deleted), and the target id must
+// appear in the caller's stored delegate_targets. An operator may never delegate
+// to itself — a self-invocation would recurse.
+func (s *Server) checkDelegateWhitelist(ctx context.Context, callerID, targetID string) error {
+	if callerID == targetID {
+		return fmt.Errorf("operator %q cannot delegate to itself", callerID)
+	}
+	caller, err := s.store.GetOperator(ctx, callerID)
+	if err != nil {
+		return fmt.Errorf("caller operator %q not found", callerID)
+	}
+	if caller.Deleted() {
+		return fmt.Errorf("caller operator %q has been deleted", callerID)
+	}
+	for _, t := range caller.DelegateTargets {
+		if t == targetID {
+			return nil
+		}
+	}
+	return fmt.Errorf("target %q is not in %q's delegate_targets", targetID, callerID)
+}
+
 // handleDelegateOperator enqueues a delegated run of the target operator (id from the
 // URL) and records the run's trigger as "delegate" — the caller operator invokes this
-// route to hand a piece of work to another operator. It is the server-side whitelist
-// enforcement point (the extension caller is not trusted).
+// route to hand a piece of work to another operator. This handler is the authoritative
+// whitelist enforcement point (the extension caller is not trusted): the caller must
+// identify itself with the CallerHeader, and the target must be listed in the caller's
+// stored delegate_targets — the sandbox-side check in the extension is advisory only.
 func (s *Server) handleDelegateOperator(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	var in invokeIn
 	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err, id)
+		return
+	}
+	callerID := strings.TrimSpace(req.Header.Get(CallerHeader))
+	if callerID == "" {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("missing %s header identifying the calling operator", CallerHeader), id)
+		return
+	}
+	if err := s.checkDelegateWhitelist(req.Context(), callerID, id); err != nil {
+		writeErr(w, http.StatusForbidden, err, id)
 		return
 	}
 	target, err := s.store.GetOperator(req.Context(), id)
