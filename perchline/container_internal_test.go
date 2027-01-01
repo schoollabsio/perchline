@@ -103,3 +103,51 @@ func TestProviderEnv(t *testing.T) {
 		t.Fatal("providerEnv(unknown) = true, want false")
 	}
 }
+
+// TestDelegateEnvCarriesTheToken pins the sidecar credential path: a delegating
+// container gets the shared API token alongside the base URL and the target
+// whitelist, because the delegate route rejects an unauthenticated request. A
+// non-delegating operator gets nothing, so the credential is never leaked into a
+// container that has no reason to call back.
+func TestDelegateEnvCarriesTheToken(t *testing.T) {
+	s := &Server{
+		baseURL:  "http://host.docker.internal:8080",
+		apiToken: "sidecar-token",
+	}
+
+	got := s.delegateEnv(&Operator{DelegateTargets: []string{"b1"}})
+	joined := strings.Join(got, " ")
+	for _, want := range []string{
+		"PERCHLINE_BASE_URL=http://host.docker.internal:8080",
+		"PERCHLINE_DELEGATE_TARGETS=b1",
+		"PERCHLINE_API_TOKEN=sidecar-token",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("delegateEnv missing %q; got %v", want, got)
+		}
+	}
+
+	// A non-delegating operator gets nothing at all.
+	if env := s.delegateEnv(&Operator{}); env != nil {
+		t.Errorf("delegateEnv(no targets) = %v, want nil", env)
+	}
+}
+
+// TestDockerRunArgsCarriesTheDelegateToken checks the token reaches docker as its
+// own -e entry: joining the flag and its value into one string would make exec
+// pass a single argv token that docker rejects.
+func TestDockerRunArgsCarriesTheDelegateToken(t *testing.T) {
+	spec := RunSpec{Operator: &Operator{ID: "a1", DelegateTargets: []string{"b1"}}}
+	cfg := ContainerConfig{
+		Image:    "perchline-base:latest",
+		ExtraEnv: []string{"PERCHLINE_API_TOKEN=sidecar-token"},
+	}
+	args := dockerRunArgs(spec, cfg)
+	// The value is a separate argv entry, never part of the flag's own token.
+	for i, a := range args {
+		if a == "-e" && i+1 < len(args) && args[i+1] == "PERCHLINE_API_TOKEN=sidecar-token" {
+			return
+		}
+	}
+	t.Fatalf("-e PERCHLINE_API_TOKEN=sidecar-token not found as separate argv entries in %v", args)
+}

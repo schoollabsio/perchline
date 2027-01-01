@@ -31,11 +31,19 @@ const (
 // Handler returns the HTTP API router for the server under /v2.
 // All endpoints are JSON. Errors use the {"error": {...}} envelope (see errors.go)
 // with a status code derived from the typed error.
+//
+// Authentication is installed as router middleware, ahead of every route, so a
+// route added here can never be added without inheriting it. The only routes that
+// skip the credential check are the two documented exemptions in authExempt
+// (GET /v2/health, and the per-operator HMAC on POST /v2/webhooks/{id}).
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.RequestID)
+	// One credential check for the whole API, installed on the router so no route
+	// can be added without inheriting it.
+	r.Use(s.requireAPIToken)
 
 	r.Get(APIPrefix+"/health", s.handleHealth)
 	r.Get(APIPrefix+"/stats", s.handleStats)
@@ -140,6 +148,8 @@ func buildRunQuery(q url.Values) RunQuery {
 func (s *Server) writeAPIError(w http.ResponseWriter, err error, operatorID string) {
 	status := http.StatusInternalServerError
 	switch {
+	case errors.Is(err, ErrUnauthorized):
+		status = http.StatusUnauthorized
 	case errors.Is(err, ErrOperatorNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, ErrOperatorConflict), errors.Is(err, ErrOperatorDisabled):

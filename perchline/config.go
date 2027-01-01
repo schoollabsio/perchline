@@ -50,6 +50,12 @@ func LoadConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
+	// A token in the config file is refused before anything else is parsed: the
+	// file is a snapshot of the operator registry, and a credential does not belong
+	// in it (see docs/api.md, "Authentication").
+	if err := rejectConfigToken(b); err != nil {
+		return nil, err
+	}
 	var c Config
 	if err := yaml.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
@@ -177,4 +183,40 @@ func firstNonZero(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// rejectConfigToken refuses a config file that tries to set the API token.
+//
+// The token is a server credential, configured with --api-token /
+// PERCHLINE_API_TOKEN or with the token file in the data dir. Accepting it from
+// the YAML would put a secret in a file that is rewritten on every mutation and
+// handed to every reader of the data dir, so the key is rejected outright rather
+// than silently ignored: a value the server never read would otherwise look like
+// it was in effect.
+func rejectConfigToken(y []byte) error {
+	var probe struct {
+		APIKey    string `yaml:"api_token"`
+		APIToken  string `yaml:"apiToken"`
+		Operators []struct {
+			APIKey   string `yaml:"api_token"`
+			APIToken string `yaml:"apiToken"`
+		} `yaml:"agents"`
+	}
+	if err := yaml.Unmarshal(y, &probe); err != nil {
+		return nil // the parse error is reported by the caller
+	}
+	var where []string
+	if probe.APIKey != "" || probe.APIToken != "" {
+		where = append(where, "the top-level section")
+	}
+	for _, a := range probe.Operators {
+		if a.APIKey != "" || a.APIToken != "" {
+			where = append(where, "an operator")
+			break
+		}
+	}
+	if len(where) == 0 {
+		return nil
+	}
+	return fmt.Errorf("config: %s cannot set an API token — the token is set with --api-token / PERCHLINE_API_TOKEN, or with the token file in the data dir", strings.Join(where, " and "))
 }

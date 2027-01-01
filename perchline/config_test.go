@@ -94,3 +94,37 @@ func TestLoadRejectsInlineProviders(t *testing.T) {
 		t.Fatalf("error = %v, want inline-provider migration message", err)
 	}
 }
+
+// TestLoadConfigRejectsAnAPIToken checks the rule that the credential never comes
+// from the config file: a YAML that tries to set it is refused outright, so a
+// value the server would never read cannot look like it is in effect.
+func TestLoadConfigRejectsAnAPIToken(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name, body string
+	}{
+		{"top-level api_token", "api_token: from-config\n"},
+		{"camelCase apiToken", "apiToken: from-config\n"},
+		{"nested under an operator", "agents:\n  - id: a\n    api_token: from-config\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(dir, "perchline.yaml")
+			if err := os.WriteFile(p, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := perchline.LoadConfig(p); err == nil {
+				t.Fatalf("LoadConfig accepted a config with an API token (%s)", tc.name)
+			}
+		})
+	}
+
+	// A config with no token key still loads.
+	p := filepath.Join(dir, "clean.yaml")
+	if err := os.WriteFile(p, []byte("agents:\n  - id: a\n    name: A\n    prompt: p\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := perchline.LoadConfig(p); err != nil {
+		t.Fatalf("LoadConfig on a clean config: %v", err)
+	}
+}

@@ -14,7 +14,7 @@ import (
 // tests (nothing drains it).
 func newIdleServer(t *testing.T, st perchline.Store) *perchline.Server {
 	t.Helper()
-	srv, err := perchline.New(perchline.Options{DataDir: t.TempDir(), MaxConc: 1, Store: st})
+	srv, err := perchline.New(perchline.Options{APIToken: testAPIToken, DataDir: t.TempDir(), MaxConc: 1, Store: st})
 	if err != nil {
 		t.Fatal(err)
 	}

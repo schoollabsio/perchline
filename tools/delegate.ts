@@ -9,6 +9,7 @@
 // Reads:
 //   PERCHLINE_BASE_URL          — Perchline server base URL (e.g. http://127.0.0.1:8080)
 //   PERCHLINE_DELEGATE_TARGETS  — comma list of allowed target operator ids
+//   PERCHLINE_API_TOKEN         — shared API token the server accepts (Bearer)
 //
 // The extension is plain Node, embedded by Perchline (see tools/embed.go) so it
 // ships inside the binary — the same mechanism as deno_run.ts.
@@ -57,9 +58,19 @@ export default function (pi: ExtensionAPI) {
       if (base === "") {
         throw new Error("PERCHLINE_BASE_URL is not set — the delegate route is unreachable");
       }
+      // The server rejects an unauthenticated request, so the credential travels
+      // the same way it does for every other client of the API.
+      const token = (process.env.PERCHLINE_API_TOKEN ?? "").trim();
+      if (token === "") {
+        throw new Error("PERCHLINE_API_TOKEN is not set — the delegate route requires an API token");
+      }
       const res = await fetch(`${base}/v2/operators/${encodeURIComponent(target)}/delegate`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({ input }),
       });
       const text = await res.text();

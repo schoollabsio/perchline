@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Topbar } from './components/Topbar'
 import { ChatDrawer } from './components/ChatDrawer'
 import { SendMessageDialog } from './components/SendMessageDialog'
+import { TokenDialog } from './components/TokenDialog'
 import { Operators } from './pages/Operators'
 import { OperatorDetail } from './pages/OperatorDetail'
 import { Providers } from './pages/Providers'
@@ -30,6 +31,7 @@ export default function App() {
   const path = usePathname()
   const [sendOpen, setSendOpen] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
+  const [tokenOpen, setTokenOpen] = useState(false)
 
   const runMatch = path.match(/^\/runs\/([^/]+)/)
   const operatorMatch = path.match(/^\/operators\/([^/]+)/)
@@ -61,8 +63,13 @@ export default function App() {
       className={`flex h-screen min-h-0 flex-col transition-[padding] ${chatOpen ? 'xl:pr-[420px]' : ''}`}
     >
       {route !== 'library' && (
-        <Topbar onMessage={route === 'inspector' ? () => setSendOpen(true) : undefined} onChat={() => setChatOpen(true)} />
+        <Topbar
+          onMessage={route === 'inspector' ? () => setSendOpen(true) : undefined}
+          onChat={() => setChatOpen(true)}
+          onToken={() => setTokenOpen(true)}
+        />
       )}
+      <TokenDialog open={tokenOpen} onClose={() => setTokenOpen(false)} onSaved={() => setTokenOpen(false)} />
       <ChatDrawer
         open={chatOpen}
         onClose={() => setChatOpen(false)}

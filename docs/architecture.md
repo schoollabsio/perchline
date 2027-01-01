@@ -275,7 +275,9 @@ Notes:
   operator's `.pi/extensions/` at execution time — no runtime filesystem dependency. An operator with
   `delegate_targets` gets `delegate.ts` instead of `deno_run.ts`; it enforces the whitelist
   and POSTs `/v2/operators/{target}/delegate` (trigger `"delegate"`), so the caller operator never
-  reaches a target outside its whitelist.
+  reaches a target outside its whitelist. The callback carries the shared API token
+  (`PERCHLINE_API_TOKEN`, passed the same way as `PERCHLINE_BASE_URL`), because the
+  delegate route requires it — see §8a.
 - `frontend/` builds a static React SPA (`npm run build`) into `frontend/dist/`,
   which is committed and embedded via `//go:embed` in `perchline/ui.go`. The Go binary
   serves it at `/` (SPA fallback, no-cache `index.html`), serves hashed assets
@@ -408,6 +410,46 @@ kills pi, the container path calls `docker kill`, and the run is marked
   pi repo `docs/rpc.md`).
 - **Spec** — the project specification transcript (see session history).
 - **Isolation design** — `Dockerfile` + `perchline/container.go` hardened flags.
+
+---
+
+## 8a. API authentication
+
+The `/v2` API is authenticated by a **single shared token**, carried in
+`Authorization: Bearer <token>` on every request. The check is one middleware
+(`requireAPIToken`, `perchline/auth.go`) installed on the router ahead of every
+route, so a route added later inherits it instead of silently opting out. The
+value is compared with `crypto/subtle.ConstantTimeCompare`, the same rule
+`validWebhookSig` follows.
+
+The token resolves in this order:
+
+1. `--api-token` / `PERCHLINE_API_TOKEN`.
+2. `<data-dir>/api.token`, created with mode `0600` on first start.
+
+It is never read from the YAML config file (a config that sets it is rejected),
+never written to the SQLite store, the `agents.yaml` snapshot, the log output, or
+a response body. Rotating it means replacing the configured value and restarting;
+there is no in-band rotation route.
+
+**Two routes are exempt**, and only those:
+
+| Route | Why |
+|---|---|
+| `GET /v2/health` | The deploy scripts and the rollback gate poll it with no credential (`scripts/deploy-mac.sh`, `deploy/enceladus/run.sh`). |
+| `POST /v2/webhooks/{id}` | Authenticated by its per-operator HMAC-SHA256 signature instead, since an external system never holds the token. |
+
+Everything else — including `POST /v2/reload` — requires the token.
+
+**The server binds to loopback by default** (`--bind`, `PERCHLINE_BIND`). The API
+serves plain HTTP with no TLS and no origin check, so a non-loopback bind hands
+every caller who can reach the port full control of the instance; `perchline serve`
+prints a warning on stderr when that happens.
+
+A shared static token is a single credential with no identity, no scopes, and no
+audit trail. That is the right shape for a single-user local tool, and it matches
+how the webhook secrets already work, but it does not support multi-tenant
+deployments.
 
 ---
 

@@ -16,10 +16,11 @@ import (
 func newUIServer(t *testing.T, dev bool) *httptest.Server {
 	t.Helper()
 	srv, err := perchline.New(perchline.Options{
-		DataDir: t.TempDir(),
-		MaxConc: 1,
-		Store:   store.NewMemory(),
-		Dev:     dev,
+		APIToken: testAPIToken,
+		DataDir:  t.TempDir(),
+		MaxConc:  1,
+		Store:    store.NewMemory(),
+		Dev:      dev,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +31,12 @@ func newUIServer(t *testing.T, dev bool) *httptest.Server {
 
 func getRaw(t *testing.T, ts *httptest.Server, path string) (int, string, http.Header) {
 	t.Helper()
-	resp, err := http.Get(ts.URL + path)
+	req, err := http.NewRequest(http.MethodGet, ts.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withToken(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -50,6 +50,7 @@ func (f *fakeLauncher) killed() []string {
 func newContainerAPIServer(t *testing.T, st perchline.Store, la perchline.ContainerLauncher, reaperInterval ...time.Duration) *httptest.Server {
 	t.Helper()
 	opts := perchline.Options{
+		APIToken:  testAPIToken,
 		DataDir:   t.TempDir(),
 		MaxConc:   2,
 		Store:     st,

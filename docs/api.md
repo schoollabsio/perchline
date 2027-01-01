@@ -2,11 +2,57 @@
 
 > **Keep this in sync.** This document is generated from `perchline/http.go`, `perchline/agent.go`, `perchline/store.go`, and `perchline/perchline.go`. When a route, field, status code, or response shape changes in code, update the matching section here. If unsure whether a change is API-relevant, ask: *would a client's request or response change?* If yes, document it.
 
-- **Base URL:** `http://<host>:<port>` — default `:8080` (`--port`, env `PERCHLINE_PORT`).
+- **Base URL:** `http://<host>:<port>` — default `127.0.0.1:8080` (`--port`, env `PERCHLINE_PORT`).
 - **Content type:** all bodies are JSON (`Content-Type: application/json`).
+- **Authentication:** every route except two requires a shared API token. See [Authentication](#authentication) below.
 - **IDs:** run ids are UUIDs; operator ids are free-form strings you choose.
 - **Timezone:** timestamps are RFC 3339 in UTC.
 - **Errors:** every failure uses the error envelope below.
+
+## Authentication
+
+Every route requires a shared API token, sent as a bearer header:
+
+```
+Authorization: Bearer <token>
+```
+
+A missing or wrong credential is a `401` with the generic message below. The message never names an operator, provider, or secret, so the response cannot be used to confirm that a given name exists.
+
+```json
+{
+  "error": {
+    "type":    "unauthorized",
+    "message": "missing or invalid API token"
+  }
+}
+```
+
+### Where the token comes from
+
+The server resolves the token in this order:
+
+1. `--api-token`, or the environment variable `PERCHLINE_API_TOKEN`.
+2. The token file in the data dir, `<data-dir>/api.token`. When it is missing on the first start, Perchline generates a 256-bit random token and writes it with mode `0600`; on every later start it reads the same value back.
+
+The token is never read from the YAML config file, and a config file that tries to set it is rejected. It is never written to the SQLite store, the `agents.yaml` snapshot, the log output, or any response body. Rotating the token means replacing the configured value and restarting; there is no in-band rotation route.
+
+### The two exemptions
+
+Exactly two routes do not carry the token:
+
+| Route | Why it is exempt |
+|---|---|
+| `GET /v2/health` | The deployment health check and the rollback gate in `scripts/deploy-mac.sh` and `deploy/enceladus/run.sh` poll it with no credential, and a failing health check triggers a rollback. |
+| `POST /v2/webhooks/{id}` | Authenticated by its per-operator HMAC-SHA256 signature (`X-ATC-Signature`) instead, because an external system that posts a webhook never holds the token. |
+
+Every other route requires the token, with no exceptions.
+
+### What this is not
+
+A shared static token is a single credential with no identity, no scopes, and no audit trail. That is the right shape for a single-user local tool, and it matches how the webhook secrets already work, but it does not support multi-tenant deployments: every caller holding the token is the same principal, and the API cannot say which caller did what.
+
+The API serves plain HTTP, with no TLS and no origin check. A non-loopback bind therefore hands every caller who can reach the port the same full control of the instance. Bind to loopback unless you terminate TLS in a reverse proxy (see [Server configuration](#server-configuration)).
 
 ## Error envelope
 
@@ -25,6 +71,7 @@
 | HTTP | type               | when |
 |------|--------------------|------|
 | 400  | *(raw error string)* | bad/invalid JSON body |
+| 401  | `unauthorized`       | missing or wrong API token (see [Authentication](#authentication)) |
 | 401  | `invalid_signature`  | webhook: missing secret, or absent/failed HMAC |
 | 404  | `operator_not_found`    | operator id does not exist |
 | 404  | `run_not_found`      | run id does not exist |
@@ -623,8 +670,9 @@ pending ──▶ running* ──▶ ok
 | flag | env | default | meaning |
 |------|-----|---------|---------|
 | `--port` | `PERCHLINE_PORT` | `8080` | listen port |
-| `--bind` | `PERCHLINE_BIND` | `:` | interface to bind to. `:` / empty = all interfaces (default); e.g. `127.0.0.1` = loopback only |
-| `--data-dir` | `PERCHLINE_DATA_DIR` | `~/.perchline` | SQLite DB + operator workspaces + logs |
+| `--bind` | `PERCHLINE_BIND` | `127.0.0.1` | interface to bind to. `127.0.0.1` (the default) = loopback only; `0.0.0.0` or a hostname = that interface. See the security note below |
+| `--api-token` | `PERCHLINE_API_TOKEN` | *(token file)* | shared API token for the `/v2` API. When unset, Perchline reads `<data-dir>/api.token`, creating it with mode `0600` on first start. See [Authentication](#authentication) |
+| `--data-dir` | `PERCHLINE_DATA_DIR` | `~/.perchline` | SQLite DB + operator workspaces + logs + the token file |
 | `--config` | `PERCHLINE_CONFIG` | `<data-dir>/agents.yaml` | YAML config: init source only (see below). When the flag is unset, Perchline defaults to the data dir's canonical `agents.yaml` when one is present |
 | `--max-conc` | `PERCHLINE_MAX_CONC` | `4` | worker pool size |
 | `--log-level` | `PERCHLINE_LOG_LEVEL` | `info` | |
@@ -639,6 +687,7 @@ pending ──▶ running* ──▶ ok
 | `--dev` | `PERCHLINE_DEV` | `false` | serve the dev-only component library at `/components` |
 
 - **Provider keys** are read from Perchline's **own process environment** (`os.Getenv`), never from the config file. Source them first: `set -a && . ./.env && set +a`. At boot, named env values are seeded into the shared secret store (`SeedSecrets` — [`Secrets`](#secretmeta), one-way); a manual override set through the Secrets tab wins over the seeded value.
+- **The API token** is read from `--api-token` / `PERCHLINE_API_TOKEN`, never from the config file. A config file that sets it is rejected. When the flag and the env var are both unset, Perchline reads `<data-dir>/api.token`, creating it with mode `0600` on first start. See [Authentication](#authentication).
 - The DB lives at `<data-dir>/perchline.db` (modernc SQLite, WAL).
 - **YAML lifecycle.** The YAML file is the **init source**, never a live reconcile source:
   - At boot, if the store holds no operators, Perchline seeds the store from the file
@@ -658,6 +707,16 @@ pending ──▶ running* ──▶ ok
     logged; the mutation still succeeds).
 - Structured logs (if `<data-dir>/logs` is writable) go to `<data-dir>/logs/*.jsonl`.
 - Graceful shutdown drains the queue and waits for in-flight runs on SIGINT/SIGTERM (up to 30s).
+
+### Security note: exposing the API
+
+**The API serves plain HTTP, with no TLS and no origin check.** A request that reaches the port is authenticated by the shared token alone, and a caller holding it gets full control of the instance: it can create or replace operators and providers, overwrite stored secrets, and start runs — and read every run's output, event stream, and stored session transcript.
+
+The default bind is loopback only, so by default only processes on the same machine can reach the port. When you bind to a non-loopback interface, Perchline prints a warning on stderr at startup, and you are responsible for the exposure:
+
+- **Put the API behind a TLS-terminating reverse proxy.** The server itself does not speak TLS. Terminate it in nginx, caddy, or your platform's load balancer, and forward to the loopback port.
+- **Do not expose the port beyond a trusted host.** On a shared machine, or on a container host with a routable bridge, every other process and tenant can reach the port. Bind to loopback and proxy, or use an overlay/tunnel that authenticates its own clients.
+- **Treat the token as a secret.** It is a single static credential with no identity and no audit trail (see [What this is not](#what-this-is-not)), so it cannot be scoped or revoked per caller. Rotate it by replacing the value and restarting.
 
 ---
 

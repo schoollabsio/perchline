@@ -3,8 +3,14 @@ package perchline
 import "errors"
 
 // Typed errors returned by the perchline package. Callers map these to HTTP
-// status codes (404 / 409 / 429 / 500).
+// status codes (401 / 404 / 409 / 429 / 500).
 var (
+	// ErrUnauthorized is returned when a request carries no credential the server
+	// accepts: a missing or wrong API token. It maps to the 401 the API returns for
+	// a bad credential, and its message is deliberately generic — it never names an
+	// operator, provider, or secret, so the response cannot be used to confirm that
+	// a given name exists (see perchline/auth.go).
+	ErrUnauthorized = errors.New("unauthorized")
 	// ErrOperatorNotFound is returned when an operator id does not exist.
 	ErrOperatorNotFound = errors.New("operator_not_found")
 	// ErrOperatorDisabled is returned when an operator exists but is disabled.
@@ -46,6 +52,11 @@ func NewAPIError(err error, status int, operatorID string) *APIError {
 	msg := err.Error()
 	typ := err.Error()
 	switch {
+	case errors.Is(err, ErrUnauthorized):
+		// One generic message for both "no token sent" and "wrong token sent": a 401
+		// must not reveal which half of the credential was wrong.
+		typ = "unauthorized"
+		msg = "missing or invalid API token"
 	case errors.Is(err, ErrOperatorNotFound):
 		typ = "operator_not_found"
 		msg = "operator '" + operatorID + "' does not exist"

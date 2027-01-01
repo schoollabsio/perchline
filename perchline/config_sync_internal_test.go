@@ -157,9 +157,14 @@ func (s *probeStore) SetSecret(ctx context.Context, name, value string) error  {
 func (s *probeStore) DeleteSecret(ctx context.Context, name string) error      { return nil }
 
 // newScheduleProbe builds a Server over a stub store and a real scheduler, seeded
-// with two providers and one cron-scheduled operator, and returns it together
-// with the path of its agents.yaml snapshot. The schedule is armed before the
-// test runs, so a re-arm has something to disturb.
+// internalTestToken is the shared API token the probe servers accept. These tests
+// are about the agents.yaml snapshot, not the auth, so the credential is a fixed
+// value that requestServer attaches to every call.
+const internalTestToken = "perchline-internal-test-token"
+
+// newScheduleProbe builds a server with two providers and one cron-scheduled
+// operator, and returns it together with the path of its agents.yaml snapshot. The
+// schedule is armed before the test runs, so a re-arm has something to disturb.
 func newScheduleProbe(t *testing.T) (*Server, string) {
 	t.Helper()
 	ctx := context.Background()
@@ -180,7 +185,7 @@ func newScheduleProbe(t *testing.T) (*Server, string) {
 		},
 	}
 
-	srv := &Server{store: st, opts: Options{DataDir: dataDir, MaxConc: 1}}
+	srv := &Server{store: st, apiToken: internalTestToken, opts: Options{DataDir: dataDir, MaxConc: 1}}
 	srv.sched = newScheduler(srv)
 	srv.configSync = NewConfigSync(st, dataDir, srv.sched)
 	t.Cleanup(srv.sched.stop)
@@ -223,7 +228,8 @@ func armedFingerprint(sched *scheduler) string {
 }
 
 // requestServer performs a request against the server's router without starting
-// the worker pool: these paths only touch the store and the config snapshot.
+// the worker pool: these paths only touch the store and the config snapshot. Every
+// request carries the shared API token, the way a client of the API must.
 func requestServer(t *testing.T, srv *Server, method, path string, body any) int {
 	t.Helper()
 	var r io.Reader
@@ -234,8 +240,10 @@ func requestServer(t *testing.T, srv *Server, method, path string, body any) int
 		}
 		r = bytes.NewReader(b)
 	}
+	req := httptest.NewRequest(method, path, r)
+	req.Header.Set("Authorization", "Bearer "+internalTestToken)
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(method, path, r))
+	srv.Handler().ServeHTTP(rec, req)
 	return rec.Code
 }
 

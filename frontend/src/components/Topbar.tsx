@@ -1,10 +1,20 @@
 import { api } from '../lib/api'
+import { useAPIToken } from '../lib/apitoken'
 import { POLL_INTERVALS, usePollingResource } from '../lib/polling'
 import { navigate, usePathname } from '../lib/router'
 
-/** Top shell bar: brand · single tab · execution-mode pill. */
-export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?: () => void }) {
+/** Top shell bar: brand · tabs · execution-mode pill · token status. */
+export function Topbar({
+  onMessage,
+  onChat,
+  onToken,
+}: {
+  onMessage?: () => void
+  onChat?: () => void
+  onToken?: () => void
+}) {
   const path = usePathname()
+  const token = useAPIToken()
   const { data: exec } = usePollingResource(
     async () => (await api.health()).execution ?? null,
     POLL_INTERVALS.slow,
@@ -53,6 +63,28 @@ export function Topbar({ onMessage, onChat }: { onMessage?: () => void; onChat?:
         <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" aria-hidden="true" />
         {exec ?? '—'}
       </span>
+      {/* The token button. An unconfigured credential is the one state that has to
+          be impossible to miss, so it is labelled and marked rather than hidden
+          behind a menu. */}
+      {onToken ? (
+        <button
+          type="button"
+          onClick={onToken}
+          title={token ? 'API token configured for this session' : 'No API token configured — the API will reject every request'}
+          aria-label={token ? 'API token configured' : 'Configure the API token'}
+          className={`inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full border px-3.5 font-mono text-[9.5px] font-bold uppercase tracking-[0.12em] transition-colors ${
+            token
+              ? 'border-line bg-panel text-dim hover:text-bright'
+              : 'border-err/60 bg-[#2a1c1f] text-err'
+          }`}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+          <span className="hidden lg:inline">{token ? 'Token' : 'No token'}</span>
+        </button>
+      ) : null}
       {onChat ? (
         <button
           type="button"

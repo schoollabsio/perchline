@@ -129,6 +129,7 @@ func waitForPolls(t *testing.T, cond func() bool, what string) {
 func newInjectedServer(t *testing.T, st perchline.Store, la perchline.PiLauncher) *perchline.Server {
 	t.Helper()
 	srv, err := perchline.New(perchline.Options{
+		APIToken:   testAPIToken,
 		DataDir:    t.TempDir(),
 		MaxConc:    2,
 		PiBinary:   "pi",
