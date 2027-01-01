@@ -45,14 +45,74 @@ func NewMemory() *Memory {
 	}
 }
 
+// copyOperator returns a fully detached snapshot of an operator record: no
+// field of the result is shared with the source, so later mutations of
+// either record are invisible to the other. A plain struct copy is not
+// enough: the Perms and DelegateTargets fields carry slices, Imports is a
+// map, and Schedule, the ModelOpts pointer fields, and DeletedAt each carry
+// pointers whose pointees would otherwise be shared between the two records.
+//
+// The copy is field-for-field, not a JSON round trip: nil, empty, and
+// non-nil stay distinguishable (an empty Permissions.Env does not come back
+// as a one-element slice, and a nil Schedule does not become non-nil).
+func copyOperator(a *perchline.Operator) *perchline.Operator {
+	if a == nil {
+		return nil
+	}
+	// copyStrings keeps nil and empty distinguishable: a nil slice stays nil
+	// and a non-nil empty slice stays a non-nil empty slice.
+	copyStrings := func(s []string) []string {
+		if s == nil {
+			return nil
+		}
+		out := make([]string, len(s))
+		copy(out, s)
+		return out
+	}
+	out := *a
+	out.Permissions = perchline.Perms{
+		Net:   copyStrings(a.Permissions.Net),
+		Read:  copyStrings(a.Permissions.Read),
+		Write: copyStrings(a.Permissions.Write),
+		Env:   copyStrings(a.Permissions.Env),
+	}
+	if a.Imports != nil {
+		out.Imports = make(map[string]string, len(a.Imports))
+		for k, v := range a.Imports {
+			out.Imports[k] = v
+		}
+	}
+	out.DelegateTargets = copyStrings(a.DelegateTargets)
+	// Schedule holds only string fields, so copying the struct through a fresh
+	// pointer is a full copy of the record it describes.
+	if a.Schedule != nil {
+		s := *a.Schedule
+		out.Schedule = &s
+	}
+	// ModelOpts is a value struct whose two tuning fields are pointers; each
+	// pointee gets a fresh value so writes through one never reach the other.
+	if a.ModelOpts.Temperature != nil {
+		t := *a.ModelOpts.Temperature
+		out.ModelOpts.Temperature = &t
+	}
+	if a.ModelOpts.MaxTokens != nil {
+		n := *a.ModelOpts.MaxTokens
+		out.ModelOpts.MaxTokens = &n
+	}
+	if a.DeletedAt != nil {
+		d := *a.DeletedAt
+		out.DeletedAt = &d
+	}
+	return &out
+}
+
 func (m *Memory) CreateOperator(ctx context.Context, a *perchline.Operator) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.operators[a.ID]; ok {
 		return perchline.ErrOperatorConflict
 	}
-	clone := *a
-	m.operators[a.ID] = &clone
+	m.operators[a.ID] = copyOperator(a)
 	return nil
 }
 
@@ -63,8 +123,7 @@ func (m *Memory) GetOperator(ctx context.Context, id string) (*perchline.Operato
 	if !ok {
 		return nil, perchline.ErrOperatorNotFound
 	}
-	clone := *a
-	return &clone, nil
+	return copyOperator(a), nil
 }
 
 func (m *Memory) UpdateOperator(ctx context.Context, a *perchline.Operator) error {
@@ -73,9 +132,9 @@ func (m *Memory) UpdateOperator(ctx context.Context, a *perchline.Operator) erro
 	if _, ok := m.operators[a.ID]; !ok {
 		return perchline.ErrOperatorNotFound
 	}
-	clone := *a
+	clone := copyOperator(a)
 	clone.UpdatedAt = time.Now().UTC()
-	m.operators[a.ID] = &clone
+	m.operators[a.ID] = clone
 	return nil
 }
 
@@ -113,8 +172,7 @@ func (m *Memory) ListOperators(ctx context.Context, opts perchline.ListOpts) ([]
 				continue
 			}
 		}
-		clone := *a
-		out = append(out, &clone)
+		out = append(out, copyOperator(a))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
