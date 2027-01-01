@@ -52,13 +52,21 @@ dev server inherently serves it (it isn't gated by the Go gate).
 - `src/lib/polling.ts` — `usePollingResource`: the load/poll/error scaffold every
   screen shares, plus `POLL_INTERVALS` (the 2000 / 4000 / 5000 ms tiers, defined once)
 - `src/lib/errors.ts` — `errMessage`, the one place a thrown value becomes text
-- `src/lib/format.ts` — durations, costs, ids, and the absolute/relative timestamp labels
+- `src/lib/format.ts` — durations, costs, ids, the absolute/relative timestamp labels, and
+  `countLabel` (the one pluralization rule: "3 operators", with an optional detail a
+  screen appends after a middot)
 - `src/lib/envVarName.ts` — the one client-side rule for "what is a valid env var
   name" (pattern + 127-character cap) and its message; every form that asks for a
   name imports it instead of carrying its own copy
 - `src/lib/useFormSubmit.ts` — the saving/error state and the request wrapper the forms share
 - `src/lib/secrets.ts` — the secret status-to-badge mapping and the canonical stat labels
 - `src/components/FormFooter.tsx` — the Cancel/Save button pair every form ends with
+- `src/components/RegistryPage.tsx` — the page shell the registry list screens share:
+  the head (title, count line and the add button), the screen's note, the error banner,
+  the create card and its state, the loading/empty line, and the wrapper. A screen supplies
+  only its noun, its count, its note, its empty label and its list content
+- `src/components/registryClasses.ts` — the class strings the page shell renders, defined
+  once, so the three screens cannot drift apart again
 - `src/pages/Operators.tsx` — the operators configuration screen (inline edit → `PUT /v2/operators/{id}` hot-patch); schedule is editable right on the card (None / Cron / Interval + run input); **Add** a new operator via a create card (`POST /v2/operators`) and **Delete** one per card (`DELETE /v2/operators/{id}` — soft delete, confirmation dialog; the record and its runs survive but are hidden)
 - `src/components/` — Topbar, Panel, Badge, StatusDot, GhostButton, Toggle,
   TriggerPill, SendMessageDialog, ChatDrawer, SessionCard, FormFooter,
