@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/schoollabsio/perchline/perchline"
+	"github.com/schoollabsio/perchline/piadapter"
 	"github.com/schoollabsio/perchline/store"
 )
 
@@ -46,7 +47,7 @@ func cmdRun(args []string) error {
 	if err := st.CreateOperator(context.Background(), a); err != nil {
 		return err
 	}
-	srv, err := perchline.New(perchline.Options{Store: st, PiBinary: *cf.piBin, DenoBinary: *cf.denoBin})
+	srv, err := perchline.New(perchline.Options{Store: st, PiBinary: *cf.piBin, DenoBinary: *cf.denoBin, PiLauncher: piadapter.Launcher()})
 	if err != nil {
 		return err
 	}

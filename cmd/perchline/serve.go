@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/schoollabsio/perchline/perchline"
+	"github.com/schoollabsio/perchline/piadapter"
 )
 
 func cmdServe(args []string) error {
@@ -55,6 +56,7 @@ func cmdServe(args []string) error {
 		MaxConc:      *maxConc,
 		PiBinary:     *cf.piBin,
 		DenoBinary:   *cf.denoBin,
+		PiLauncher:   piadapter.Launcher(),
 		Store:        st,
 		LogDir:       filepath.Join(*cf.dataDir, "logs"),
 		Execution:    *ef.execution,

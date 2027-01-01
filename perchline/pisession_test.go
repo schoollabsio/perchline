@@ -10,29 +10,34 @@ import (
 
 	"github.com/schoollabsio/perchline/perchline"
 	"github.com/schoollabsio/perchline/piadapter"
+	"github.com/schoollabsio/perchline/piwire"
 	"github.com/schoollabsio/perchline/store"
 )
+
+// The fakes below cover the domain seam; the tests that drive a run use the real
+// adapter, installed as the default the same way the entry points install it.
+func init() { piwire.SetDefaultLauncher(piadapter.Launcher()) }
 
 // fakePiSession is a PiSession backed by a canned record stream, so the pi
 // dispatch path can be exercised without spawning a process. It is the
 // counterpart of fakeLauncher (the ContainerLauncher fake).
 type fakePiSession struct {
 	mu        sync.Mutex
-	prompted  []piadapter.Prompt
+	prompted  []piwire.Prompt
 	killCall  int
 	closeCall int
 	waitCall  int
-	events    chan piadapter.Event
+	events    chan piwire.Event
 }
 
-func (f *fakePiSession) SendPrompt(_ context.Context, p piadapter.Prompt) (piadapter.Response, error) {
+func (f *fakePiSession) SendPrompt(_ context.Context, p piwire.Prompt) (piwire.Response, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.prompted = append(f.prompted, p)
-	return piadapter.Response{ID: p.ID, Command: p.Type, Success: true}, nil
+	return piwire.Response{ID: p.ID, Command: p.Type, Success: true}, nil
 }
 
-func (f *fakePiSession) Events() <-chan piadapter.Event { return f.events }
+func (f *fakePiSession) Events() <-chan piwire.Event { return f.events }
 
 func (f *fakePiSession) Kill() error {
 	f.mu.Lock()
@@ -70,12 +75,12 @@ func (f *fakePiSession) promptMessage(n int) string {
 type fakePiLauncher struct {
 	mu       sync.Mutex
 	session  *fakePiSession
-	specs    []piadapter.LaunchConfig
+	specs    []piwire.LaunchConfig
 	starts   int
 	failWith error
 }
 
-func (f *fakePiLauncher) Start(cfg piadapter.LaunchConfig) (perchline.PiSession, error) {
+func (f *fakePiLauncher) Start(cfg piwire.LaunchConfig) (perchline.PiSession, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.starts++
@@ -90,10 +95,10 @@ func (f *fakePiLauncher) Start(cfg piadapter.LaunchConfig) (perchline.PiSession,
 }
 
 // launchConfigs returns the launch configs the launcher was handed, in order.
-func (f *fakePiLauncher) launchConfigs() []piadapter.LaunchConfig {
+func (f *fakePiLauncher) launchConfigs() []piwire.LaunchConfig {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]piadapter.LaunchConfig(nil), f.specs...)
+	return append([]piwire.LaunchConfig(nil), f.specs...)
 }
 
 var (
@@ -102,12 +107,12 @@ var (
 )
 
 // piEvent builds a raw pi wire record of the given type.
-func piEvent(typ string, data map[string]any) piadapter.Event {
+func piEvent(typ string, data map[string]any) piwire.Event {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		panic(err)
 	}
-	return piadapter.Event{Type: typ, Raw: raw}
+	return piwire.Event{Type: typ, Raw: raw}
 }
 
 // waitForPolls polls until cond holds. The sidecar teardown calls (Close, Wait,
@@ -167,8 +172,8 @@ func TestPiLauncherInjectionDrivesRun(t *testing.T) {
 	st := store.NewMemory()
 	newSeamOperator(t, st)
 
-	sess := &fakePiSession{events: make(chan piadapter.Event, 8)}
-	sess.events <- piEvent(piadapter.EventMessageUpdate, map[string]any{
+	sess := &fakePiSession{events: make(chan piwire.Event, 8)}
+	sess.events <- piEvent(piwire.EventMessageUpdate, map[string]any{
 		"usage": map[string]any{"input": 11, "output": 7, "cost": map[string]any{"total": 0.0005}},
 		"assistantMessageEvent": map[string]any{
 			"type":    "text_delta",
@@ -176,12 +181,12 @@ func TestPiLauncherInjectionDrivesRun(t *testing.T) {
 			"content": "from the sidecar",
 		},
 	})
-	sess.events <- piEvent(piadapter.EventMessageEnd, map[string]any{
+	sess.events <- piEvent(piwire.EventMessageEnd, map[string]any{
 		"message": map[string]any{
 			"content": []any{map[string]any{"type": "text", "text": "final answer"}},
 		},
 	})
-	sess.events <- piEvent(piadapter.EventAgentSettled, map[string]any{})
+	sess.events <- piEvent(piwire.EventAgentSettled, map[string]any{})
 	close(sess.events)
 
 	la := &fakePiLauncher{session: sess}
