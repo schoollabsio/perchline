@@ -206,7 +206,11 @@ Custom providers live in a **shared registry** (`custom_providers` in SQLite, to
 
 ## 4. Scheduling
 
-`scheduler` wraps `robfig/cron/v3`. On startup and after every successful operator mutation (create/update/delete and a manual `/v2/reload`) it
+`scheduler` arms `robfig/cron/v3` through the `TimingEngine` interface, and reaches its
+collaborators — the operator registry (`OperatorReader`), the run log (`RunWriter`), and the
+worker pool (`JobQueue`) — through those same narrow interfaces. No library type or concrete
+server escapes into the scheduling policy, so the policy can be exercised on its own.
+On startup and after every successful operator mutation (create/update/delete and a manual `/v2/reload`) it
 re-arms one arm per scheduled operator (cron expression or interval ticker). `fire`
 enqueues a scheduled `Job`; the missed-run policy applies here (see §1).
 Schedules are validated at write time (`perchline.ValidateSchedule` — parsed cron,
@@ -217,7 +221,7 @@ scheduler: a bad PUT is rejected with 400 and never armed.
 flowchart TB
     RELOAD[(reload / startup)]
     RELOAD --> REGISTER["register(operator)"]
-    REGISTER --> CRON["cron schedule → robfig/cron"]
+    REGISTER --> CRON["cron schedule → TimingEngine (robfig/cron)"]
     REGISTER --> TICK["interval schedule → ticker goroutine"]
     CRON --> FIRE["fire(operatorID, input)"]
     TICK --> FIRE
@@ -380,6 +384,8 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | HTTP API (chi, `/v2`)      | `perchline/http.go`                                       |
 | Execution: drive pi        | `perchline/executor.go`                                   |
 | Pi sidecar launch seam     | `perchline/pisession.go` (`PiLauncher`, `PiSession`)          |
+| Cron timing seam           | `perchline/scheduler_cron.go` (`TimingEngine`)                 |
+| Job queue seam             | `perchline/scheduler.go` (`JobQueue`, `channelQueue`)            |
 | pi sidecar wrapper + rpc   | `piadapter/{adapter,lifecycle,protocol}.go`         |
 | Container launch + contract| `perchline/container.go`, `perchline/sandbox.go`                |
 | Container ID tracking + reaper | `perchline/reaper.go`, `perchline/container.go`, `store/sqlite.go` |

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -181,7 +182,11 @@ func newScheduleProbe(t *testing.T) (*Server, string) {
 	}
 
 	srv := &Server{store: st, opts: Options{DataDir: dataDir, MaxConc: 1}}
-	srv.sched = newScheduler(srv)
+	srv.sched = newScheduler(schedulerDeps{
+		operators: st,
+		runs:      st,
+		queue:     &channelQueue{jobs: make(chan Job, 16), queued: new(atomic.Int64)},
+	})
 	srv.configSync = NewConfigSync(st, dataDir, srv.sched)
 	t.Cleanup(srv.sched.stop)
 

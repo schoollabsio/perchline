@@ -66,6 +66,10 @@ type RunQuery struct {
 // narrow domain interface when a helper only touches one domain; use the
 // composed Store when the full surface is genuinely needed (e.g. the HTTP
 // handlers and the executor).
+//
+// Below the four domain interfaces, OperatorReader and RunWriter narrow the
+// surface further, for a collaborator that only reads one domain or only writes
+// another.
 
 // OperatorStore persists the operator registry.
 //
@@ -169,6 +173,40 @@ type RunStore interface {
 	// An id that has never recorded an event — including an id that does not
 	// exist — returns an empty list, never an error.
 	ListEvents(ctx context.Context, runID string, afterSeq int) ([]*RunEvent, error)
+}
+
+// OperatorReader and RunWriter are the narrow slices of the persistence surface
+// a collaborator actually needs. They are subsets of the interfaces above, so a
+// collaborator can depend on the domain it touches instead of holding a whole
+// Store (or, worse, a whole server): the scheduler reads one operator at fire
+// time and writes the runs and events a missed run leaves behind, and neither
+// needs the other domains.
+//
+// Both are satisfied by every production implementation (store.SQLite and
+// store.Memory, and therefore by the composed Store), and by any test stub that
+// implements the subset it depends on.
+type OperatorReader interface {
+	// GetOperator returns the stored record, a deleted operator included, or the
+	// typed ErrOperatorNotFound sentinel when the id is not in the registry.
+	GetOperator(ctx context.Context, id string) (*Operator, error)
+}
+
+// RunWriter is the write side of the run domain: it reserves a run, records how
+// the run ended, and appends to the run's event stream. It is the only part of
+// the run domain a collaborator that starts runs needs — listing and reading
+// runs belong to the API surface, not to the scheduler.
+type RunWriter interface {
+	// InsertRun stores a run under a fresh, never-used id. A duplicate id is
+	// ErrRunConflict and an id for an operator that does not exist is
+	// ErrOperatorNotFound: a rejected insert never overwrites an existing run.
+	InsertRun(ctx context.Context, r *Run) error
+	// UpdateRun is an update, never an upsert: a missing run id is
+	// ErrRunNotFound and no row is created.
+	UpdateRun(ctx context.Context, r *Run) error
+	// AppendEvent records an event on an existing run's stream. A missing run id
+	// is ErrRunNotFound: an event never materializes a stream for a run that
+	// does not exist.
+	AppendEvent(ctx context.Context, e *RunEvent) error
 }
 
 // SecretStore persists the shared secret registry, global and keyed by
