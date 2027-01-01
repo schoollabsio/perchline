@@ -273,9 +273,11 @@ Notes:
   spawning a process.
 - The Deno extension (`deno_run.ts` or `delegate.ts`) is embedded via `tools` and copied into each
   operator's `.pi/extensions/` at execution time — no runtime filesystem dependency. An operator with
-  `delegate_targets` gets `delegate.ts` instead of `deno_run.ts`; it enforces the whitelist
-  and POSTs `/v2/operators/{target}/delegate` (trigger `"delegate"`), so the caller operator never
-  reaches a target outside its whitelist.
+  `delegate_targets` gets `delegate.ts` instead of `deno_run.ts`; it pre-filters the target against the
+  whitelist and POSTs `/v2/operators/{target}/delegate` (trigger `"delegate"`) with an
+  `X-Perchline-Operator` header identifying the caller. The route re-checks the whitelist against the
+  caller's stored `delegate_targets` and rejects anything else, so no caller reaches a target outside its
+  whitelist.
 - `frontend/` builds a static React SPA (`npm run build`) into `frontend/dist/`,
   which is committed and embedded via `//go:embed` in `perchline/ui.go`. The Go binary
   serves it at `/` (SPA fallback, no-cache `index.html`), serves hashed assets

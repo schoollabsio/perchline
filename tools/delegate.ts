@@ -3,12 +3,15 @@
 //
 // Registers a `delegate` tool the operator can call. The tool POSTs to Perchline's
 // /v2/operators/{id}/delegate route, which records the run with trigger
-// "delegate" (an operator → operator invoke). The whitelist is enforced in the
-// tool itself, before any request is sent.
+// "delegate" (an operator → operator invoke). The tool pre-filters the target
+// against the whitelist, and identifies the caller via the X-Perchline-Operator
+// header; the authoritative whitelist enforcement is server-side: the route
+// rejects any target not in the caller's stored delegate_targets.
 //
 // Reads:
 //   PERCHLINE_BASE_URL          — Perchline server base URL (e.g. http://127.0.0.1:8080)
 //   PERCHLINE_DELEGATE_TARGETS  — comma list of allowed target operator ids
+//   PERCHLINE_OPERATOR_ID       — this operator's own id (the caller identity)
 //
 // The extension is plain Node, embedded by Perchline (see tools/embed.go) so it
 // ships inside the binary — the same mechanism as deno_run.ts.
@@ -57,9 +60,19 @@ export default function (pi: ExtensionAPI) {
       if (base === "") {
         throw new Error("PERCHLINE_BASE_URL is not set — the delegate route is unreachable");
       }
+      const caller = (process.env.PERCHLINE_OPERATOR_ID ?? "").trim();
+      if (caller === "") {
+        throw new Error(
+          "PERCHLINE_OPERATOR_ID is not set — the server cannot identify the calling operator",
+        );
+      }
       const res = await fetch(`${base}/v2/operators/${encodeURIComponent(target)}/delegate`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-Perchline-Operator": caller,
+        },
         body: JSON.stringify({ input }),
       });
       const text = await res.text();
