@@ -3,7 +3,7 @@ package perchline
 import "errors"
 
 // Typed errors returned by the perchline package. Callers map these to HTTP
-// status codes (404 / 409 / 429 / 500).
+// status codes (401 / 404 / 409 / 429 / 500).
 var (
 	// ErrOperatorNotFound is returned when an operator id does not exist.
 	ErrOperatorNotFound = errors.New("operator_not_found")
@@ -29,6 +29,11 @@ var (
 	ErrRunConflict = errors.New("run_conflict")
 	// ErrRunTerminal is returned when a run is already terminal and cannot be stopped.
 	ErrRunTerminal = errors.New("run_terminal")
+	// ErrInvalidSignature is returned when a webhook request carries an absent or
+	// wrong HMAC signature (or the addressed operator has no webhook_secret). The
+	// webhook route answers with this for every rejection, so the message never
+	// echoes the id it was asked about.
+	ErrInvalidSignature = errors.New("invalid_signature")
 )
 
 // APIError is an error with a stable type and HTTP status, surfaced in the
@@ -83,6 +88,12 @@ func NewAPIError(err error, status int, operatorID string) *APIError {
 	case errors.Is(err, ErrRunTerminal):
 		typ = "run_terminal"
 		msg = "run '" + operatorID + "' is already terminal"
+	case errors.Is(err, ErrInvalidSignature):
+		// Deliberately generic: the webhook route rejects an id it cannot resolve
+		// and an id whose signature is wrong with the same envelope, so nothing
+		// here names the id or reveals that it exists.
+		typ = "invalid_signature"
+		msg = "invalid signature"
 	}
 	apiErr := &APIError{Type: typ, Message: msg}
 	switch {

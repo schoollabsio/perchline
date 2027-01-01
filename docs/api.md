@@ -25,8 +25,8 @@
 | HTTP | type               | when |
 |------|--------------------|------|
 | 400  | *(raw error string)* | bad/invalid JSON body |
-| 401  | `invalid_signature`  | webhook: missing secret, or absent/failed HMAC |
-| 404  | `operator_not_found`    | operator id does not exist |
+| 401  | `invalid_signature`  | webhook: unknown or soft-deleted id, missing secret, or absent/failed HMAC |
+| 404  | `operator_not_found`    | operator id does not exist (never on the webhook route — see below) |
 | 404  | `run_not_found`      | run id does not exist |
 | 409  | `operator_conflict`     | create an operator whose id already exists |
 | 409  | `operator_disabled`     | invoke a disabled operator |
@@ -288,7 +288,7 @@ The target operator must be listed in the caller's `delegate_targets` — that w
 Triggers an operator from an external system. The body is authenticated with an **HMAC-SHA256** signature.
 
 - **Auth:** header `X-ATC-Signature: <hex>`, computed over the **raw request bytes** keyed on the operator's `webhook_secret`.
-- If the operator has **no** `webhook_secret`, or the signature is absent/invalid → **401 `invalid_signature`** (generic, so clients can't tell which operators accept webhooks).
+- **401 `invalid_signature`** for **every** rejection — an id that does not exist, an id that is soft-deleted, an operator with **no** `webhook_secret`, or an absent/invalid signature. The response is deliberately identical in all cases (status, `type`, and `message`), so this route never reveals whether an operator exists.
 - `input` is parsed from the JSON body and is optional.
 - **202 Accepted** → `{ "run_id": "<uuid>" }`.
 

@@ -639,8 +639,13 @@ func (s *Server) handleInvokeOperator(w http.ResponseWriter, req *http.Request) 
 // handleWebhook triggers an operator from an external system. The request body
 // is authenticated with an HMAC-SHA256 signature (hex) keyed on the operator's
 // webhook_secret and computed over the raw request bytes, sent in the
-// X-ATC-Signature header. A missing secret or a bad/absent signature is a
-// generic 401 so we never reveal which operators accept webhooks.
+// X-ATC-Signature header.
+//
+// Every rejection from this route is the same generic 401 invalid_signature:
+// an id that does not exist, an id that is soft-deleted, and a missing or
+// wrong signature are indistinguishable on the wire. Operator existence is
+// therefore never observable here. Other routes (operator CRUD, invoke,
+// delegate) keep returning 404 for an unknown id.
 func (s *Server) handleWebhook(w http.ResponseWriter, req *http.Request) {
 	id := chi.URLParam(req, "id")
 	body, err := io.ReadAll(req.Body)
@@ -648,19 +653,26 @@ func (s *Server) handleWebhook(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("read body: %w", err), id)
 		return
 	}
+	// One envelope shape for every rejection: the id, whether it resolves, and
+	// whether it is soft-deleted stay out of the response.
+	reject := func() { writeErr(w, http.StatusUnauthorized, ErrInvalidSignature, id) }
+
 	a, err := s.store.GetOperator(req.Context(), id)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrOperatorNotFound) {
+		// A store that cannot answer is an infrastructure failure, not a lookup
+		// result; it keeps the shared error mapping like every other route.
 		s.writeAPIError(w, err, id)
 		return
 	}
-	if a.Deleted() {
-		// Soft-deleted: the operator is invisible; no signature check, no enqueue.
-		s.writeAPIError(w, ErrOperatorNotFound, id)
+	if err != nil || a == nil || a.Deleted() {
+		// Unknown or soft-deleted: no signature check, no enqueue, and no 404 that
+		// would confirm the id exists.
+		reject()
 		return
 	}
 	sig := req.Header.Get("X-ATC-Signature")
 	if a.WebhookSecret == "" || !validWebhookSig(a.WebhookSecret, body, []byte(sig)) {
-		writeErr(w, http.StatusUnauthorized, errors.New("invalid signature"), id)
+		reject()
 		return
 	}
 	var in struct {

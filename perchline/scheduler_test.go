@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -274,5 +275,223 @@ func TestWebhookMissingSecret(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("webhook status = %d, want 401", resp.StatusCode)
+	}
+}
+
+// doSignedWebhook posts to the webhook route with an explicit X-ATC-Signature
+// header and returns the status code and raw body. An empty sig omits the
+// header entirely.
+func doSignedWebhook(t *testing.T, ts *httptest.Server, id, sig string, body []byte) (int, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v2/webhooks/"+id, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sig != "" {
+		req.Header.Set("X-ATC-Signature", sig)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, data
+}
+
+// errorEnvelope is the {"error": {...}} rejection shape shared by every route.
+type errorEnvelope struct {
+	Error struct {
+		Type       string  `json:"type"`
+		Message    string  `json:"message"`
+		OperatorID *string `json:"operator_id"`
+	} `json:"error"`
+}
+
+func decodeErrorEnvelope(t *testing.T, body []byte) errorEnvelope {
+	t.Helper()
+	var env errorEnvelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatalf("parse error envelope %q: %v", body, err)
+	}
+	return env
+}
+
+// TestWebhookRejectionIsNotAnExistenceOracle pins the contract that the webhook
+// route answers every failure the same way: an id that does not exist, an id
+// that is soft-deleted, and an existing id with a missing or wrong signature all
+// return 401 with the same type and message. The status code and the envelope
+// must not depend on the result of the operator lookup, which would otherwise
+// let a caller walk ids and sort "exists" from "does not exist".
+func TestWebhookRejectionIsNotAnExistenceOracle(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	operator := map[string]any{
+		"id":             "wh",
+		"name":           "wh",
+		"prompt":         "Summarize",
+		"model":          "anthropic/claude-sonnet-4-6",
+		"max_runtime":    "30s",
+		"max_rounds":     5,
+		"enabled":        true,
+		"webhook_secret": "topsecret",
+		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+	}
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d (%s)", status, body)
+	}
+
+	// The reference rejection: an existing operator with a wrong signature.
+	refStatus, refBody := doSignedWebhook(t, ts, "wh", "deadbeef", []byte(`{"input":"hi"}`))
+	if refStatus != http.StatusUnauthorized {
+		t.Fatalf("existing id, bad signature: status = %d, want 401 (%s)", refStatus, refBody)
+	}
+	ref := decodeErrorEnvelope(t, refBody)
+	if ref.Error.Type != "invalid_signature" {
+		t.Fatalf("existing id, bad signature: type = %q, want invalid_signature", ref.Error.Type)
+	}
+	if ref.Error.OperatorID != nil {
+		t.Fatalf("existing id, bad signature: envelope carries operator_id; the field must be omitted")
+	}
+
+	cases := []struct {
+		name string
+		id   string
+		sig  string
+	}{
+		{name: "unknown id, bad signature", id: "nosuchop", sig: "deadbeef"},
+		{name: "unknown id, no header", id: "nosuchop", sig: ""},
+		{name: "unknown id, signature from another secret", id: "nosuchop", sig: webhookSig("other", []byte(`{"input":"hi"}`))},
+		{name: "existing id, no header", id: "wh", sig: ""},
+		{name: "existing id, no secret on the operator", id: "wh", sig: "whatever"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := doSignedWebhook(t, ts, tc.id, tc.sig, []byte(`{"input":"hi"}`))
+			if status != refStatus {
+				t.Fatalf("status = %d, want %d (%s)", status, refStatus, body)
+			}
+			got := decodeErrorEnvelope(t, body)
+			if got.Error.Type != ref.Error.Type || got.Error.Message != ref.Error.Message {
+				t.Fatalf("envelope type/message = %q/%q, want %q/%q", got.Error.Type, got.Error.Message, ref.Error.Type, ref.Error.Message)
+			}
+			// The id under test must not be echoed back: the old 404 envelope did.
+			if got.Error.OperatorID != nil {
+				t.Fatalf("envelope carries operator_id = %q; the field must be omitted", *got.Error.OperatorID)
+			}
+		})
+	}
+}
+
+// TestWebhookSoftDeletedIsNotAnExistenceOracle verifies a soft-deleted operator
+// is rejected the same way an unknown id is, with or without a signature.
+func TestWebhookSoftDeletedIsNotAnExistenceOracle(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	operator := map[string]any{
+		"id":             "wh",
+		"name":           "wh",
+		"prompt":         "Summarize",
+		"model":          "anthropic/claude-sonnet-4-6",
+		"max_runtime":    "30s",
+		"max_rounds":     5,
+		"enabled":        true,
+		"webhook_secret": "topsecret",
+		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+	}
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d (%s)", status, body)
+	}
+	if status, body := doJSON(t, ts, http.MethodDelete, "/v2/operators/wh", nil); status != http.StatusNoContent {
+		t.Fatalf("delete operator status = %d, want 204 (%s)", status, body)
+	}
+
+	for _, sig := range []string{"", "deadbeef", webhookSig("topsecret", []byte(`{"input":"hi"}`))} {
+		label := "no signature"
+		if sig != "" {
+			label = "signature " + sig[:8]
+		}
+		status, body := doSignedWebhook(t, ts, "wh", sig, []byte(`{"input":"hi"}`))
+		if status != http.StatusUnauthorized {
+			t.Fatalf("soft-deleted id (%s): status = %d, want 401 (%s)", label, status, body)
+		}
+		got := decodeErrorEnvelope(t, body)
+		if got.Error.Type != "invalid_signature" || got.Error.Message != "invalid signature" {
+			t.Fatalf("soft-deleted id (%s): envelope = %q/%q, want the generic invalid_signature rejection", label, got.Error.Type, got.Error.Message)
+		}
+		if got.Error.OperatorID != nil {
+			t.Fatalf("soft-deleted id (%s): envelope carries operator_id; the field must be omitted", label)
+		}
+	}
+}
+
+// TestOperatorRoutesStillReturn404ForUnknownID verifies the fix is scoped to the
+// webhook route: operator CRUD, list, invoke, and delegate keep their documented
+// 404 for an id that does not exist.
+func TestOperatorRoutesStillReturn404ForUnknownID(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+
+	cases := []struct{ method, path string }{
+		{http.MethodGet, "/v2/operators/nosuchop"},
+		{http.MethodPut, "/v2/operators/nosuchop"},
+		{http.MethodDelete, "/v2/operators/nosuchop"},
+		{http.MethodPost, "/v2/operators/nosuchop/invoke"},
+		{http.MethodPost, "/v2/operators/nosuchop/delegate"},
+	}
+	for _, c := range cases {
+		var in any
+		if c.method != http.MethodGet && c.method != http.MethodDelete {
+			in = map[string]any{"input": "hi"}
+		}
+		status, b := doJSON(t, ts, c.method, c.path, in)
+		if status != http.StatusNotFound {
+			t.Fatalf("%s %s: status = %d, want 404 (%s)", c.method, c.path, status, b)
+		}
+		got := decodeErrorEnvelope(t, b)
+		if got.Error.Type != "operator_not_found" || got.Error.OperatorID == nil {
+			t.Fatalf("%s %s: envelope = %q/%q, want the operator_not_found envelope", c.method, c.path, got.Error.Type, got.Error.Message)
+		}
+	}
+
+	// The list route is unchanged too: an id that does not exist simply never
+	// appears in the listing.
+	status, b := doJSON(t, ts, http.MethodGet, "/v2/operators", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list operators status = %d, want 200 (%s)", status, b)
+	}
+}
+
+// TestWebhookValidSignatureStillTriggersRun keeps the authenticated path pinned:
+// an existing, non-deleted operator with a valid HMAC signature still returns
+// 202 with a run id (no regression from the uniform rejection above).
+func TestWebhookValidSignatureStillTriggersRun(t *testing.T) {
+	ts := newAPIServer(t, store.NewMemory(), "")
+	operator := map[string]any{
+		"id":             "wh",
+		"name":           "wh",
+		"prompt":         "Summarize",
+		"model":          "anthropic/claude-sonnet-4-6",
+		"max_runtime":    "30s",
+		"max_rounds":     5,
+		"enabled":        true,
+		"webhook_secret": "topsecret",
+		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+	}
+	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
+		t.Fatalf("create operator status = %d (%s)", status, body)
+	}
+
+	body := []byte(`{"input":"hello"}`)
+	status, resp := doSignedWebhook(t, ts, "wh", webhookSig("topsecret", body), body)
+	if status != http.StatusAccepted {
+		t.Fatalf("valid signature: status = %d, want 202 (%s)", status, resp)
+	}
+	var inv struct {
+		RunID string `json:"run_id"`
+	}
+	if err := json.Unmarshal(resp, &inv); err != nil {
+		t.Fatal(err)
+	}
+	if inv.RunID == "" {
+		t.Fatalf("valid signature: body = %s, want a run_id", resp)
 	}
 }
