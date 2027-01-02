@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -107,6 +108,26 @@ func resolveProviderForOperator(provider, model string) string {
 		return m[:i]
 	}
 	return m
+}
+
+// operatorsReferencing returns the ids of the operators that resolve to the
+// given provider name, sorted ascending. Nil operators are skipped, and the
+// result is nil when nothing matches.
+func operatorsReferencing(operators []*Operator, name string) []string {
+	var referencing []string
+	for _, a := range operators {
+		if a == nil {
+			continue
+		}
+		if resolveProviderForOperator(a.Provider, a.Model) == name {
+			referencing = append(referencing, a.ID)
+		}
+	}
+	if len(referencing) == 0 {
+		return nil
+	}
+	sort.Strings(referencing)
+	return referencing
 }
 
 // resolveCustomProvider is the single place an operator's provider is resolved
