@@ -39,7 +39,9 @@
 
 - The worker pool size is `max-conc` (default **4**, env `PERCHLINE_MAX_CONC`).
 - The in-process job queue is buffered at **1024**.
-- Invoking past that limit returns **429 `queue_full`** ("all workers busy"). Runs are **not** backfilled — a missed run is never retried.
+- Run creation and enqueue live in one owner — the **run queue** (`perchline/runqueue.go`). Every entry point (the HTTP invoke, delegate, and webhook routes, and the scheduler) reaches the queue through this collaborator, so a full queue produces one outcome on every path.
+- Invoking past that limit returns **429 `queue_full`** ("all workers busy"). A rejected invocation is **never** left in `pending`: its run record is settled to terminal status `error` (`error: "queue full"`) and one `missed` event with data `{"reason":"queue_full"}` is appended, while the caller receives the 429. In the store, a run dropped because the queue was full looks identical whether it arrived from an HTTP request (or webhook/delegate) or from the scheduler.
+- Runs are **not** backfilled — a dropped run is never retried, and a queue-full rejection is never re-enqueued.
 - `StatusRunning` (`"running"`) is a **live-count** filter only; it is not persisted as a final state. A run's terminal status is set exactly once.
 
 ---
@@ -255,7 +257,7 @@ Enqueues a run and returns the reserved run id. **Asynchronous** — the run exe
 - Request body: `{ "input": "<string>" }` (`input` optional; empty means the operator's own prompt/system prompt is used).
 - **202 Accepted** → `{ "run_id": "<uuid>" }`.
 - **409 `operator_disabled`** if the operator is disabled.
-- **429 `queue_full`** if the queue is saturated.
+- **429 `queue_full`** if the queue is saturated. A rejected invocation never leaves a run in `pending`: its run record is settled to terminal `error` (`error: "queue full"`) with one `missed` event appended (see [Concurrency & backpressure](#concurrency--backpressure)).
 
 ```bash
 curl -X POST http://localhost:8080/v2/operators/digest/invoke \
@@ -273,7 +275,7 @@ Enqueues a run of the target operator **by another operator**. A delegating oper
 - **202 Accepted** → `{ "run_id": "<uuid>" }`.
 - **400** if the operator is self-targeting, the target id is unknown, or the target is soft-deleted (the tool whitelist is enforced here as the authoritative check).
 - **409 `operator_disabled`** if the operator is disabled.
-- **429 `queue_full`** if the queue is saturated.
+- **429 `queue_full`** if the queue is saturated. A rejected invocation never leaves a run in `pending`: its run record is settled to terminal `error` (`error: "queue full"`) with one `missed` event appended (see [Concurrency & backpressure](#concurrency--backpressure)).
 
 ```bash
 curl -X POST http://localhost:8080/v2/operators/digest/delegate \
@@ -598,7 +600,7 @@ One entry in a run's event stream. `data` is a **JSON string** holding pi's raw 
 | `tool_result` | the tool's result |
 | `complete` | the run finished successfully (`agent_settled`) |
 | `error` | the run failed (pi `auto_retry_end` with `success:false`) |
-| `missed` | a scheduled run was dropped (disabled, queue full, or server down) — never executed |
+| `missed` | a run was dropped before execution (disabled, queue full, or server down) — never executed, whatever the entry point |
 
 `text`, `tool_call`, `tool_result`, and `complete` are informational; `error` is terminal. `complete` and `error` both end the SSE stream.
 
@@ -613,6 +615,8 @@ pending ──▶ running* ──▶ ok
 ```
 
 `running*` = zero or more live transitions while a worker executes the run. The **terminal** status is set exactly once by `settle`/`ensureTerminal` and is never overwritten. `pending` is the initial persisted state; `running` is only a live-count marker. `cancelled` is set explicitly via `POST /v2/runs/{id}/stop` (or, later, `ensureTerminal` for an interrupted container).
+
+A run whose enqueue was rejected (queue full) never stays in `pending`: the run queue settles it to terminal `error` (`error: "queue full"`) and appends one `missed` event, while the caller receives 429. A queue-full drop is recorded the same way on every entry point — there is no path that leaves a run pending forever.
 
 ---
 

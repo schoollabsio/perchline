@@ -111,7 +111,7 @@ func (s *lifecycleStoreStub) DeleteSecret(ctx context.Context, name string) erro
 // and tears down cleanly on unregister.
 func TestIntervalTickerLifecycle(t *testing.T) {
 	st := &lifecycleStoreStub{}
-	srv := &Server{store: st}
+	srv := &Server{store: st, queue: newRunQueue(st, 1024)}
 	sched := newScheduler(srv)
 	defer sched.stop()
 

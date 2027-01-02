@@ -182,48 +182,16 @@ func intervalStagger(operatorID string, interval time.Duration) time.Duration {
 	return time.Duration(h.Sum64() % uint64(interval))
 }
 
-// fire enqueues one scheduled invocation. It does not backfill: if the operator
-// is disabled, unknown, or the queue is full, the run is recorded as missed
-// and no execution is attempted.
+// fire enqueues one scheduled invocation through the run queue — the single
+// owner of the run-creation and enqueue rules (see runqueue.go). It does not
+// backfill: if the operator is invalid or the queue is full, the run queue
+// records the dropped run and no execution is attempted. The timer path has no
+// caller to inform, so fire only logs the outcome; the stored result (a
+// queue-full drop is a terminal error run plus one missed event) is identical
+// to the request path's.
 func (sc *scheduler) fire(operatorID, input string) {
-	ctx := context.Background()
-	a, err := sc.srv.store.GetOperator(ctx, operatorID)
-	if err != nil {
+	if _, err := sc.srv.queue.enqueue(context.Background(), operatorID, input, "schedule"); err != nil {
 		logf("perchline: scheduled run for %q missed: %v", operatorID, err)
-		return
-	}
-	if a.Deleted() {
-		logf("perchline: scheduled run for %q missed: operator soft-deleted", operatorID)
-		return
-	}
-	if !a.Enabled {
-		logf("perchline: scheduled run for %q missed: operator disabled", operatorID)
-		return
-	}
-	now := time.Now().UTC()
-	r := &Run{
-		ID:         newID(),
-		OperatorID: operatorID,
-		Trigger:    "schedule",
-		Input:      input,
-		Status:     StatusPending,
-		StartedAt:  &now,
-	}
-	if err := sc.srv.store.InsertRun(ctx, r); err != nil {
-		logf("perchline: scheduled run for %q missed: %v", operatorID, err)
-		return
-	}
-	select {
-	case sc.srv.jobs <- Job{RunID: r.ID, OperatorID: operatorID, Input: input, Trigger: "schedule"}:
-		sc.srv.queued.Add(1)
-	default:
-		// Queue full: this scheduled run is missed. Record it and do not
-		// retry (missed-run policy).
-		logf("perchline: scheduled run for %q missed: queue full", operatorID)
-		r.Status = StatusError
-		r.Error = "queue full"
-		_ = sc.srv.store.UpdateRun(ctx, r)
-		_ = sc.srv.store.AppendEvent(ctx, &RunEvent{RunID: r.ID, Type: EventMissed, Data: `{"reason":"queue_full"}`})
 	}
 }
 
