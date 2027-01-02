@@ -11,7 +11,7 @@ import (
 type LaunchConfig struct {
 	Binary       string   // path to pi binary (or "pi" on PATH)
 	Args         []string // full argument list
-	Env          []string // extra environment (merged over os.Environ by caller)
+	Env          []string // the sidecar environment (overlays the minimal base; explicit entries win)
 	Dir          string   // working directory (the agent workspace)
 	Extension    string   // path to the deno_run.ts extension to load
 	SessionDir   string   // pi session/state dir (the agent's .pi dir)
@@ -43,7 +43,7 @@ func StartProcess(cfg LaunchConfig) (*Client, error) {
 
 	cmd := exec.Command(cfg.Binary, args...)
 	cmd.Dir = cfg.Dir
-	cmd.Env = MergedEnv(cfg.Env)
+	cmd.Env = launchEnv(cfg.Env)
 
 	// StdinPipe and StdoutPipe set up the pipes but do NOT start the
 	// process (since Go 1.22); cmd.Start() below does. A bad binary
@@ -71,26 +71,48 @@ func StartProcess(cfg LaunchConfig) (*Client, error) {
 	return c, nil
 }
 
-// MergedEnv returns os.Environ() overlaid with extra (extra wins).
-func MergedEnv(extra []string) []string {
-	base := os.Environ()
-	override := map[string]string{}
+// baseEnvKeys is the small, fixed set of host environment variables the pi
+// sidecar needs in order to function (finding the pi/deno/node binaries and
+// writing scratch state). Everything else is default-deny: operator vars
+// (Permissions.Env), provider keys, and per-run configuration are passed
+// explicitly through LaunchConfig.Env.
+var baseEnvKeys = []string{"PATH", "HOME", "TMPDIR"}
+
+// launchEnv builds the sidecar's environment: a minimal base (see baseEnvKeys)
+// overlaid with the explicit entries the caller passes in (explicit entries win).
+//
+// The host environment is deliberately NOT inherited wholesale. This matches the
+// least-privilege boundary container mode enforces (docker only receives the
+// explicit -e variables): a sidecar must never see env vars its operator did
+// not declare — including the serve process's provider keys and other secrets.
+// If the sidecar needs a variable from the host environment, the caller must
+// pass it explicitly in LaunchConfig.Env.
+func launchEnv(extra []string) []string {
+	// explicit entries win over the base; the first occurrence of a key keeps
+	// its slot and the last value wins, so the result is deterministic.
+	byKey := map[string]string{}
+	var order []string
+	appendKV := func(kv string) {
+		i := strings.IndexByte(kv, '=')
+		if i <= 0 {
+			return // skip malformed entries ("=v" or "novalue")
+		}
+		if _, dup := byKey[kv[:i]]; !dup {
+			order = append(order, kv[:i])
+		}
+		byKey[kv[:i]] = kv
+	}
+	for _, k := range baseEnvKeys {
+		if v, ok := os.LookupEnv(k); ok {
+			appendKV(k + "=" + v)
+		}
+	}
 	for _, kv := range extra {
-		if i := strings.IndexByte(kv, '='); i > 0 {
-			override[kv[:i]] = kv
-		}
+		appendKV(kv)
 	}
-	out := make([]string, 0, len(base)+len(extra))
-	for _, kv := range base {
-		if i := strings.IndexByte(kv, '='); i > 0 {
-			if _, replaced := override[kv[:i]]; replaced {
-				continue
-			}
-		}
-		out = append(out, kv)
-	}
-	for _, kv := range override {
-		out = append(out, kv)
+	out := make([]string, 0, len(order))
+	for _, k := range order {
+		out = append(out, byKey[k])
 	}
 	return out
 }

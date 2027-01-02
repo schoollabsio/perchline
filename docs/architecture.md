@@ -121,6 +121,15 @@ maps them onto Perchline's `RunEvent` taxonomy:
 Terminal signal is `agent_settled` (the agent will not continue through
 retry/compaction). `settle` runs exactly once.
 
+**Sidecar environment (least privilege, both modes).** The in-process sidecar
+never inherits the serve process's environment: `piadapter.StartProcess` builds
+it from a minimal base (`PATH`, `HOME`, `TMPDIR`) overlaid with the entries the
+executor supplies explicitly — the operator's declared `Permissions.Env` names
+and the provider keys, resolved from the shared secret store (default-deny).
+This matches the container path (§3), where docker only ever receives the
+explicit `-e` variables: nothing beyond the declared set leaks into the sidecar,
+in either mode.
+
 ---
 
 ## 3. Container execution (Docker runtime)

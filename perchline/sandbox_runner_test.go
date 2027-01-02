@@ -16,10 +16,15 @@ import (
 
 // digestOperator and digestRun are a fakepi-backed operator/run pair (the
 // email-digest scenario emits text/tool_call/tool_result/text/complete).
+//
+// The operator declares FAKEPI_SCENARIO in permissions.env: the sidecar only
+// ever sees variables the operator declares (default-deny), never the host
+// environment, so the scenario path must be declared to reach fakepi.
 func digestOperator() *perchline.Operator {
 	return &perchline.Operator{
 		ID: "email-digest", Name: "Email Digest", Prompt: "Summarize the inbox",
 		Model: "anthropic/claude-sonnet-4-6", MaxRuntime: "30s", MaxRounds: 5, Enabled: true,
+		Permissions: perchline.Perms{Env: []string{"FAKEPI_SCENARIO"}},
 	}
 }
 
