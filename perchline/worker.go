@@ -16,8 +16,8 @@ func (s *Server) startWorkers() {
 // pool itself is bounded by maxConc, giving natural backpressure.
 func (s *Server) work() {
 	defer s.wg.Done()
-	for job := range s.jobs {
-		s.queued.Add(-1)
+	for job := range s.queue.jobs {
+		s.queue.queued.Add(-1)
 		s.running.Add(1)
 		s.processJob(job)
 		s.running.Add(-1)
@@ -30,8 +30,8 @@ func (s *Server) work() {
 func (s *Server) processJob(job Job) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	defer s.unregisterCancel(job.RunID)
-	s.registerCancel(job.RunID, cancel)
+	defer s.queue.unregisterCancel(job.RunID)
+	s.queue.registerCancel(job.RunID, cancel)
 	r, _ := s.store.GetRun(ctx, job.RunID)
 	if r == nil {
 		return

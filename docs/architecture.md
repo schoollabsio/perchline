@@ -61,10 +61,16 @@ flowchart LR
 **Key properties**
 
 - **Bounded concurrency = natural backpressure.** The queue is a buffered channel
-  (cap 1024); the worker pool is fixed at `maxConc`. When the queue is full, new
-  invokes get `ErrQueueFull` and scheduled runs are recorded as *missed* (see §4).
+  (cap 1024); the worker pool is fixed at `maxConc`. Run creation and enqueue have
+  one owner — the **run queue** (`perchline/runqueue.go`) — and both entry points
+  (the HTTP routes and the scheduler) reach it through that collaborator, so a full
+  queue has one outcome on every path: the run is settled to terminal status
+  `error` (`error: "queue full"`) with one `missed` event appended. Only the
+  caller channel differs: the request path gets `ErrQueueFull` (HTTP 429); the
+  timer path has no caller and only records the dropped run.
 - **Missed runs are never backfilled.** If an operator is disabled, unknown, or the
-  queue was full at fire time, the run is recorded `missed` and no retry happens.
+  queue was full at fire/invoke time, the run is recorded as dropped (terminal
+  `error` plus one `missed` event) and no retry happens.
 - **Cost comes from pi.** `pi` reports cumulative `usage.cost.total`; Perchline records
   it as `cost_usd`. Perchline keeps no price table.
 
@@ -78,7 +84,7 @@ A run is reserved immediately (so the id is stable), then executed asynchronousl
 sequenceDiagram
     participant C as Client (HTTP)
     participant API as handleInvokeOperator
-    participant S as Server.Invoke
+    participant Q as runQueue (single owner of enqueue)
     participant W as Worker
     participant E as executor.drive
     participant PI as pi sidecar
@@ -86,11 +92,12 @@ sequenceDiagram
     participant DB as SQLite
 
     C->>API: POST /v2/operators/:id/invoke {input}
-    API->>S: Invoke(id, input, "http")
-    S->>DB: GetOperator + InsertRun(status=pending)
-    S-->>C: 202 {"run_id": "..."}
-    S->>W: enqueue Job
+    API->>Q: Invoke(id, input, "http")
+    Q->>DB: GetOperator + InsertRun(status=pending)
+    Q-->>C: 202 {"run_id": "..."}
+    Q->>W: send Job (chan, cap 1024)
     Note over W: bounded by maxConc, queue caps at 1024
+    Note over Q: when full, the run is settled to error ("queue full")\nwith one missed event, and the caller gets 429
     W->>E: executeOperatorRun(ctx, r, a)   [in-process mode]
     W->>S: runInContainer(ctx, r, a)    [container mode]
     E->>PI: prepareOperator, spawn pi --mode rpc, SendPrompt
@@ -208,7 +215,10 @@ Custom providers live in a **shared registry** (`custom_providers` in SQLite, to
 
 `scheduler` wraps `robfig/cron/v3`. On startup and after every successful operator mutation (create/update/delete and a manual `/v2/reload`) it
 re-arms one arm per scheduled operator (cron expression or interval ticker). `fire`
-enqueues a scheduled `Job`; the missed-run policy applies here (see §1).
+enqueues a scheduled `Job` through the run queue — the single owner of the
+run-creation and enqueue rules (see §1) — so a queue-full drop has the same stored
+outcome on both paths: terminal `error` (`error: "queue full"`) plus one `missed`
+event. The timer path has no caller to inform, so it only records the dropped run.
 Schedules are validated at write time (`perchline.ValidateSchedule` — parsed cron,
 parsed interval, the two mutually exclusive), so only armable schedules reach the
 scheduler: a bad PUT is rejected with 400 and never armed.
@@ -221,9 +231,10 @@ flowchart TB
     REGISTER --> TICK["interval schedule → ticker goroutine"]
     CRON --> FIRE["fire(operatorID, input)"]
     TICK --> FIRE
-    FIRE --> CHECK{"operator enabled & known & queue not full?"}
-    CHECK -- no --> MISS["record run = missed; no execution"]
-    CHECK -- yes --> ENQ["InsertRun(pending) + enqueue Job"]
+    FIRE --> Q["runQueue: validate operator, InsertRun(pending), send Job"]
+    Q --> CHECK{"operator enabled & known & queue not full?"}
+    CHECK -- no --> MISS["drop run: terminal error (queue full) + one missed event; no execution, no retry"]
+    CHECK -- yes --> ENQ["run enqueued on the jobs channel"]
 ```
 
 ---
@@ -385,6 +396,7 @@ kills pi, the container path calls `docker kill`, and the run is marked
 | Container ID tracking + reaper | `perchline/reaper.go`, `perchline/container.go`, `store/sqlite.go` |
 | Container entrypoint       | `cmd/sandbox/main.go` (`perchline.RunStream`)             |
 | Worker pool                | `perchline/worker.go`                                     |
+| Run queue (run creation + enqueue owner) | `perchline/runqueue.go`                         |
 | Scheduler                  | `perchline/scheduler.go`                                  |
 | YAML snapshot + re-arm     | `perchline/config_sync.go` (`ConfigSync`)                |
 | SSE hub                    | `perchline/hub.go`                                        |
