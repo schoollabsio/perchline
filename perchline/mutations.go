@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 )
@@ -327,17 +326,7 @@ func (s *Server) deleteProvider(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	var referencing []string
-	for _, a := range operators {
-		if a == nil {
-			continue
-		}
-		if resolveProviderForOperator(a.Provider, a.Model) == name {
-			referencing = append(referencing, a.ID)
-		}
-	}
-	if len(referencing) > 0 {
-		sort.Strings(referencing)
+	if referencing := operatorsReferencing(operators, name); len(referencing) > 0 {
 		return &ProviderInUseError{Name: name, Referencing: referencing}
 	}
 	return s.store.DeleteProvider(ctx, name)
