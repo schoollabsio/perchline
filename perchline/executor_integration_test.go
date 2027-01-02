@@ -56,6 +56,22 @@ func moduleRoot() string {
 	}
 }
 
+// newFakepiStore returns an in-memory store carrying the scenario path the
+// fakepi sidecar reads. The sidecar only ever sees variables the operator
+// declares in permissions.env (default-deny), so the value is seeded into the
+// store here rather than inherited from the host environment.
+func newFakepiStore(t *testing.T) perchline.Store {
+	t.Helper()
+	if _, err := os.Stat(scenarioPath(t)); err != nil {
+		t.Skip("scenario missing: " + err.Error())
+	}
+	st := store.NewMemory()
+	if err := st.SetSecret(context.Background(), "FAKEPI_SCENARIO", scenarioPath(t)); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
 // scenarioPath returns the absolute path to the email-digest scenario.
 func scenarioPath(t *testing.T) string {
 	t.Helper()
@@ -84,22 +100,18 @@ func waitRun(t *testing.T, st perchline.Store, runID string) *perchline.Run {
 }
 
 func TestExecuteFakepiEndToEnd(t *testing.T) {
-	if _, err := os.Stat(scenarioPath(t)); err != nil {
-		t.Skip("scenario missing: " + err.Error())
-	}
-	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
-
 	dataDir := t.TempDir()
-	st := store.NewMemory()
+	st := newFakepiStore(t)
 	operator := &perchline.Operator{
-		ID:         "email-digest",
-		Name:       "Email Digest",
-		Prompt:     "Summarize the inbox",
-		Model:      "anthropic/claude-sonnet-4-6",
-		MaxRuntime: "30s",
-		MaxRounds:  5,
-		Enabled:    true,
-		Source:     perchline.SourceYAML,
+		ID:          "email-digest",
+		Name:        "Email Digest",
+		Prompt:      "Summarize the inbox",
+		Model:       "anthropic/claude-sonnet-4-6",
+		MaxRuntime:  "30s",
+		MaxRounds:   5,
+		Enabled:     true,
+		Source:      perchline.SourceYAML,
+		Permissions: perchline.Perms{Env: []string{"FAKEPI_SCENARIO"}},
 	}
 	if err := st.CreateOperator(context.Background(), operator); err != nil {
 		t.Fatal(err)

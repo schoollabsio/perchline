@@ -35,7 +35,7 @@ func operatorWithSchedule(id string, schedule map[string]any) map[string]any {
 		"max_rounds":  5,
 		"enabled":     true,
 		"schedule":    schedule,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{"FAKEPI_SCENARIO"}},
 	}
 }
 
@@ -45,9 +45,7 @@ func TestSchedulerIntervalFires(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
 		t.Skip("scenario missing: " + err.Error())
 	}
-	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
-
-	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
+	ts := newAPIServer(t, newFakepiStore(t), fakepiBin)
 
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorWithSchedule("tick", map[string]any{"interval": "500ms"})); status != http.StatusCreated {
 		t.Fatalf("create operator status = %d (%s)", status, body)
@@ -106,9 +104,7 @@ func TestSchedulerCronFires(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
 		t.Skip("scenario missing: " + err.Error())
 	}
-	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
-
-	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
+	ts := newAPIServer(t, newFakepiStore(t), fakepiBin)
 
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operatorWithSchedule("cron", map[string]any{"cron": "* * * * *"})); status != http.StatusCreated {
 		t.Fatalf("create operator status = %d (%s)", status, body)
@@ -147,9 +143,7 @@ func TestWebhookTriggersRun(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
 		t.Skip("scenario missing: " + err.Error())
 	}
-	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
-
-	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
+	ts := newAPIServer(t, newFakepiStore(t), fakepiBin)
 
 	operator := map[string]any{
 		"id":             "wh",
@@ -160,7 +154,7 @@ func TestWebhookTriggersRun(t *testing.T) {
 		"max_rounds":     5,
 		"enabled":        true,
 		"webhook_secret": "topsecret",
-		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions":    map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{"FAKEPI_SCENARIO"}},
 	}
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
 		t.Fatalf("create operator status = %d (%s)", status, body)

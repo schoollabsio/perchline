@@ -395,11 +395,11 @@ func TestAPIInvokeEndToEnd(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
 		t.Skip("scenario missing: " + err.Error())
 	}
-	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
+	ts := newAPIServer(t, newFakepiStore(t), fakepiBin)
 
-	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
-
-	// Create an operator via the API.
+	// Create an operator via the API. The operator declares FAKEPI_SCENARIO:
+	// the sidecar only ever sees declared vars (default-deny), never the host
+	// environment.
 	operator := map[string]any{
 		"id":          "email-digest",
 		"name":        "Email Digest",
@@ -408,7 +408,7 @@ func TestAPIInvokeEndToEnd(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{"FAKEPI_SCENARIO"}},
 	}
 	status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", operator)
 	if status != http.StatusCreated {
@@ -480,8 +480,7 @@ func TestOperatorViews(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
 		t.Skip("scenario missing: " + err.Error())
 	}
-	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
-	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
+	ts := newAPIServer(t, newFakepiStore(t), fakepiBin)
 
 	operator := map[string]any{
 		"id":          "view-test",
@@ -491,7 +490,7 @@ func TestOperatorViews(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{"FAKEPI_SCENARIO"}},
 	}
 	if status, _ := doJSON(t, ts, http.MethodPost, "/v2/operators", operator); status != http.StatusCreated {
 		t.Fatalf("create operator status = %d", status)
@@ -1142,8 +1141,7 @@ func TestAPIDelegateRun(t *testing.T) {
 	if _, err := os.Stat(scenarioPath(t)); err != nil {
 		t.Skip("scenario missing: " + err.Error())
 	}
-	t.Setenv("FAKEPI_SCENARIO", scenarioPath(t))
-	ts := newAPIServer(t, store.NewMemory(), fakepiBin)
+	ts := newAPIServer(t, newFakepiStore(t), fakepiBin)
 
 	base := map[string]any{
 		"name":        "Target",
@@ -1152,7 +1150,7 @@ func TestAPIDelegateRun(t *testing.T) {
 		"max_runtime": "30s",
 		"max_rounds":  5,
 		"enabled":     true,
-		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions": map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{"FAKEPI_SCENARIO"}},
 	}
 	base["id"] = "delegate-target"
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", base); status != http.StatusCreated {
@@ -1168,7 +1166,7 @@ func TestAPIDelegateRun(t *testing.T) {
 		"max_rounds":       5,
 		"enabled":          true,
 		"delegate_targets": []string{"delegate-target"},
-		"permissions":      map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{}},
+		"permissions":      map[string]any{"net": []string{}, "read": []string{}, "write": []string{}, "env": []string{"FAKEPI_SCENARIO"}},
 	}
 	if status, body := doJSON(t, ts, http.MethodPost, "/v2/operators", caller); status != http.StatusCreated {
 		t.Fatalf("create caller status = %d (%s)", status, body)
